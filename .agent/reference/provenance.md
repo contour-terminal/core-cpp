@@ -189,7 +189,7 @@ others in notes.
 | `src/core/fs/bsd/Relation_test.cpp` | origin: core-cpp | - | - | 0.24.0 (P13): a nullfs mount beneath a grant that shows the key, FreeBSD |
 | `src/core/fs/darwin/AccessFacts.cpp` | origin: core-cpp | - | - | 0.24.0 (P13): macOS's access reader, extended ACLs |
 | `src/core/fs/darwin/InheritableAcl_test.cpp` | origin: core-cpp | - | - | 0.24.0 (P13): `chmod +a`, macOS |
-| `src/core/fs/darwin/PosixSystem.cpp` | origin: core-cpp | - | - | 0.24.0 (P13): Apple: `st_atimespec`, `F_RDADVISE`, `F_FULLFSYNC`, `EACCES` for `O_CREAT` on a directory |
+| `src/core/fs/darwin/PosixSystem.cpp` | origin: core-cpp | - | - | 0.24.0 (P13): Apple: `st_atimespec`, `F_RDADVISE`, `F_FULLFSYNC`, `EACCES` for `O_CREAT` on a directory; `renameatx_np(RENAME_EXCL)` |
 | `src/core/fs/detail/Ancestry.cpp` | origin: core-cpp | - | - | 0.24.0 (P13): `decideRelation`, shared by the walkers and the model |
 | `src/core/fs/detail/Ancestry.hpp` | origin: core-cpp | - | - | 0.24.0 (P13): `ObjectIdentity`, `decideRelation`, `nativeRelation` |
 | `src/core/fs/detail/DirectoryStream.cpp` | origin: core-cpp | - | - | 0.24.0 (P13) |
@@ -253,7 +253,7 @@ others in notes.
 | `src/core/fs/posix/PosixPathWalk.cpp` | origin: core-cpp | - | - | 0.24.0 (P13): the component walker over held directory descriptors |
 | `src/core/fs/posix/PosixPathWalk.hpp` | origin: core-cpp | - | - | 0.24.0 (P13) |
 | `src/core/fs/posix/PosixPathWalk_test.cpp` | origin: core-cpp | - | - | 0.24.0 (P13): the walker against a swap at a chosen step |
-| `src/core/fs/posix/PosixSystem.cpp` | origin: core-cpp | - | - | 0.24.0 (P13): Linux, the BSDs and any POSIX system but Apple's; `#ifdef` inside the data picks `O_DSYNC` and `O_RSYNC` where a system lacks them |
+| `src/core/fs/posix/PosixSystem.cpp` | origin: core-cpp | - | - | 0.24.0 (P13): Linux, the BSDs and any POSIX system but Apple's; `#ifdef` inside the data picks `O_DSYNC` and `O_RSYNC` where a system lacks them; `#ifdef __linux__` picks `renameat2(RENAME_NOREPLACE)` for `renameNoReplace`, which the BSDs lack |
 | `src/core/fs/posix/PosixSystem.hpp` | origin: core-cpp | - | - | 0.24.0 (P13): the calls POSIX systems differ in |
 | `src/core/fs/testing/InMemoryDescriptorFileSystem.cpp` | origin: core-cpp | - | - | 0.24.0 (P13) |
 | `src/core/fs/testing/InMemoryDescriptorFileSystem.hpp` | origin: core-cpp | - | - | 0.24.0 (P13): the in-memory model, resolving and enforcing through the code the native one uses |
