@@ -2,7 +2,8 @@
 //
 // The descriptor calls of Apple's systems: the `st_atimespec` family of times; `F_RDADVISE` for
 // read-ahead, the one advice macOS can act on (it has no `posix_fadvise`); and `F_FULLFSYNC`, without
-// which macOS's `fsync` leaves the data in the drive's cache. macOS has no `O_RSYNC`.
+// which macOS's `fsync` leaves the data in the drive's cache; `renameatx_np(RENAME_EXCL)`, the rename that
+// refuses an existing target. macOS has no `O_RSYNC`.
 #include <core/fs/posix/PosixSystem.hpp>
 
 #include <core/fs/Descriptor.hpp>
@@ -16,6 +17,7 @@
 #include <cerrno>
 #include <climits>
 #include <cstdint>
+#include <cstdio>
 #include <expected>
 #include <limits>
 #include <string>
@@ -160,6 +162,11 @@ FsError openFailure(int directory, std::string const& name, int flags, int error
         && std::ranges::find(noFollowSymlinkErrnos(), error) != noFollowSymlinkErrnos().end())
         return FsError { .code = FsErrorCode::Loop, .systemCode = error, .context = "openat" };
     return fsErrorFromSystemCode(error, "openat");
+}
+
+int renameNoReplace(int fromDirectory, char const* from, int toDirectory, char const* to) noexcept
+{
+    return ::renameatx_np(fromDirectory, from, toDirectory, to, RENAME_EXCL);
 }
 
 } // namespace core::fs::detail

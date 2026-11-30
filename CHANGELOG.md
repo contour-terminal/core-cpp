@@ -9,6 +9,14 @@ workflow refuses one without a section here.
 
 ## [Unreleased]
 
+### Fixed
+
+- **An owner-only directory created on macOS is never replaced under a concurrent opener.** A staged
+  `CreationAccess::OwnerOnly` directory reached its final name by `renameat` over an empty placeholder, so a second
+  process or thread that opened the name in between held the placeholder, which the rename then unlinked: nothing
+  could be created in it (`NoEntry`). macOS now moves it with `renameatx_np(RENAME_EXCL)`, which needs no
+  placeholder. FreeBSD has no such rename and keeps the placeholder, with that window.
+
 ## [0.25.0] - 2026-11-30
 
 ### Breaking

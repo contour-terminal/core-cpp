@@ -170,4 +170,15 @@ struct StatTimes
 /// @return Nothing, or what refused the change.
 [[nodiscard]] CORE_FS_API FsResult<void> stripInheritedAcl(int handle, ::mode_t mode);
 
+/// Moves @p from beneath @p fromDirectory to @p to beneath @p toDirectory, refusing an existing
+/// target where the system can: Linux's `renameat2(RENAME_NOREPLACE)`, Apple's
+/// `renameatx_np(RENAME_EXCL)`. Unlike a plain `renameat`, it never replaces an empty directory, so
+/// nothing stands under @p to before the move.
+/// @return 0; -1 with `errno` set: `EEXIST` where @p to exists, `ENOTSUP` or `EINVAL` where the
+///         system or the file system has no such rename (FreeBSD, an old kernel), and nothing moved.
+[[nodiscard]] CORE_FS_API int renameNoReplace(int fromDirectory,
+                                              char const* from,
+                                              int toDirectory,
+                                              char const* to) noexcept;
+
 } // namespace core::fs::detail

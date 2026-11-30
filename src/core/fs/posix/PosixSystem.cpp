@@ -2,7 +2,8 @@
 //
 // The descriptor calls of Linux, the BSDs and any POSIX system but Apple's: the `st_atim` family of
 // times, `posix_fadvise`, `fdatasync` and `fsync`. A write-integrity mode the system lacks (FreeBSD
-// has no `O_RSYNC`) is a row whose flag is 0, chosen by the macro test inside the data.
+// has no `O_RSYNC`) is a row whose flag is 0, chosen by the macro test inside the data. A rename that
+// refuses an existing target is Linux's `renameat2`; the others have none.
 #include <core/fs/posix/PosixSystem.hpp>
 
 #include <core/fs/Descriptor.hpp>
@@ -13,7 +14,9 @@
 
 #include <algorithm>
 #include <array>
+#include <cerrno>
 #include <cstdint>
+#include <cstdio>
 #include <expected>
 #include <limits>
 #include <string>
@@ -129,6 +132,20 @@ FsError openFailure(int, std::string const&, int flags, int error)
         && std::ranges::find(noFollowSymlinkErrnos(), error) != noFollowSymlinkErrnos().end())
         return FsError { .code = FsErrorCode::Loop, .systemCode = error, .context = "openat" };
     return fsErrorFromSystemCode(error, "openat");
+}
+
+int renameNoReplace([[maybe_unused]] int fromDirectory,
+                    [[maybe_unused]] char const* from,
+                    [[maybe_unused]] int toDirectory,
+                    [[maybe_unused]] char const* to) noexcept
+{
+#ifdef __linux__
+    return ::renameat2(fromDirectory, from, toDirectory, to, RENAME_NOREPLACE);
+#else
+    // FreeBSD and the other systems this file serves have no rename that refuses an existing target.
+    errno = ENOTSUP;
+    return -1;
+#endif
 }
 
 } // namespace core::fs::detail

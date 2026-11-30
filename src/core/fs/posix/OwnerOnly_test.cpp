@@ -22,6 +22,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cerrno>
 #include <cstdint>
 #include <filesystem>
@@ -30,6 +31,7 @@
 #include <optional>
 #include <ranges>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -255,10 +257,21 @@ constexpr auto StagingSeed = std::uint64_t { 18 };
 [[nodiscard]] OwnerOnlyCreator creatorOf(
     OwnerOnlyCreation how,
     std::uint64_t seed = StagingSeed,
-    core::fs::detail::StatHandle statHandle = &core::fs::detail::systemStatHandle)
+    core::fs::detail::StatHandle statHandle = &core::fs::detail::systemStatHandle,
+    core::fs::detail::RenameNoReplace renameNoReplace = &core::fs::detail::renameNoReplace)
 {
     auto random = FixedRandom { seed };
-    return OwnerOnlyCreator { random, how, std::move(statHandle) };
+    return OwnerOnlyCreator { random, how, std::move(statHandle), std::move(renameNoReplace) };
+}
+
+/// The rename of a system without one that refuses an existing target, as FreeBSD's.
+int lackingRenameNoReplace(int /*fromDirectory*/,
+                           char const* /*from*/,
+                           int /*toDirectory*/,
+                           char const* /*to*/)
+{
+    errno = ENOTSUP;
+    return -1;
 }
 
 /// A stat of a file system that ignores the mode it was given, as vfat or exfat under `fmask` and
@@ -288,6 +301,9 @@ struct HeldDirectory
         return listed;
     }
 };
+
+/// How many times a creation and an opener of its name race, each over a name of its own.
+constexpr auto RacingRounds = 256;
 
 constexpr auto CreateFlags = O_CREAT | O_EXCL | O_RDWR | O_NOFOLLOW | O_CLOEXEC;
 
@@ -397,20 +413,104 @@ TEST_CASE("posix: a creation the file system will not hold owner-only leaves not
 
 TEST_CASE("posix: a placeholder the file system will not hold owner-only is removed", "[fs][native][access]")
 {
-    // A staged directory reads back its staging directory, itself, then the placeholder under the
-    // final name: only the third is wider than it was made.
+    // Where the system has no rename that refuses a target, a staged directory reads back its staging
+    // directory, itself, then the placeholder under the final name: only the third is wider than it
+    // was made.
     auto const held = HeldDirectory {};
     auto reads = 0;
-    auto const creator =
-        creatorOf(OwnerOnlyCreation::Staged, StagingSeed, [&reads](int handle, struct ::stat* status) {
+    auto const creator = creatorOf(
+        OwnerOnlyCreation::Staged,
+        StagingSeed,
+        [&reads](int handle, struct ::stat* status) {
             ++reads;
             return reads == 3 ? modeIgnoringStat(handle, status) : ::fstat(handle, status);
-        });
+        },
+        &lackingRenameNoReplace);
     auto const directory = creator.createDirectory(held.handle.get(), "keys");
     REQUIRE_FALSE(directory.has_value());
     CHECK(directory.error().code == FsErrorCode::NotPermitted);
     CHECK(reads == 3);
     CHECK(held.names().empty());
+}
+
+TEST_CASE(
+    "posix: a staged directory goes over a placeholder where the system has no rename refusing a target",
+    "[fs][native][access]")
+{
+    auto const held = HeldDirectory {};
+    std::filesystem::create_directory(held.directory.path() / "taken");
+    auto const creator = creatorOf(
+        OwnerOnlyCreation::Staged, StagingSeed, &core::fs::detail::systemStatHandle, &lackingRenameNoReplace);
+    REQUIRE(creator.createDirectory(held.handle.get(), "keys").has_value());
+    CHECK(modeOf(held.directory.path() / "keys") == 0700);
+    auto const taken = creator.createDirectory(held.handle.get(), "taken");
+    REQUIRE_FALSE(taken.has_value());
+    CHECK(taken.error().code == FsErrorCode::Exist);
+    CHECK(held.names() == std::vector<std::string> { "keys", "taken" });
+}
+
+TEST_CASE("posix: a staged directory whose move fails for itself leaves nothing behind",
+          "[fs][native][access]")
+{
+    auto const held = HeldDirectory {};
+    auto const creator = creatorOf(OwnerOnlyCreation::Staged,
+                                   StagingSeed,
+                                   &core::fs::detail::systemStatHandle,
+                                   [](int, char const*, int, char const*) {
+                                       errno = EACCES;
+                                       return -1;
+                                   });
+    auto const directory = creator.createDirectory(held.handle.get(), "keys");
+    REQUIRE_FALSE(directory.has_value());
+    CHECK(directory.error().code == FsErrorCode::Access);
+    CHECK(held.names().empty());
+}
+
+TEST_CASE("posix: a directory opened while a staged creation runs is the one left under its name",
+          "[fs][native][access][threading]")
+{
+    // Whoever opens the name while the creation runs either finds nothing yet or the directory the
+    // creation leaves there: never an object the creation replaces afterwards, whose handle would
+    // name a directory no longer linked anywhere, in which nothing can be created.
+    auto const held = HeldDirectory {};
+    // Moving a name that does not exist tells a system with the rename (ENOENT) from one without.
+    if (core::fs::detail::renameNoReplace(held.handle.get(), "absent", held.handle.get(), "target") != 0
+        && errno != ENOENT)
+        SKIP("no rename refusing a target here (FreeBSD): the directory goes over a placeholder, with that "
+             "window");
+    auto const creator = creatorOf(OwnerOnlyCreation::Staged);
+    for (auto const round: std::views::iota(0, RacingRounds))
+    {
+        auto const name = "keys-" + std::to_string(round);
+        auto started = std::atomic<bool> { false };
+        auto opened = core::fs::detail::UniqueHandle { core::platform::InvalidHandle };
+        auto openError = 0;
+        auto opener = std::thread { [&] {
+            while (!started.load())
+                std::this_thread::yield();
+            while (true)
+            {
+                opened = core::fs::detail::UniqueHandle { ::openat(
+                    held.handle.get(), name.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC) };
+                if (opened.get() >= 0 || errno != ENOENT)
+                {
+                    openError = opened.get() >= 0 ? 0 : errno;
+                    return;
+                }
+            }
+        } };
+        started.store(true);
+        auto const created = creator.createDirectory(held.handle.get(), name);
+        opener.join();
+        INFO("round " << round);
+        REQUIRE(created.has_value());
+        REQUIRE(openError == 0);
+        struct ::stat byHandle {};
+        struct ::stat byName {};
+        REQUIRE(::fstat(opened.get(), &byHandle) == 0);
+        REQUIRE(::lstat((held.directory.path() / name).c_str(), &byName) == 0);
+        CHECK(byHandle.st_ino == byName.st_ino);
+    }
 }
 
 TEST_CASE("posix: a staged creation under an inheritable ACL is owner-only", "[fs][native][access]")

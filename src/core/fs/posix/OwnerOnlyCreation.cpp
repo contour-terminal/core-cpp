@@ -10,9 +10,14 @@
 //   2. the object is created inside it, where nothing can be inherited, and stripped and verified
 //      too;
 //   3. it is moved to its final name: a file by linkat, which fails where the name exists, as
-//      O_EXCL does; a directory by renameat over an empty placeholder made with the final name by
-//      mkdirat, which is what fails where the name exists, and which is stripped and verified as
-//      well, so that what it inherited lets nobody leave an entry in it under the final name;
+//      O_EXCL does; a directory by a rename that refuses an existing target (renameNoReplace), so
+//      that the final name names nothing until it names the finished directory. Only where the
+//      system has no such rename (FreeBSD) is it renamed over an empty placeholder made with the
+//      final name by mkdirat, which is what fails where the name exists there, and which is
+//      stripped and verified as well, so that what it inherited lets nobody leave an entry in it
+//      under the final name. A concurrent opener of the name can hold that placeholder, which the
+//      rename then unlinks: on such a system a directory opened while another flow creates it may
+//      be one no longer linked anywhere;
 //   4. the staging directory is removed.
 //
 // A staging name is an HMAC of a counter under a key drawn once per file system, so nobody can make
@@ -98,6 +103,13 @@ namespace
         return std::unexpected { FsError { .code = FsErrorCode::NotPermitted,
                                            .systemCode = 0,
                                            .context = "the new object is not owner-only" } };
+    }
+
+    /// @return Whether a renameNoReplace() failed with @p error because the system or the file system
+    ///         has no rename that refuses an existing target, rather than for the move itself.
+    [[nodiscard]] bool lacksNoReplaceRename(int error) noexcept
+    {
+        return error == ENOTSUP || error == EINVAL || error == ENOSYS;
     }
 
     /// Opens the directory just made as @p name beneath @p directory and holds it to owner-only.
@@ -223,6 +235,19 @@ namespace
             removeStaging(directory, *staging, Leftover::Directory);
             return held;
         }
+        // Moved in one step where the system can refuse an existing target: the name names nothing
+        // until it names the finished directory, so whoever opens it meanwhile finds nothing or this.
+        if (creator.moveWithoutReplacing(staging->handle.get(), StagedName, directory, name.c_str()) == 0)
+        {
+            removeStaging(directory, *staging, Leftover::Nothing);
+            return {};
+        }
+        if (!lacksNoReplaceRename(errno))
+        {
+            auto failed = errnoError("renameNoReplace");
+            removeStaging(directory, *staging, Leftover::Directory);
+            return failed;
+        }
         // The placeholder is what refuses an existing name; the rename replaces it, empty, at once.
         // It is held to owner-only first: what it inherited could otherwise let another user leave
         // an entry in it, which would fail the rename and keep their entry under the final name.
@@ -256,8 +281,11 @@ int systemStatHandle(int handle, struct ::stat* status)
     return ::fstat(handle, status);
 }
 
-OwnerOnlyCreator::OwnerOnlyCreator(IRandom& random, OwnerOnlyCreation how, StatHandle statHandle):
-    _how { how }, _statHandle { std::move(statHandle) }
+OwnerOnlyCreator::OwnerOnlyCreator(IRandom& random,
+                                   OwnerOnlyCreation how,
+                                   StatHandle statHandle,
+                                   RenameNoReplace renameNoReplace):
+    _how { how }, _statHandle { std::move(statHandle) }, _renameNoReplace { std::move(renameNoReplace) }
 {
     random.fill(_stagingKey);
 }
@@ -305,6 +333,14 @@ FsResult<void> OwnerOnlyCreator::createDirectory(int directory, std::string cons
 {
     return _how == OwnerOnlyCreation::Staged ? createDirectoryStaged(*this, directory, name)
                                              : createDirectoryDirect(*this, directory, name);
+}
+
+int OwnerOnlyCreator::moveWithoutReplacing(int fromDirectory,
+                                           char const* from,
+                                           int toDirectory,
+                                           char const* to) const
+{
+    return _renameNoReplace(fromDirectory, from, toDirectory, to);
 }
 
 } // namespace core::fs::detail

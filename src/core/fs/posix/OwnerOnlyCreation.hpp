@@ -9,6 +9,7 @@
 #include <core/fs/FsError.hpp>
 #include <core/fs/FsExport.hpp>
 #include <core/fs/detail/OwnedHandle.hpp>
+#include <core/fs/posix/PosixSystem.hpp>
 
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -49,6 +50,11 @@ using StatHandle = std::function<int(int handle, struct ::stat* status)>;
 /// @return 0, or -1 with `errno` set.
 [[nodiscard]] CORE_FS_API int systemStatHandle(int handle, struct ::stat* status);
 
+/// Moves a finished directory to its final name, refusing an existing target (@c renameNoReplace),
+/// or a test's stand-in for a system or file system that has no such rename.
+using RenameNoReplace =
+    std::function<int(int fromDirectory, char const* from, int toDirectory, char const* to)>;
+
 /// Creates files and directories beneath a held directory that no other user can reach at any
 /// moment, as @c OwnerOnlyCreation says. One per file system, fixed at construction; safe to use
 /// from every thread at once. Where any step fails, what was made is removed through the directory.
@@ -59,9 +65,11 @@ class CORE_FS_API OwnerOnlyCreator
     ///        staging name before it is made, so no name made in advance can stand in the way.
     /// @param how Where an object is created.
     /// @param statHandle How a new object's status is read back.
+    /// @param renameNoReplace How a staged directory is moved to its final name.
     OwnerOnlyCreator(IRandom& random,
                      OwnerOnlyCreation how,
-                     StatHandle statHandle = StatHandle { &systemStatHandle });
+                     StatHandle statHandle = StatHandle { &systemStatHandle },
+                     RenameNoReplace renameNoReplace = RenameNoReplace { &detail::renameNoReplace });
 
     /// Creates the regular file @p name beneath @p directory, mode 0600.
     /// @param directory The held parent.
@@ -90,10 +98,18 @@ class CORE_FS_API OwnerOnlyCreator
     ///         refused the stripping.
     [[nodiscard]] FsResult<void> holdOwnerOnly(int handle, ::mode_t mode) const;
 
+    /// Moves a staged directory to its final name through the injected @c RenameNoReplace.
+    /// @return 0; -1 with `errno` set, as @c renameNoReplace says.
+    [[nodiscard]] int moveWithoutReplacing(int fromDirectory,
+                                           char const* from,
+                                           int toDirectory,
+                                           char const* to) const;
+
   private:
     std::array<std::byte, 32> _stagingKey {};
     OwnerOnlyCreation _how;
     StatHandle _statHandle;
+    RenameNoReplace _renameNoReplace;
     mutable std::atomic<std::uint64_t> _stagingCounter { 0 }; ///< Each call's own staging name.
 };
 
