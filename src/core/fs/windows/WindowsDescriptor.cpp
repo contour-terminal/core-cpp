@@ -1320,49 +1320,70 @@ namespace
         async::Task<FsResult<std::unique_ptr<IDescriptor>>> openPreopen(std::filesystem::path hostDirectory,
                                                                         DescriptorFlags flags) override
         {
-            return async::offload(
-                _context->home,
-                _context->blocking,
-                [context = _context,
-                 path = std::move(hostDirectory),
-                 flags]() -> FsResult<std::unique_ptr<IDescriptor>> {
-                    if (hasFlag(flags, DescriptorFlags::Write))
-                        return refuse(FsErrorCode::IsDirectory);
-                    // READ_CONTROL: the root's stat reads who may reach it from this handle.
-                    auto access = DWORD { FILE_LIST_DIRECTORY | FILE_TRAVERSE | FILE_READ_ATTRIBUTES
-                                          | READ_CONTROL | SYNCHRONIZE };
-                    if (hasFlag(flags, DescriptorFlags::MutateDirectory))
-                        access |= FILE_WRITE_ATTRIBUTES;
-                    // The host chose this directory, so the system resolves its path.
-                    auto const openWith = [&](DWORD wanted) {
-                        return ::CreateFileW(path.c_str(),
-                                             wanted,
-                                             FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                                             nullptr,
-                                             OPEN_EXISTING,
-                                             FILE_FLAG_BACKUP_SEMANTICS | SECURITY_SQOS_PRESENT
-                                                 | SECURITY_IDENTIFICATION,
-                                             nullptr);
-                    };
-                    auto opened = openWith(access);
-                    // A DACL that withholds READ_CONTROL opens the root without it: its access is unknown.
-                    if (opened == INVALID_HANDLE_VALUE && ::GetLastError() == ERROR_ACCESS_DENIED)
-                        opened = openWith(access & ~DWORD { READ_CONTROL });
-                    if (opened == INVALID_HANDLE_VALUE)
-                        return lastError("CreateFileW");
-                    auto handle = UniqueHandle { opened };
-                    auto const information = informationOf(opened);
-                    if (!information)
-                        return std::unexpected { information.error() };
-                    if (typeOf(*information) != DescriptorType::Directory)
-                        return refuse(FsErrorCode::NotDirectory);
-                    return std::make_unique<WindowsDescriptor>(
-                        context,
-                        detail::shareHandle(std::move(handle), *context->blocking),
-                        SharedHandle {},
-                        grantedFlags(DescriptorType::Directory, flags),
-                        DescriptorType::Directory);
-                });
+            return async::offload(_context->home,
+                                  _context->blocking,
+                                  [context = _context,
+                                   path = std::move(hostDirectory),
+                                   flags]() -> FsResult<std::unique_ptr<IDescriptor>> {
+                                      if (hasFlag(flags, DescriptorFlags::Write))
+                                          return refuse(FsErrorCode::IsDirectory);
+                                      // READ_CONTROL: the root's stat reads who may reach it from this
+                                      // handle.
+                                      auto access =
+                                          DWORD { FILE_LIST_DIRECTORY | FILE_TRAVERSE | FILE_READ_ATTRIBUTES
+                                                  | READ_CONTROL | SYNCHRONIZE };
+                                      if (hasFlag(flags, DescriptorFlags::MutateDirectory))
+                                          access |= FILE_WRITE_ATTRIBUTES;
+                                      // The host chose this directory, so the system resolves its path.
+                                      auto handle = openHostPath(path, access);
+                                      if (!handle)
+                                          return std::unexpected { handle.error() };
+                                      auto const information = informationOf(handle->get());
+                                      if (!information)
+                                          return std::unexpected { information.error() };
+                                      if (typeOf(*information) != DescriptorType::Directory)
+                                          return refuse(FsErrorCode::NotDirectory);
+                                      return std::make_unique<WindowsDescriptor>(
+                                          context,
+                                          detail::shareHandle(std::move(*handle), *context->blocking),
+                                          SharedHandle {},
+                                          grantedFlags(DescriptorType::Directory, flags),
+                                          DescriptorType::Directory);
+                                  });
+        }
+
+        async::Task<FsResult<std::unique_ptr<IDescriptor>>> openHostFile(std::filesystem::path hostPath,
+                                                                         OpenFlags open) override
+        {
+            return async::offload(_context->home,
+                                  _context->blocking,
+                                  [context = _context,
+                                   path = std::move(hostPath),
+                                   open]() -> FsResult<std::unique_ptr<IDescriptor>> {
+                                      if (auto checked = checkHostOpenFlags(open); !checked)
+                                          return std::unexpected { checked.error() };
+                                      // The user named this path, so the system resolves it and follows its
+                                      // links. A directory opens too (FILE_FLAG_BACKUP_SEMANTICS), and its
+                                      // FILE_LIST_DIRECTORY is FILE_READ_DATA's bit, so it reads and opens
+                                      // beneath as a preopen does; FILE_GENERIC_READ holds READ_CONTROL and
+                                      // FILE_READ_ATTRIBUTES, which a stat reads.
+                                      auto handle = openHostPath(path, FILE_GENERIC_READ);
+                                      if (!handle)
+                                          return std::unexpected { handle.error() };
+                                      auto const information = informationOf(handle->get());
+                                      if (!information)
+                                          return std::unexpected { information.error() };
+                                      auto const type = typeOf(*information);
+                                      if (hasFlag(open, OpenFlags::Directory)
+                                          && type != DescriptorType::Directory)
+                                          return refuse(FsErrorCode::NotDirectory);
+                                      return std::make_unique<WindowsDescriptor>(
+                                          context,
+                                          detail::shareHandle(std::move(*handle), *context->blocking),
+                                          SharedHandle {},
+                                          grantedFlags(type, DescriptorFlags::Read),
+                                          type);
+                                  });
         }
 
         async::Task<FsResult<Relation>> relation(IDescriptor const& first, IDescriptor const& second) override
@@ -1371,6 +1392,33 @@ namespace
         }
 
       private:
+        /// Opens @p path through the system's own resolution, sharing read, write and delete with
+        /// every other handle, so a reader or writer elsewhere neither refuses this open nor is
+        /// refused a rename or a removal by it. A DACL that withholds `READ_CONTROL` opens the object
+        /// without it: its access is unknown to a stat.
+        /// @param path The host path.
+        /// @param access What the handle asks for, `READ_CONTROL` among it.
+        /// @return The handle, or what `CreateFileW` answered.
+        static FsResult<UniqueHandle> openHostPath(std::filesystem::path const& path, DWORD access)
+        {
+            auto const openWith = [&](DWORD wanted) {
+                return ::CreateFileW(path.c_str(),
+                                     wanted,
+                                     FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                     nullptr,
+                                     OPEN_EXISTING,
+                                     FILE_FLAG_BACKUP_SEMANTICS | SECURITY_SQOS_PRESENT
+                                         | SECURITY_IDENTIFICATION,
+                                     nullptr);
+            };
+            auto opened = openWith(access);
+            if (opened == INVALID_HANDLE_VALUE && ::GetLastError() == ERROR_ACCESS_DENIED)
+                opened = openWith(access & ~DWORD { READ_CONTROL });
+            if (opened == INVALID_HANDLE_VALUE)
+                return lastError("CreateFileW");
+            return UniqueHandle { opened };
+        }
+
         SharedContext _context;
     };
 

@@ -102,6 +102,13 @@ FsResult<void> checkOpenRights(DescriptorFlags parent, OpenFlags open, Descripto
     return {};
 }
 
+FsResult<void> checkHostOpenFlags(OpenFlags open) noexcept
+{
+    if ((static_cast<std::uint8_t>(open) & ~static_cast<std::uint8_t>(OpenFlags::Directory)) != 0)
+        return refuse(FsErrorCode::Invalid);
+    return {};
+}
+
 DescriptorFlags grantedFlags(DescriptorType type, DescriptorFlags requested) noexcept
 {
     if (type == DescriptorType::Directory)

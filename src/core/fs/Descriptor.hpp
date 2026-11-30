@@ -447,6 +447,27 @@ class IDescriptorFileSystem
     [[nodiscard]] virtual async::Task<FsResult<std::unique_ptr<IDescriptor>>> openPreopen(
         std::filesystem::path hostDirectory, DescriptorFlags flags) = 0;
 
+    /// Opens @p hostPath to read, the way a tool opens a file its user named: the one entry point
+    /// that takes an ambient path, beside the capability-scoped API, which it leaves as it is. The
+    /// system resolves the path, following every link on it, the final one included, whatever its
+    /// target (an absolute one, or one that leaves any directory), and no directory on it needs more
+    /// than search access. The open never waits: on POSIX it is made `O_NONBLOCK`, so a FIFO with no
+    /// writer opens at once, and the flag is cleared again for a regular file only, whose reads then
+    /// wait as any file's do (a FIFO's or a device's descriptor stays non-blocking, and a read that
+    /// would wait answers `WouldBlock`); on Windows it shares read, write and delete with every other
+    /// handle. **Every decision is the caller's, on the handle**: a directory, a FIFO or a device
+    /// opens like a regular file, so a caller that wants one reads @c IDescriptor::stat and refuses
+    /// the rest, its size included.
+    /// @param hostPath The file, in the host's own terms: absolute, or relative to the process's
+    ///        working directory. An in-memory model resolves it from its root.
+    /// @param open `None`, or `Directory` to refuse anything but a directory (`NotDirectory`). Every
+    ///        other flag creates or changes a file and is `Invalid`.
+    /// @return The descriptor, carrying `Read` (and what a directory's `Read` grants); `NoEntry`
+    ///         where nothing has the path, `Loop` past the system's link limit, `Access` where a
+    ///         directory on the way may not be searched or the object may not be read.
+    [[nodiscard]] virtual async::Task<FsResult<std::unique_ptr<IDescriptor>>> openHostFile(
+        std::filesystem::path hostPath, OpenFlags open) = 0;
+
     /// Decides whether @p first is, contains or lies beneath @p second on the opened handles: each
     /// one's real parents are walked up to the root and compared by identity (device and inode;
     /// volume serial and file id on Windows), never by path text. So a component of the path either

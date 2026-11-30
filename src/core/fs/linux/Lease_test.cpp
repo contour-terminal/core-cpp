@@ -4,7 +4,8 @@
 // FIFO renamed over the name between the non-blocking open and this one is what the case below
 // stands for, deterministically: the name is a FIFO when the retry looks, and the retry answers
 // WouldBlock at once rather than waiting for a writer that never comes. Then the whole way, through
-// openAt: a real lease the open must wait for, released by a thread that sees it being broken.
+// openAt: a real lease the open must wait for, released by a thread that sees it being broken. A host
+// path's final link is followed, unless the open says O_NOFOLLOW.
 #include <core/fs/Descriptor.hpp>
 #include <core/fs/DescriptorTestSupport.hpp>
 #include <core/fs/FsError.hpp>
@@ -57,6 +58,27 @@ TEST_CASE("lease retry: only a regular file is opened again, waiting", "[fs][nat
     CHECK((::fcntl(file->get(), F_GETFL) & (O_ACCMODE | O_NONBLOCK)) == O_RDWR);
     auto text = std::array<char, 8> {};
     CHECK(::pread(file->get(), text.data(), text.size(), 0) == 3);
+}
+
+TEST_CASE("lease retry: a host path's final link is followed unless the open says O_NOFOLLOW", "[fs][native]")
+{
+    auto const directory = core::testing::ScopedTempDir { "core-cpp-fs-lease-link" };
+    {
+        auto file = std::ofstream { directory.path() / "f" };
+        file << "abc";
+    }
+    std::filesystem::create_symlink(directory.path() / "f", directory.path() / "link");
+    auto const link = (directory.path() / "link").native();
+
+    auto const followed = openAfterWouldBlock(AT_FDCWD, link, O_RDONLY | O_CLOEXEC);
+    REQUIRE(followed.has_value());
+    auto text = std::array<char, 8> {};
+    CHECK(::pread(followed->get(), text.data(), text.size(), 0) == 3);
+
+    // The path handle is the link's own then, which is no regular file.
+    auto const kept = openAfterWouldBlock(AT_FDCWD, link, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    REQUIRE_FALSE(kept.has_value());
+    CHECK(kept.error().code == FsErrorCode::WouldBlock);
 }
 
 TEST_CASE("lease retry: openAt waits for a lease rather than answering WouldBlock", "[fs][native]")

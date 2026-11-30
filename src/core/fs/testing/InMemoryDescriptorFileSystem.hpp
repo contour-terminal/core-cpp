@@ -112,6 +112,18 @@ class CORE_FS_API InMemoryDescriptorFileSystem final: public IDescriptorFileSyst
     [[nodiscard]] async::Task<FsResult<std::unique_ptr<IDescriptor>>> openPreopen(
         std::filesystem::path hostDirectory, DescriptorFlags flags) override;
 
+    /// Opens the object @p hostPath names in the model, as a host resolves a path its user named:
+    /// from the model's root, whether the path is absolute or not, following every link on it, the
+    /// final one included, an absolute target from the root again and `..` at the root staying
+    /// there. A directory opens too; the caller decides on the handle.
+    /// @param hostPath A `/`-separated path from the root.
+    /// @param open `None`, or `Directory`; any other flag is `Invalid`.
+    /// @return The descriptor, carrying `Read`; `NoEntry`, `NotDirectory` where a component that is
+    ///         not a directory has more after it (or `Directory` was asked of a file), or `Loop` past
+    ///         @c DefaultMaxSymlinkHops links.
+    [[nodiscard]] async::Task<FsResult<std::unique_ptr<IDescriptor>>> openHostFile(
+        std::filesystem::path hostPath, OpenFlags open) override;
+
     /// Walks each directory's parent links up to the model's root. A directory removed since it was
     /// opened has no parent: `NoEntry`, as a native `..` of it answers.
     /// @param first A directory of this model.

@@ -2,7 +2,9 @@
 //
 // What only the POSIX descriptors owe: an open of a FIFO never waits for its other end, while a
 // regular file is opened blocking (a lease is broken and waited for rather than refused); a name
-// that is not UTF-8, which only a POSIX file system holds, is refused for its entry alone.
+// that is not UTF-8, which only a POSIX file system holds, is refused for its entry alone. A host
+// file opens the same way, through links and beneath a directory its user may only search.
+#include <core/Utils.hpp>
 #include <core/fs/Descriptor.hpp>
 #include <core/fs/DescriptorTestSupport.hpp>
 #include <core/fs/FsError.hpp>
@@ -13,7 +15,9 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <filesystem>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include <fcntl.h>
@@ -26,6 +30,7 @@ using core::fs::OpenFlags;
 using core::fs::SymlinkPolicy;
 using core::fs::test::DescriptorFixture;
 using core::fs::test::outcomeOf;
+using core::fs::test::textOf;
 
 TEST_CASE("posix: a FIFO with no other end opens without waiting", "[fs][native]")
 {
@@ -73,4 +78,45 @@ TEST_CASE("posix: a name that is not UTF-8 is IllegalByteSequence, and the strea
     std::ranges::sort(names);
     CHECK(names == std::vector<std::string> { "after", "before" });
     CHECK(refused == std::vector<FsErrorCode> { FsErrorCode::IllegalByteSequence });
+}
+
+TEST_CASE("posix: a host FIFO opens without waiting, through a link", "[fs][native][host]")
+{
+    auto fixture = DescriptorFixture::createNative();
+    auto const fifo = fixture.hostDirectory() / "fifo";
+    REQUIRE(::mkfifo(fifo.c_str(), 0600) == 0);
+    REQUIRE(::symlink(fifo.c_str(), (fixture.hostDirectory() / "link").c_str()) == 0);
+
+    // No writer will ever come: an open that waited for one would never return.
+    auto opened =
+        fixture.run(fixture.fileSystem().openHostFile(fixture.hostDirectory() / "link", OpenFlags::None));
+    REQUIRE(opened.has_value());
+    CHECK(fixture.run((*opened)->type()) == DescriptorType::Fifo);
+}
+
+TEST_CASE("posix: a host file opens beneath a directory its user may only search", "[fs][native][host]")
+{
+    auto fixture = DescriptorFixture::createNative();
+    fixture.writeFile("home/f", "payload");
+    auto const home = fixture.hostDirectory() / "home";
+    // A home of mode 0711 is search-only for everyone but its owner; 0100 makes it so for the owner too.
+    REQUIRE(::chmod(home.c_str(), 0100) == 0);
+    auto const restore = core::Finally { [&] { std::ignore = ::chmod(home.c_str(), 0700); } };
+
+    auto opened = fixture.run(fixture.fileSystem().openHostFile(home / "f", OpenFlags::None));
+    REQUIRE(opened.has_value());
+    CHECK(textOf(fixture.run((*opened)->read(64, 0)).value().bytes) == "payload");
+    // What a preopen of the parent needs and is refused, unless the process may read anything.
+    if (::geteuid() != 0)
+        CHECK(outcomeOf(fixture.run(fixture.fileSystem().openPreopen(home, DescriptorFlags::Read)))
+              == FsErrorCode::Access);
+}
+
+TEST_CASE("posix: a host path through a file is NotDirectory", "[fs][native][host]")
+{
+    auto fixture = DescriptorFixture::createNative();
+    fixture.writeFile("f", "payload");
+    CHECK(outcomeOf(fixture.run(
+              fixture.fileSystem().openHostFile(fixture.hostDirectory() / "f" / "below", OpenFlags::None)))
+          == FsErrorCode::NotDirectory);
 }

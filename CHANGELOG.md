@@ -9,6 +9,21 @@ workflow refuses one without a section here.
 
 ## [Unreleased]
 
+### Breaking
+
+- **`IDescriptorFileSystem` has a new pure virtual, `openHostFile(std::filesystem::path, OpenFlags)`**
+  ([#109](https://github.com/contour-terminal/core-cpp/issues/109)). Migration: an implementation outside
+  core-cpp, a test double included, overrides it (a decorator forwards it). Consumers grepped (contour, endo,
+  fastcached, Lightweight): none implements `IDescriptorFileSystem`; Isoline's test doubles do.
+
+### Added
+
+- **`IDescriptorFileSystem::openHostFile(path, open)`**: opens a file a tool's user named by an ambient path,
+  following every link on it (absolute targets included) and needing only search access on the way. The open
+  never waits (POSIX `O_NONBLOCK`, cleared for a regular file; Windows shares read, write and delete), and
+  every decision is the caller's, on the handle. `open` is `None` or `Directory`; anything else is `Invalid`
+  (`checkHostOpenFlags()`). The in-memory model resolves the path from its root.
+
 ## [0.24.0] - 2026-11-28
 
 ### Breaking

@@ -353,6 +353,65 @@ struct InMemoryState
             });
     }
 
+    /// Resolves @p path from the root as a host resolves a path its user named: every link is
+    /// followed, the final one included, an absolute target starts from the root again, and `..` at
+    /// the root stays there. A trailing `/` requires a directory.
+    /// @return What it names; `NoEntry`, `NotDirectory` where a component that is not a directory
+    ///         has more after it, or `Loop` past @c DefaultMaxSymlinkHops links.
+    [[nodiscard]] FsResult<std::uint64_t> resolveHost(std::string_view path) const
+    {
+        // The components still to walk, the next one last.
+        auto pending = std::vector<std::string> {};
+        auto const pushComponents = [&](std::string_view text) {
+            auto pieces = std::vector<std::string> {};
+            for (auto const piece: text | std::views::split('/'))
+                if (!std::string_view { piece }.empty())
+                    pieces.emplace_back(std::string_view { piece });
+            if (text.ends_with('/'))
+                pieces.emplace_back(".");
+            for (auto& piece: pieces | std::views::reverse)
+                pending.push_back(std::move(piece));
+        };
+        auto directories = std::vector { RootInode };
+        auto reached = std::optional<std::uint64_t> {};
+        auto hops = std::size_t { 0 };
+        pushComponents(path);
+        while (!pending.empty())
+        {
+            auto const name = std::move(pending.back());
+            pending.pop_back();
+            if (reached)
+                return refuse(FsErrorCode::NotDirectory);
+            if (name == ".")
+                continue;
+            if (name == "..")
+            {
+                if (directories.size() > 1)
+                    directories.pop_back();
+                continue;
+            }
+            auto const found = lookup(directories.back(), name);
+            if (!found)
+                return refuse(FsErrorCode::NoEntry);
+            auto const& node = nodes.at(*found);
+            if (node.type == DescriptorType::SymbolicLink)
+            {
+                if (node.target.empty())
+                    return refuse(FsErrorCode::NoEntry);
+                if (++hops > DefaultMaxSymlinkHops)
+                    return refuse(FsErrorCode::Loop);
+                if (node.target.starts_with('/'))
+                    directories.resize(1);
+                pushComponents(node.target);
+            }
+            else if (node.type == DescriptorType::Directory)
+                directories.push_back(*found);
+            else
+                reached = found;
+        }
+        return reached.value_or(directories.back());
+    }
+
     /// @return What @p path names; `NoEntry` where nothing does.
     [[nodiscard]] FsResult<std::uint64_t> existing(std::uint64_t start,
                                                    std::string_view path,
@@ -1124,6 +1183,25 @@ async::Task<FsResult<std::unique_ptr<IDescriptor>>> InMemoryDescriptorFileSystem
                               }
                               return std::make_unique<InMemoryDescriptor>(state, directory, flags);
                           });
+}
+
+async::Task<FsResult<std::unique_ptr<IDescriptor>>> InMemoryDescriptorFileSystem::openHostFile(
+    std::filesystem::path hostPath, OpenFlags open)
+{
+    return async::offload(
+        _state->home,
+        _state->blocking,
+        [state = _state, path = hostPath.generic_string(), open]() -> FsResult<std::unique_ptr<IDescriptor>> {
+            auto const lock = std::scoped_lock { state->mutex };
+            auto const found = checkHostOpenFlags(open).and_then([&] { return state->resolveHost(path); });
+            if (!found)
+                return std::unexpected { found.error() };
+            auto const type = state->nodes.at(*found).type;
+            if (hasFlag(open, OpenFlags::Directory) && type != DescriptorType::Directory)
+                return refuse(FsErrorCode::NotDirectory);
+            return std::make_unique<InMemoryDescriptor>(
+                state, *found, grantedFlags(type, DescriptorFlags::Read));
+        });
 }
 
 async::Task<FsResult<Relation>> InMemoryDescriptorFileSystem::relation(IDescriptor const& first,

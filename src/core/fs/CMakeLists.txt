@@ -172,6 +172,7 @@ core_cpp_add_test(fs
         DescriptorTestSupport.hpp
         DirectoryStream_test.cpp
         FsError_test.cpp
+        HostFile_test.cpp
         NativeDescriptor_test.cpp
         PathPolicy_test.cpp
         Relation_test.cpp
