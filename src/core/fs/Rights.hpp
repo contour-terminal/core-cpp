@@ -74,6 +74,12 @@ struct RightsRow
                                                          OpenFlags open,
                                                          DescriptorFlags child) noexcept;
 
+/// Checks how @c IDescriptorFileSystem::openHostFile is asked to open: it opens to read, so only
+/// `Directory` may be given; every flag that creates or changes a file is `Invalid`.
+/// @param open How the host file is opened.
+/// @return Nothing, or `Invalid`.
+[[nodiscard]] CORE_FS_API FsResult<void> checkHostOpenFlags(OpenFlags open) noexcept;
+
 /// The flags a descriptor opened with @p requested carries once its object is known: only a
 /// directory carries `MutateDirectory`, so a file asked for it gets the rest, as in wasmtime.
 /// Together with @c checkOpenRights' rule that a directory never carries `Write`, this is what lets

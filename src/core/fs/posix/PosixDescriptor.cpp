@@ -922,12 +922,61 @@ namespace
                                   });
         }
 
+        async::Task<FsResult<std::unique_ptr<IDescriptor>>> openHostFile(std::filesystem::path hostPath,
+                                                                         OpenFlags open) override
+        {
+            return async::offload(_context->home,
+                                  _context->blocking,
+                                  [context = _context,
+                                   path = std::move(hostPath),
+                                   open]() -> FsResult<std::unique_ptr<IDescriptor>> {
+                                      if (auto checked = checkHostOpenFlags(open); !checked)
+                                          return std::unexpected { checked.error() };
+                                      // The user named this path, so the kernel resolves it and follows its
+                                      // links; only search access is needed on the way, as for any open by
+                                      // path.
+                                      auto flags = O_RDONLY | O_CLOEXEC | O_NOCTTY;
+                                      if (hasFlag(open, OpenFlags::Directory))
+                                          flags |= O_DIRECTORY;
+                                      auto handle = openHostPath(path, flags);
+                                      if (!handle)
+                                          return std::unexpected { handle.error() };
+                                      auto const status = statHandle(handle->get());
+                                      if (!status)
+                                          return std::unexpected { status.error() };
+                                      auto const type = typeOfMode(status->st_mode);
+                                      if (type == DescriptorType::RegularFile)
+                                          if (auto cleared = clearNonBlocking(handle->get()); !cleared)
+                                              return std::unexpected { cleared.error() };
+                                      return std::make_unique<PosixDescriptor>(
+                                          context,
+                                          detail::shareHandle(std::move(*handle), *context->blocking),
+                                          SharedHandle {},
+                                          grantedFlags(type, DescriptorFlags::Read),
+                                          type);
+                                  });
+        }
+
         async::Task<FsResult<Relation>> relation(IDescriptor const& first, IDescriptor const& second) override
         {
             return detail::relationOf(_context, first, second);
         }
 
       private:
+        /// Opens @p path `O_NONBLOCK`, so a FIFO with no writer opens at once; a regular file under
+        /// a lease answers EWOULDBLOCK then, and is opened again, waiting, through
+        /// @c detail::openAfterWouldBlock, which follows the link as this open did.
+        static FsResult<UniqueHandle> openHostPath(std::filesystem::path const& path, int flags)
+        {
+            auto const opened =
+                detail::retryOnInterrupt([&] { return ::open(path.c_str(), flags | O_NONBLOCK); });
+            if (opened >= 0)
+                return UniqueHandle { opened };
+            if (std::ranges::find(WouldBlockErrnos, errno) != WouldBlockErrnos.end())
+                return detail::openAfterWouldBlock(AT_FDCWD, path.native(), flags);
+            return detail::errnoError("open");
+        }
+
         SharedContext _context;
     };
 

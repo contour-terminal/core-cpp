@@ -27,7 +27,7 @@ FsResult<UniqueHandle> openAfterWouldBlock(int directory, std::string const& nam
             .code = FsErrorCode::WouldBlock, .systemCode = EWOULDBLOCK, .context = why } };
     };
     auto const path = UniqueHandle { retryOnInterrupt(
-        [&] { return ::openat(directory, name.c_str(), O_PATH | O_NOFOLLOW | O_CLOEXEC); }) };
+        [&] { return ::openat(directory, name.c_str(), O_PATH | (flags & O_NOFOLLOW) | O_CLOEXEC); }) };
     if (path.get() < 0)
         return errnoError("openat(O_PATH)");
     struct ::stat status {};
@@ -35,8 +35,9 @@ FsResult<UniqueHandle> openAfterWouldBlock(int directory, std::string const& nam
         return errnoError("fstat");
     if (!S_ISREG(status.st_mode))
         return wouldBlock("the name no longer names a regular file");
-    // The magic link resolves to the inode itself, so O_NOFOLLOW (which would refuse the link) and
-    // the creating flags (it exists) are dropped.
+    // The path handle follows a final link only where the flags do (a host file's open); the magic
+    // link resolves to the inode itself, so O_NOFOLLOW (which would refuse the link) and the
+    // creating flags (it exists) are dropped.
     auto const reopen = "/proc/self/fd/" + std::to_string(path.get());
     auto const opened = retryOnInterrupt(
         [&] { return ::open(reopen.c_str(), flags & ~(O_NOFOLLOW | O_CREAT | O_EXCL | O_NONBLOCK)); });

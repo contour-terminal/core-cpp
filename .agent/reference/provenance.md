@@ -172,6 +172,7 @@ others in notes.
 | `src/core/fs/FsError.cpp` | origin: core-cpp | - | - | 0.24.0 (P13) |
 | `src/core/fs/FsError.hpp` | origin: core-cpp | - | - | 0.24.0 (P13): one code per WASI 0.3 `wasi:filesystem` `error-code` case, plus `WouldBlock` |
 | `src/core/fs/FsError_test.cpp` | origin: core-cpp | - | - | 0.24.0 (P13) |
+| `src/core/fs/HostFile_test.cpp` | origin: core-cpp | - | - | 0.25.0 (#109): openHostFile, per fixture kind |
 | `src/core/fs/NativeDescriptor_test.cpp` | origin: core-cpp | - | - | 0.24.0 (P13): no system call on the caller's executor, a handle that outlives a parked call (C2), the keyed metadata hash |
 | `src/core/fs/NativeFileSystem.hpp` | origin: core-cpp | - | - | 0.24.0 (P13): `makeNativeDescriptorFileSystem` and its options |
 | `src/core/fs/PathPolicy.cpp` | origin: core-cpp | - | - | 0.24.0 (P13): the POSIX and Windows rows |

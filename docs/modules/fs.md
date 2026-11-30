@@ -13,11 +13,11 @@ value.
 
 | Header | What it has |
 |---|---|
-| `<core/fs/Descriptor.hpp>` | `IDescriptorFileSystem` (`openPreopen()`, `relation()`), `IDescriptor` (the byte, metadata and `*At` operations), `IDirectoryStream`; `DescriptorFlags`, `OpenFlags`, `CreationAccess`, `SymlinkPolicy`, `Advice`, `StreamEnd`, `DescriptorType`, `DescriptorStat`, `FileTime`, `NewTimestamp` (`NoChange`, `SetToNow` or a `FileTime`), `DirectoryEntry`, `MetadataHash`, `ReadChunk`, `Relation`; `hasFlag()` and `operator|` for both masks |
+| `<core/fs/Descriptor.hpp>` | `IDescriptorFileSystem` (`openPreopen()`, `openHostFile()`, `relation()`), `IDescriptor` (the byte, metadata and `*At` operations), `IDirectoryStream`; `DescriptorFlags`, `OpenFlags`, `CreationAccess`, `SymlinkPolicy`, `Advice`, `StreamEnd`, `DescriptorType`, `DescriptorStat`, `FileTime`, `NewTimestamp` (`NoChange`, `SetToNow` or a `FileTime`), `DirectoryEntry`, `MetadataHash`, `ReadChunk`, `Relation`; `hasFlag()` and `operator|` for both masks |
 | `<core/fs/NativeFileSystem.hpp>` | `makeNativeDescriptorFileSystem(home, blocking, wallClock, random, options)`, `NativeFileSystemOptions`, `BeneathStrategy`, `DefaultMaxSymlinkHops` (40), `DefaultMaxAncestorDepth` (4,096) |
 | `<core/fs/FsError.hpp>` | `FsErrorCode` and its `toString()`, `FsError` (a category, the raw errno, Win32 error or NTSTATUS, and a context), `FsResult<T>`; the classification tables `systemErrorTable()`, `ntStatusTable()`, `noFollowSymlinkErrnos()`, and `fsErrorFromSystemCode()`, `fsErrorFromNtStatus()` |
 | `<core/fs/PathPolicy.hpp>` | `PathPolicy` (`PathEncoding`, `CaseRule`, `TrailingDotsAndSpaces`), `posixPathPolicy()`, `windowsPathPolicy()`, `nativePathPolicy()`, and `isRootedLinkTarget()` |
-| `<core/fs/Rights.hpp>` | `Operation`, `RightsRow`, `rightsTable()`, `checkRights()`, `checkOpenRights()`, `grantedFlags()` |
+| `<core/fs/Rights.hpp>` | `Operation`, `RightsRow`, `rightsTable()`, `checkRights()`, `checkOpenRights()`, `checkHostOpenFlags()`, `grantedFlags()` |
 | `<core/fs/AccessScope.hpp>` | `AccessScope`, `AccessFacts`, `AccessEntry` and `classifyAccess()`, the pure decision of who may reach an object |
 | `<core/fs/testing/InMemoryDescriptorFileSystem.hpp>` | `testing::InMemoryDescriptorFileSystem` and `testing::IdentityModel`: the same contract over nodes in memory |
 
@@ -95,6 +95,16 @@ the trailing dot or space rule. `nativePathPolicy()` is the build's row, overrid
 | Trailing `.` or space | allowed | `Invalid` |
 
 `openPreopen()` takes a `std::filesystem::path` the host chose, which is not held to a policy.
+
+`openHostFile(path, open)` is the one entry point that takes an ambient path, for a tool opening a
+file its user named: the system resolves the path and follows every link on it, an absolute one
+included, and needs only search access to the directories on the way (a file under a home of mode
+0711 opens). It opens to read, without waiting: POSIX opens `O_NONBLOCK` and clears the flag for a
+regular file only, so a FIFO with no writer opens at once; Windows shares read, write and delete
+with every other handle. Nothing else is decided: a directory, a FIFO or a device opens too, and the
+caller reads `stat()` on the handle and refuses what it does not want. `open` is `None` or
+`Directory`; a flag that creates or changes a file is `Invalid`. The in-memory model resolves the
+path from its root.
 
 On Windows a junction, a mount point and every other reparse point that names an object by an
 absolute path is a link that is never followed (`NotPermitted`), and `readlinkAt` of one is
