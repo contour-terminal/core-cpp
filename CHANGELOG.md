@@ -78,6 +78,15 @@ workflow refuses one without a section here.
   `tests/consumer-install` against the installation. Submitting the ports to microsoft/vcpkg is still to come
   ([Installing with vcpkg](https://contour-terminal.github.io/core-cpp/getting-started/install/#installing-with-vcpkg-overlay-port)).
 
+### Changed
+
+- **`core::tui`'s renderers and parsers are under the root's complexity threshold**
+  ([#22](https://github.com/contour-terminal/core-cpp/issues/22)): `InputField::render`, `StyledText::fromMarkdown`,
+  `Screen::flushInline`, `VtParser::dispatchCsi`, `MarkdownRenderer::renderInline` and `renderTableCompact`,
+  `CompletionPopup::render`, `MarkdownTable::stripInlineMarkdown` and `QuestionComponent::processInput` went from 53
+  to 110 down to 10 or below, behaviour unchanged and pinned by characterization tests. `src/core/tui/.clang-tidy`'s
+  threshold drops from 210 to 130, the largest of the nine syntax-highlighter lexers still over 50.
+
 ### Fixed
 
 - **`NativeFileSystem::writeFile` and `appendFile` report bytes that never reached the file**
