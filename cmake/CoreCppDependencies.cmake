@@ -67,6 +67,37 @@ function(core_cpp_dependency_present name outVar)
     set(${outVar} ${present} PARENT_SCOPE)
 endfunction()
 
+## @brief Compiles every library a fetched dependency defined in @p directory, and in the directories
+## below it, with core-cpp's sanitizer flags (CORE_CPP_SANITIZERS).
+##
+## A sanitized build instruments everything it links, not only core-cpp's own code: MSVC refuses to
+## link objects whose container annotations differ (LNK2038 `annotate_string`, `annotate_vector`,
+## between an /fsanitize=address test and a Catch2 or libunicode built without it, core-cpp#38), and
+## elsewhere an uninstrumented library is a blind spot in what the sanitizer checks. Only what core-cpp
+## fetched is touched: what the parent provides or find_package() finds was built by someone else.
+## CORE_CPP_SANITIZERS is refused outside a top-level build, so a parent's targets never get here.
+function(core_cpp_instrument_fetched directory)
+    if(NOT CORE_CPP_SANITIZER_FLAGS)
+        return()
+    endif()
+    get_property(targets DIRECTORY "${directory}" PROPERTY BUILDSYSTEM_TARGETS)
+    foreach(target IN LISTS targets)
+        get_target_property(type ${target} TYPE)
+        if(NOT type MATCHES "^(STATIC|SHARED|MODULE|OBJECT)_LIBRARY$")
+            continue()
+        endif()
+        # As core_cpp_apply_toolchain() instruments core-cpp's own targets.
+        target_compile_options(${target} PRIVATE $<$<COMPILE_LANGUAGE:CXX>:${CORE_CPP_SANITIZER_FLAGS}>)
+        if(NOT CORE_CPP_MSVC_DRIVER AND type MATCHES "^(SHARED|MODULE)_LIBRARY$")
+            target_link_options(${target} PRIVATE ${CORE_CPP_SANITIZER_FLAGS})
+        endif()
+    endforeach()
+    get_property(subdirectories DIRECTORY "${directory}" PROPERTY SUBDIRECTORIES)
+    foreach(subdirectory IN LISTS subdirectories)
+        core_cpp_instrument_fetched("${subdirectory}")
+    endforeach()
+endfunction()
+
 ## @brief Resolves dependency @p name, or stops the configure saying why it cannot.
 ##
 ## A function rather than inline code, so that what find_package() and CPM leave
@@ -121,6 +152,10 @@ function(core_cpp_resolve_dependency name)
         include("${CORE_CPP_SOURCE_DIR}/cmake/CPM.cmake")
     endif()
     CPMAddPackage(${CORE_CPP_DEPENDENCY_${name}_CPM})
+    # A DOWNLOAD_ONLY package (stb) adds no directory, and so builds nothing to instrument.
+    if(NOT "DOWNLOAD_ONLY" IN_LIST CORE_CPP_DEPENDENCY_${name}_CPM)
+        core_cpp_instrument_fetched("${${CPM_LAST_PACKAGE_NAME}_SOURCE_DIR}")
+    endif()
     if(wrap)
         cmake_language(CALL ${wrap} ${name})
     endif()
@@ -156,8 +191,7 @@ core_cpp_dependency(Threads
     FIND_PACKAGE Threads
     NO_FETCH)
 
-## @brief WRAP of the Catch2 row: a Catch2 that core-cpp built from source is compiled as C++23, and
-## sanitized as core-cpp's own code is.
+## @brief WRAP of the Catch2 row: a Catch2 that core-cpp built from source is compiled as C++23.
 ##
 ## Catch2 compiles parts of itself only when the standard has them: the
 ## StringMaker<std::string_view> specialization needs C++17. Built at the compiler's default,
@@ -167,11 +201,6 @@ core_cpp_dependency(Threads
 ## OPTIONS, which would write a cache entry into the parent's cache. An IMPORTED Catch2 (from
 ## find_package) was built by someone else and is left alone; one the parent provided never
 ## reaches a WRAP.
-##
-## Under CORE_CPP_SANITIZERS the test runner is instrumented like everything it links: MSVC refuses to
-## link objects whose container annotations differ (LNK2038 `annotate_string`, `annotate_vector`
-## between an /fsanitize=address test and a Catch2 built without it, core-cpp#38), and elsewhere an
-## uninstrumented runner is a blind spot in what the sanitizer checks.
 function(core_cpp_catch2_standard name)
     foreach(alias IN ITEMS Catch2::Catch2 Catch2::Catch2WithMain)
         if(NOT TARGET ${alias})
@@ -186,9 +215,6 @@ function(core_cpp_catch2_standard name)
             set(real ${alias})
         endif()
         set_target_properties(${real} PROPERTIES CXX_STANDARD 23 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
-        if(CORE_CPP_SANITIZER_FLAGS)
-            target_compile_options(${real} PRIVATE ${CORE_CPP_SANITIZER_FLAGS})
-        endif()
     endforeach()
 endfunction()
 

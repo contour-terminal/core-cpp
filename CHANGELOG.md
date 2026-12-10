@@ -101,9 +101,10 @@ workflow refuses one without a section here.
 
 ### Fixed
 
-- **A sanitized build instruments the Catch2 it fetches** ([#38](https://github.com/contour-terminal/core-cpp/issues/38)):
-  under `CORE_CPP_SANITIZERS`, a Catch2 built from source gets the same sanitizer flags as core-cpp's own code. MSVC
-  refused to link the `cl-debug-asan` tests against an uninstrumented one (LNK2038, `annotate_string`).
+- **A sanitized build instruments the dependencies it fetches** ([#38](https://github.com/contour-terminal/core-cpp/issues/38)):
+  under `CORE_CPP_SANITIZERS`, every library CPM builds from source (Catch2, libunicode, Tracy) gets the same
+  sanitizer flags as core-cpp's own code. MSVC refused to link the `cl-debug-asan` tests against uninstrumented ones
+  (LNK2038, `annotate_string`).
 - **`NativeFileSystem::writeFile` and `appendFile` report bytes that never reached the file**
   ([#79](https://github.com/contour-terminal/core-cpp/issues/79)). They checked the stream after `write()`, which
   for a small payload only fills its buffer; the bytes reached the file at the flush on close, in the destructor,
