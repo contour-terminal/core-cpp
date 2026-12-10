@@ -1186,3 +1186,217 @@ TEST_CASE("VtParser.CSI.Z_keeps_the_modifiers_it_carries", "[tui,vtparser]")
     CHECK(key->key == KeyCode::Tab);
     CHECK(key->modifiers == (Modifier::Shift | Modifier::Ctrl));
 }
+
+// ============================================================================
+// CSI dispatch: every final byte the parser answers, and what it ignores (core-cpp#22)
+// ============================================================================
+
+namespace
+{
+
+/// @brief Parses a VT sequence with a fresh parser and returns every event it yields.
+auto parseAll(std::string_view seq) -> std::vector<InputEvent>
+{
+    auto parser = VtParser {};
+    return parser.feed(seq);
+}
+
+/// @brief Parses a VT sequence that must yield exactly one event of type @p T, and returns it.
+template <typename T>
+auto parseOne(std::string_view seq) -> T
+{
+    auto const events = parseAll(seq);
+    REQUIRE(events.size() == 1);
+    auto const* event = std::get_if<T>(events.data());
+    REQUIRE(event != nullptr);
+    return *event;
+}
+
+} // namespace
+
+TEST_CASE("VtParser.CSI.cursor_position_report", "[tui,vtparser]")
+{
+    auto const report = parseOne<CursorPositionReport>("\033[12;34R");
+    CHECK(report.row == 12);
+    CHECK(report.column == 34);
+
+    // One parameter is not a report, and not a key either.
+    CHECK(parseAll("\033[5R").empty());
+}
+
+TEST_CASE("VtParser.CSI.cell_size_report", "[tui,vtparser]")
+{
+    auto const report = parseOne<CellSizeReport>("\033[6;20;10t");
+    CHECK(report.height == 20);
+    CHECK(report.width == 10);
+
+    // A window-size report (CSI 4 ; h ; w t) is not a cell size.
+    CHECK(parseAll("\033[4;600;800t").empty());
+}
+
+TEST_CASE("VtParser.CSI.color_scheme_report", "[tui,vtparser]")
+{
+    CHECK(parseOne<ColorSchemeReport>("\033[?997;1n").mode == 1);
+    CHECK(parseOne<ColorSchemeReport>("\033[?997;2n").mode == 2);
+    CHECK(parseAll("\033[?996;1n").empty());
+    CHECK(parseAll("\033[?997n").empty());
+}
+
+TEST_CASE("VtParser.CSI.device_attributes_report", "[tui,vtparser]")
+{
+    CHECK(parseOne<DeviceAttributesReport>("\033[?62;4;22c").attributes == std::vector { 62, 4, 22 });
+    // Without the private marker it is a DA request's echo, not a report.
+    CHECK(parseAll("\033[0c").empty());
+}
+
+TEST_CASE("VtParser.CSI.DECRQM_with_too_few_parameters_is_dropped", "[tui,vtparser]")
+{
+    CHECK(parseAll("\033[?2026$y").empty());
+    CHECK(parseAll("\033[2026;1$y").empty());
+}
+
+TEST_CASE("VtParser.CSI.legacy_keys", "[tui,vtparser]")
+{
+    auto const [seq, expectedKey, expectedModifiers] = GENERATE(table<std::string_view, KeyCode, Modifier>({
+        { "\033[A", KeyCode::Up, Modifier::None },
+        { "\033[B", KeyCode::Down, Modifier::None },
+        { "\033[C", KeyCode::Right, Modifier::None },
+        { "\033[1;5D", KeyCode::Left, Modifier::Ctrl },
+        { "\033[H", KeyCode::Home, Modifier::None },
+        { "\033[1;3F", KeyCode::End, Modifier::Alt },
+        { "\033[1~", KeyCode::Home, Modifier::None },
+        { "\033[2~", KeyCode::Insert, Modifier::None },
+        { "\033[3;2~", KeyCode::Delete, Modifier::Shift },
+        { "\033[4~", KeyCode::End, Modifier::None },
+        { "\033[5~", KeyCode::PageUp, Modifier::None },
+        { "\033[6~", KeyCode::PageDown, Modifier::None },
+        { "\033[11~", KeyCode::F1, Modifier::None },
+        { "\033[15~", KeyCode::F5, Modifier::None },
+        { "\033[24;5~", KeyCode::F12, Modifier::Ctrl },
+        // '<' is not one of the private markers that suppress a key: this is CSI A with Shift.
+        { "\033[<1;2A", KeyCode::Up, Modifier::Shift },
+    }));
+    CAPTURE(seq);
+    auto const key = parseOne<KeyEvent>(seq);
+    CHECK(key.key == expectedKey);
+    CHECK(key.modifiers == expectedModifiers);
+}
+
+TEST_CASE("VtParser.CSI.sequences_without_a_meaning_are_dropped", "[tui,vtparser]")
+{
+    auto const seq = GENERATE(std::string_view { "\033[>1A" },
+                              std::string_view { "\033[?1;2A" },
+                              std::string_view { "\033[5X" },
+                              std::string_view { "\033[~" },
+                              std::string_view { "\033[99~" },
+                              std::string_view { "\033[?200~" },
+                              std::string_view { "\033[1I" },
+                              std::string_view { "\033[1O" },
+                              std::string_view { "\033[1;2M" },
+                              std::string_view { "\033[<0;1M" });
+    CAPTURE(seq);
+    auto parser = VtParser {};
+    CHECK(parser.feed(seq).empty());
+
+    // And the parser is back in Ground.
+    auto const next = parser.feed("a");
+    REQUIRE(next.size() == 1);
+    auto const* key = std::get_if<KeyEvent>(next.data());
+    REQUIRE(key != nullptr);
+    CHECK(key->codepoint == U'a');
+}
+
+TEST_CASE("VtParser.SGRMouse.wheel_buttons_release_modifiers_and_ui_handled", "[tui,vtparser]")
+{
+    auto const up = parseOne<MouseEvent>("\033[<64;5;6M");
+    CHECK(up.type == MouseEvent::Type::ScrollUp);
+    CHECK(up.x == 5);
+    CHECK(up.y == 6);
+    CHECK(up.modifiers == Modifier::None);
+    CHECK_FALSE(up.uiHandled);
+
+    auto const down = parseOne<MouseEvent>("\033[<65;1;2M");
+    CHECK(down.type == MouseEvent::Type::ScrollDown);
+
+    // 80 = 64 (wheel up) | 16 (Ctrl).
+    auto const ctrlWheel = parseOne<MouseEvent>("\033[<80;1;1M");
+    CHECK(ctrlWheel.type == MouseEvent::Type::ScrollUp);
+    CHECK(ctrlWheel.modifiers == Modifier::Ctrl);
+
+    // 8 = Alt on a left press.
+    auto const altPress = parseOne<MouseEvent>("\033[<8;1;1M");
+    CHECK(altPress.type == MouseEvent::Type::Press);
+    CHECK(altPress.button == 0);
+    CHECK(altPress.modifiers == Modifier::Alt);
+
+    auto const release = parseOne<MouseEvent>("\033[<2;3;4m");
+    CHECK(release.type == MouseEvent::Type::Release);
+    CHECK(release.button == 2);
+    CHECK(release.x == 3);
+    CHECK(release.y == 4);
+
+    // The fourth parameter is passive mouse tracking's uiHandled flag (DEC 2029).
+    CHECK(parseOne<MouseEvent>("\033[<0;1;1;1M").uiHandled);
+    CHECK_FALSE(parseOne<MouseEvent>("\033[<0;1;1;0M").uiHandled);
+}
+
+TEST_CASE("VtParser.CSIu.functional_keys_in_the_private_use_area", "[tui,vtparser]")
+{
+    auto const [seq, expectedKey] = GENERATE(table<std::string_view, KeyCode>({
+        { "\033[9u", KeyCode::Tab },
+        { "\033[127u", KeyCode::Backspace },
+        { "\033[13u", KeyCode::Enter },
+        { "\033[57358u", KeyCode::CapsLock },
+        { "\033[57359u", KeyCode::ScrollLock },
+        { "\033[57363u", KeyCode::Menu },
+        { "\033[57376u", KeyCode::F13 },
+        { "\033[57398u", KeyCode::F35 },
+        { "\033[57399u", KeyCode::Kp0 },
+        { "\033[57427u", KeyCode::KpBegin },
+        { "\033[57428u", KeyCode::MediaPlay },
+        { "\033[57440u", KeyCode::MuteVolume },
+        { "\033[57441u", KeyCode::LeftShift },
+        { "\033[57452u", KeyCode::RightMeta },
+        { "\033[57454u", KeyCode::IsoLevel5Shift },
+    }));
+    CAPTURE(seq);
+    auto const key = parseOne<KeyEvent>(seq);
+    CHECK(key.key == expectedKey);
+    CHECK(key.codepoint == 0);
+}
+
+TEST_CASE("VtParser.CSIu.codes_without_a_key_are_dropped", "[tui,vtparser]")
+{
+    // A gap inside Kitty's functional range, the rest of the PUA, a code past the BMP, a control.
+    auto const seq = GENERATE(std::string_view { "\033[57364u" },
+                              std::string_view { "\033[57375u" },
+                              std::string_view { "\033[57344u" },
+                              std::string_view { "\033[57500u" },
+                              std::string_view { "\033[63743u" },
+                              std::string_view { "\033[65536u" },
+                              std::string_view { "\033[1u" });
+    CAPTURE(seq);
+    CHECK(parseAll(seq).empty());
+}
+
+TEST_CASE("VtParser.CSIu.the_first_codepoint_past_the_PUA_is_printable", "[tui,vtparser]")
+{
+    auto const key = parseOne<KeyEvent>("\033[63744u");
+    CHECK(key.codepoint == U'豈');
+}
+
+TEST_CASE("VtParser.Win32Input.a_key_without_a_character_is_dropped", "[tui,vtparser]")
+{
+    // VK_OEM_1 with no character, and a lone low surrogate.
+    CHECK(parseAll("\033[186;0;0;1;0;1_").empty());
+    CHECK(parseAll("\033[0;0;56832;1;0;1_").empty());
+    CHECK(parseAll("\033[_").empty());
+}
+
+TEST_CASE("VtParser.Win32Input.altgr_letter_is_the_composed_character", "[tui,vtparser]")
+{
+    // AltGr+E on a German layout: VK 'E', U+20AC, RightAlt|LeftCtrl.
+    auto const key = parseOne<KeyEvent>("\033[69;18;8364;1;9;1_");
+    CHECK(key.codepoint == U'€');
+    CHECK(key.modifiers == Modifier::None);
+}

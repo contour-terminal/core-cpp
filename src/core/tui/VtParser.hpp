@@ -6,6 +6,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -164,7 +165,52 @@ class CORE_TUI_CORE_API VtParser
     void processOscBody(std::uint8_t byte, std::vector<InputEvent>& events);
 
     /// @brief Parses a complete CSI sequence from _paramBuf and the final byte.
+    ///
+    /// Routes the sequence by its final byte, through a table, to one of the decoders below.
     void dispatchCsi(char finalByte, std::vector<InputEvent>& events);
+
+    /// @brief A decoder of one kind of CSI sequence, held in _paramBuf, that ends in @p finalByte.
+    ///
+    /// A decoder that finds the sequence is not the kind it decodes hands it to decodeLegacyKey().
+    using CsiDecoder = void (VtParser::*)(char finalByte, std::vector<InputEvent>& events);
+
+    /// @brief Decodes a focus report (DECSET 1004): CSI I (focus-in) or CSI O (focus-out).
+    void decodeFocusReport(char finalByte, std::vector<InputEvent>& events);
+
+    /// @brief Decodes an SGR mouse report (DEC 1006): CSI < button ; x ; y [; uiHandled] M or m.
+    void decodeSgrMouse(char finalByte, std::vector<InputEvent>& events);
+
+    /// @brief Decodes a cursor position report: CSI row ; column R.
+    void decodeCursorPositionReport(char finalByte, std::vector<InputEvent>& events);
+
+    /// @brief Opens a bracketed paste on CSI 200 ~, and decodes every other CSI n ~ as a key.
+    void decodePasteStartOrKey(char finalByte, std::vector<InputEvent>& events);
+
+    /// @brief Decodes a key of the Kitty keyboard protocol: CSI key[:shifted[:base]] ; modifiers u.
+    void decodeKittyKey(char finalByte, std::vector<InputEvent>& events);
+
+    /// @brief Decodes a cell size report: CSI 6 ; height ; width t.
+    void decodeCellSizeReport(char finalByte, std::vector<InputEvent>& events);
+
+    /// @brief Decodes a color scheme report: CSI ? 997 ; mode n.
+    void decodeColorSchemeReport(char finalByte, std::vector<InputEvent>& events);
+
+    /// @brief Decodes a DECRQM response: CSI ? mode ; status $ y.
+    void decodeDecModeReport(char finalByte, std::vector<InputEvent>& events);
+
+    /// @brief Decodes a Win32-input-mode key: CSI Vk ; Sc ; Uc ; Kd ; Cs ; Rc _.
+    void decodeWin32Key(char finalByte, std::vector<InputEvent>& events);
+
+    /// @brief Pairs a Win32-input-mode key's UTF-16 surrogate with the half before it.
+    /// @param unit A high or a low surrogate.
+    /// @return The character, when @p unit is a low surrogate completing a held high one.
+    [[nodiscard]] auto pairWin32Surrogate(char16_t unit) -> std::optional<char32_t>;
+
+    /// @brief Decodes a Primary Device Attributes (DA1) response: CSI ? p1 ; p2 ; ... c.
+    void decodeDeviceAttributes(char finalByte, std::vector<InputEvent>& events);
+
+    /// @brief Decodes a cursor or function key (CSI A, CSI 1 ; 5 D, CSI 15 ~, CSI Z, ...).
+    void decodeLegacyKey(char finalByte, std::vector<InputEvent>& events);
 
     /// @brief Emits a KeyEvent for a single Unicode codepoint.
     static void emitCodepoint(char32_t cp, std::vector<InputEvent>& events);
