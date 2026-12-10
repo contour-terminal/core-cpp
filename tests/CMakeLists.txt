@@ -887,6 +887,23 @@ if(UNIX AND NOT EMSCRIPTEN AND TARGET core::net)
     core_cpp_apply_toolchain(core-cpp-bench-executor-context)
 endif()
 
+# SHA-256 throughput per engine (bench/Sha256Bench.cpp, which says how to run it), behind the
+# CHANGELOG's numbers for the hardware engines. Built so it cannot rot, and registered with nothing:
+# a benchmark reports, it asserts nothing ctest could judge. It needs core::base alone.
+if(NOT EMSCRIPTEN AND NOT CORE_CPP_PLATFORM_WASI AND TARGET core::base)
+    add_executable(core-cpp-bench-sha256 bench/Sha256Bench.cpp)
+    target_link_libraries(core-cpp-bench-sha256 PRIVATE core::base)
+    core_cpp_apply_toolchain(core-cpp-bench-sha256)
+endif()
+
+# The benchmark behind core-cpp#76: what arming one more readiness registration costs a backend that
+# already holds N (bench/ReadinessArmBench.cpp). Built so it cannot rot, registered with nothing.
+if(UNIX AND NOT EMSCRIPTEN AND TARGET core::net)
+    add_executable(core-cpp-bench-readiness-arm bench/ReadinessArmBench.cpp)
+    target_link_libraries(core-cpp-bench-readiness-arm PRIVATE core::net)
+    core_cpp_apply_toolchain(core-cpp-bench-readiness-arm)
+endif()
+
 # One copy of core-cpp's process and thread state across a shared-library boundary. Only a shared
 # core-cpp can promise it -- a static one is linked into each image -- so the case is registered only
 # for CORE_CPP_BUILD_SHARED. The probe is a shared library of its own, compiled with hidden
