@@ -46,8 +46,16 @@ class CORE_CLI_API App
     /// @return The parsed command line; valid once run() or reparseParameters() has parsed it.
     [[nodiscard]] FlagStore const& parameters() const noexcept { return _flags.value(); }
 
+    /// Registers the handler run() calls when @p command was selected on the command line.
+    /// @param command The dotted path of the command (`app.command`).
+    /// @param handler The action, returning the process's exit code.
     void link(std::string command, std::function<int()> handler);
 
+    /// Parses the command line and runs the handler of the command it selects.
+    /// @param argc Argument count.
+    /// @param argv Argument vector (argv[0] is the program name).
+    /// @return The handler's exit code, or @c EXIT_FAILURE when the command line is malformed,
+    ///         selects no linked command, or the handler throws.
     virtual int run(int argc, char const* argv[]);
 
     /// Parses @p argv into the parameter store WITHOUT dispatching to any command handler, populating
@@ -67,8 +75,11 @@ class CORE_CLI_API App
     /// @return A reference to it; it outlives this object.
     [[nodiscard]] Environment const& processEnvironment() const noexcept { return _environment; }
 
+    /// @return The application's name, which is also the root of every dotted parameter path.
     [[nodiscard]] std::string const& appName() const noexcept { return _appName; }
+    /// @return The application's version, as `version` prints it.
     [[nodiscard]] std::string const& appVersion() const noexcept { return _appVersion; }
+    /// @return The directory the application keeps its local state in.
     [[nodiscard]] std::filesystem::path const& localStateDir() const noexcept { return _localStateDir; }
 
     /// This process's own argv, as run() received it (argv[0] first).
@@ -80,6 +91,7 @@ class CORE_CLI_API App
     /// @return The argument vector; empty before run() has been entered.
     [[nodiscard]] std::vector<std::string> const& commandLine() const noexcept { return _commandLine; }
 
+    /// Enables console logging in the application's line format, colorized when stderr is a terminal.
     static void customizeLogStoreOutput();
 
     /// Installs this process's log destination from a verb's `--log` / `--log-file` options,
@@ -96,6 +108,7 @@ class CORE_CLI_API App
                                                                   bool showProcessId = false);
 
   protected:
+    /// Prints every log category, sorted by name, for a `list-debug-tags` verb.
     static void listDebugTags();
 
   private:

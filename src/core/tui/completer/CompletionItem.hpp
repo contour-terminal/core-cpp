@@ -38,6 +38,7 @@ struct CompletionItem
         return prefixLen < text.size() ? text.substr(prefixLen) : "";
     }
 
+    /// Memberwise comparison, in declaration order.
     auto operator<=>(CompletionItem const&) const = default;
 };
 
