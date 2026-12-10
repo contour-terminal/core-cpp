@@ -5,6 +5,7 @@
 #include <core/net/detail/WouldBlock.hpp>
 #include <core/net/posix/AcceptLoop.hpp>
 #include <core/net/posix/FdUtils.hpp>
+#include <core/platform/UniqueFd.hpp>
 
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -12,6 +13,7 @@
 
 #include <cerrno>
 #include <cstring>
+#include <tuple>
 
 #include <unistd.h>
 
@@ -20,31 +22,6 @@ namespace core::net
 
 namespace
 {
-    /// A minimal owning file-descriptor guard: closes the descriptor on
-    /// destruction. Keeps the liveness probe leak-free on every exit path without
-    /// reaching up into a higher layer's `UniqueFd`.
-    class ScopedFd
-    {
-      public:
-        explicit ScopedFd(int fd) noexcept: _fd(fd) {}
-        ~ScopedFd()
-        {
-            if (_fd >= 0)
-                ::close(_fd);
-        }
-
-        ScopedFd(ScopedFd const&) = delete;
-        ScopedFd& operator=(ScopedFd const&) = delete;
-        ScopedFd(ScopedFd&&) = delete;
-        ScopedFd& operator=(ScopedFd&&) = delete;
-
-        /// @return The owned descriptor (negative if the socket failed to open).
-        [[nodiscard]] int get() const noexcept { return _fd; }
-
-      private:
-        int _fd;
-    };
-
     /// Probes whether a live server owns the socket file at @p path before it is
     /// reclaimed for binding. Mirrors tmux: connect() to the path first, and only
     /// let the caller unlink a socket that no server answers.
@@ -59,8 +36,8 @@ namespace
     {
         // Non-blocking so a live-but-saturated server (full listen backlog) cannot
         // stall startup on the connect; a pending connect still proves it is alive.
-        auto const fd = ScopedFd { makeStreamSocket(AF_UNIX, 0) };
-        if (fd.get() < 0)
+        auto const fd = platform::UniqueFd { makeStreamSocket(AF_UNIX, 0) };
+        if (!fd.isOpen())
             return std::unexpected(detail::socketError(errno, "probe socket"));
 
         auto const rc = ::connect(fd.get(), reinterpret_cast<sockaddr const*>(&address), sizeof(address));
@@ -195,30 +172,29 @@ std::expected<std::unique_ptr<UnixListener>, NetError> UnixListener::bind(EventL
     // the listening descriptor — and so kept the socket FILE claimed by a live connect() after
     // this daemon exited, which is exactly what the liveness probe above reads as "still
     // serving". probeSocketOwner right here already creates its socket this way.
-    auto const fd = makeStreamSocket(AF_UNIX, 0);
-    if (fd < 0)
+    auto fd = platform::UniqueFd { makeStreamSocket(AF_UNIX, 0) };
+    if (!fd.isOpen())
         return std::unexpected(detail::socketError(errno, "socket"));
 
-    if (::bind(fd, reinterpret_cast<sockaddr const*>(&address), sizeof(address)) != 0)
-    {
-        auto const err = errno;
-        ::close(fd);
-        return std::unexpected(detail::socketError(err, "bind"));
-    }
+    if (::bind(fd.get(), reinterpret_cast<sockaddr const*>(&address), sizeof(address)) != 0)
+        return std::unexpected(detail::socketError(errno, "bind"));
 
     // Owner-only access to the socket itself; the hardened directory is the
     // outer wall, this is the inner one.
     ::chmod(pathString.c_str(), S_IRUSR | S_IWUSR);
 
-    if (::listen(fd, backlog) != 0 || !makeNonBlockingCloexec(fd))
+    if (::listen(fd.get(), backlog) != 0 || !makeNonBlockingCloexec(fd.get()))
     {
         auto const err = errno;
-        ::close(fd);
         ::unlink(pathString.c_str());
         return std::unexpected(detail::socketError(err, "listen"));
     }
 
-    return std::unique_ptr<UnixListener>(new UnixListener(loop, fd, path, identityOf(path)));
+    // The listener takes the descriptor only once it exists: a throw on the way leaves it with `fd`,
+    // which closes it.
+    auto listener = std::unique_ptr<UnixListener>(new UnixListener(loop, fd.get(), path, identityOf(path)));
+    std::ignore = fd.release();
+    return listener;
 }
 
 async::Task<AcceptResult> UnixListener::accept()
