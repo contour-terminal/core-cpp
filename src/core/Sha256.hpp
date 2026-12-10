@@ -2,6 +2,7 @@
 #pragma once
 
 #include <core/BaseExport.hpp>
+#include <core/ConstantTime.hpp>
 #include <core/CpuFeatures.hpp>
 
 #include <algorithm>
@@ -419,38 +420,88 @@ constexpr void Sha256::update(std::string_view input) noexcept
 
 namespace detail::sha256
 {
+    /// The bytes of @p object, for a wipe. Only where @p T is trivially copyable, so overwriting its
+    /// representation with zeroes leaves a valid object behind.
+    /// @param object What to expose.
+    /// @return Its bytes.
+    template <typename T>
+    [[nodiscard]] std::span<std::byte> bytesOf(T& object) noexcept
+    {
+        static_assert(std::is_trivially_copyable_v<T>,
+                      "only a trivially copyable object is wiped byte by byte");
+        return std::as_writable_bytes(std::span { &object, 1 });
+    }
+
+    /// The wipe `hmacSha256` uses: `secureZero`, which no optimizer removes.
+    struct SecureWipe
+    {
+        /// @param bytes What to clear.
+        void operator()(std::span<std::byte> bytes) const noexcept { secureZero(bytes); }
+    };
+
     /// HMAC-SHA256 over a key and a message, each a `std::span<std::byte const>` or a
     /// `std::string_view`.
+    ///
+    /// **Every copy of the key it makes is wiped before it returns** (core-cpp#107): the key block,
+    /// the padded block, both hashers -- whose state after the padded block is the key's equivalent --
+    /// the inner digest, and an over-long key's own hasher and digest. @p wipe is handed each of them;
+    /// `hmacSha256` passes `SecureWipe`, and a test a recorder. In a constant expression nothing is
+    /// wiped: the evaluation leaves nothing in memory. What is out of its reach: the copies
+    /// `Sha256::finish()` and the engines make while they compress, in their own frames and registers.
     /// @param key The key; any length.
     /// @param message The message.
+    /// @param wipe Clears the bytes it is handed: `void(std::span<std::byte>) noexcept`.
     /// @return The 32-byte tag.
-    template <typename Key, typename Message>
-    [[nodiscard]] constexpr Sha256::Digest hmac(Key key, Message message) noexcept
+    template <typename Key, typename Message, typename Wipe>
+    [[nodiscard]] constexpr Sha256::Digest hmac(Key key, Message message, Wipe wipe) noexcept
     {
         // RFC 2104 §2: a key longer than the block is replaced by its digest, and a shorter one is
         // padded with zeroes to the block.
         auto keyBlock = std::array<std::byte, Sha256::BlockSize> {};
         if (key.size() > Sha256::BlockSize)
-            std::ranges::copy(Sha256::hash(key), keyBlock.begin());
+        {
+            auto keyHasher = Sha256 {};
+            keyHasher.update(key);
+            auto keyDigest = keyHasher.finish();
+            std::ranges::copy(keyDigest, keyBlock.begin());
+            if !consteval
+            {
+                wipe(bytesOf(keyHasher));
+                wipe(std::span { keyDigest });
+            }
+        }
         else
             std::ranges::transform(
                 key, keyBlock.begin(), [](auto value) { return std::bit_cast<std::byte>(value); });
 
-        auto const padded = [&keyBlock](std::byte pad) {
-            auto block = keyBlock;
-            for (auto& byte: block)
-                byte ^= pad;
-            return block;
+        // One block, padded in place for each hash, so there is one copy to wipe and no temporary.
+        auto padded = std::array<std::byte, Sha256::BlockSize> {};
+        auto const pad = [&keyBlock, &padded](std::byte with) {
+            std::ranges::transform(
+                keyBlock, padded.begin(), [with](std::byte value) { return value ^ with; });
         };
 
+        pad(InnerPad);
         auto inner = Sha256 {};
-        inner.update(padded(InnerPad));
+        inner.update(std::span<std::byte const> { padded });
         inner.update(message);
+        auto innerDigest = inner.finish();
 
+        pad(OuterPad);
         auto outer = Sha256 {};
-        outer.update(padded(OuterPad));
-        outer.update(inner.finish());
-        return outer.finish();
+        outer.update(std::span<std::byte const> { padded });
+        outer.update(std::span<std::byte const> { innerDigest });
+        auto const tag = outer.finish();
+
+        if !consteval
+        {
+            wipe(std::span { keyBlock });
+            wipe(std::span { padded });
+            wipe(bytesOf(inner));
+            wipe(bytesOf(outer));
+            wipe(std::span { innerDigest });
+        }
+        return tag;
     }
 } // namespace detail::sha256
 
@@ -458,14 +509,15 @@ namespace detail::sha256
 ///
 /// The construction to use where a digest must depend on a secret: a bare hash of `key || message`
 /// can be extended by anybody who knows the digest, without the key, which HMAC's nested hashes
-/// prevent. It does not erase the copies of the key it makes on its stack.
+/// prevent. Every copy of the key it makes is wiped before it returns, with `secureZero`
+/// (`detail::sha256::hmac`).
 /// @param key The key; any length. A key longer than `Sha256::BlockSize` is hashed first.
 /// @param message The message.
 /// @return The 32-byte tag.
 [[nodiscard]] constexpr Sha256::Digest hmacSha256(std::span<std::byte const> key,
                                                   std::span<std::byte const> message) noexcept
 {
-    return detail::sha256::hmac(key, message);
+    return detail::sha256::hmac(key, message, detail::sha256::SecureWipe {});
 }
 
 /// HMAC-SHA256 of a key and a message held as text, each `char` as the byte it holds.
@@ -474,7 +526,7 @@ namespace detail::sha256
 /// @return The 32-byte tag.
 [[nodiscard]] constexpr Sha256::Digest hmacSha256(std::string_view key, std::string_view message) noexcept
 {
-    return detail::sha256::hmac(key, message);
+    return detail::sha256::hmac(key, message, detail::sha256::SecureWipe {});
 }
 
 } // namespace core

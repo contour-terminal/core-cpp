@@ -119,6 +119,12 @@ workflow refuses one without a section here.
   M1 Max, attach + arm + disarm + detach of one more descriptor (`core-cpp-bench-readiness-arm`): 36.5 µs with
   10,000 armed before, 0.84 µs after, flat in the count.
 
+### Fixed
+
+- **`hmacSha256()` wipes the copies of the key it makes** ([#107](https://github.com/contour-terminal/core-cpp/issues/107)):
+  the key block, the padded block, both hashers, the inner digest and an over-long key's own hasher and digest
+  are cleared with `secureZero` before it returns, where they used to stay on the stack.
+
 ## [0.25.1] - 2026-11-30
 
 ### Fixed
