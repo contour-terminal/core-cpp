@@ -9,6 +9,7 @@
 #include <core/tui/VtParser.hpp>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <ranges>
@@ -93,6 +94,21 @@ TEST_CASE("InputField.typed_codepoints_that_used_to_be_special_keys_are_text")
         CHECK(field.processEvent(event) != InputFieldAction::Submit);
 
     CHECK(field.text() == typed);
+}
+
+TEST_CASE("InputField.a_numpad_key_never_inserts_a_reported_character_that_is_not_printable")
+{
+    // Win32 input mode: VK_ADD reporting DEL, or a value past U+10FFFF. The field gets the key's '+',
+    // never a raw DEL byte, and never an undo entry for an insertion that encodes to nothing.
+    auto const seq = GENERATE(std::string_view { "\033[107;78;127;1;0;1_" },
+                              std::string_view { "\033[107;78;1114112;1;0;1_" });
+    CAPTURE(seq);
+    auto parser = VtParser {};
+    InputField field;
+    for (auto const& event: parser.feed(seq))
+        (void) field.processEvent(event);
+
+    CHECK(field.text() == "+");
 }
 
 TEST_CASE("InputField.backspace")

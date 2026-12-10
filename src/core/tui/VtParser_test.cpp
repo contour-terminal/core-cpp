@@ -635,6 +635,20 @@ TEST_CASE("VtParser.Win32Input.numpad_add_always_text", "[tui,vtparser]")
     CHECK(key->codepoint == U'+');
 }
 
+TEST_CASE("VtParser.Win32Input.numpad_key_ignores_a_reported_character_that_is_not_printable",
+          "[tui,vtparser]")
+{
+    // VK_ADD with a reported DEL, and with 1114112 (past U+10FFFF): neither is a character, so the
+    // key types its own '+' rather than a raw DEL byte or an unencodable value.
+    auto const seq = GENERATE(std::string_view { "\033[107;78;127;1;0;1_" },
+                              std::string_view { "\033[107;78;1114112;1;0;1_" });
+    CAPTURE(seq);
+    auto const key = parseKey(seq);
+    REQUIRE(key.has_value());
+    CHECK(key->key == KeyCode::KpAdd);
+    CHECK(key->codepoint == U'+');
+}
+
 TEST_CASE("VtParser.Win32Input.altgr_digit_composed", "[tui,vtparser]")
 {
     // AltGr+2 on German keyboard: VK '2'=0x32=50, UC=U+00B2 '²'=178,

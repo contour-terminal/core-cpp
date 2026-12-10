@@ -347,6 +347,13 @@ namespace
         }
     }
 
+    /// @brief Tells whether a protocol parameter is a printable character (see isPrintable()).
+    /// @param value The parameter, which nothing but the protocol bounds.
+    constexpr auto isPrintableCodepoint(int value) -> bool
+    {
+        return value > 0 && isPrintable(keyCodeFromCodepoint(static_cast<char32_t>(value)));
+    }
+
     /// @brief Resolves the text codepoint for a numpad key based on modifier state.
     ///
     /// Operators always produce text. Digits/decimal produce text only when NumLock is active.
@@ -360,7 +367,7 @@ namespace
             return 0;
         if (!isNumpadOperator(key) && !hasModifier(mods, Modifier::NumLock))
             return 0;
-        return (unicodeHint >= 32) ? static_cast<char32_t>(unicodeHint) : ncp;
+        return isPrintableCodepoint(unicodeHint) ? static_cast<char32_t>(unicodeHint) : ncp;
     }
 
     /// @brief Removes Win32 input mode sequences (CSI Vk;Sc;Uc;Kd;Cs;Rc _) from a paste buffer,
@@ -556,13 +563,6 @@ namespace
         if (range == KittyKeyRanges.end())
             return std::nullopt;
         return keyCodeAt(range->firstKey, keycode - range->first);
-    }
-
-    /// @brief Tells whether a protocol parameter is a printable character (see isPrintable()).
-    /// @param value The parameter, which nothing but the protocol bounds.
-    constexpr auto isPrintableCodepoint(int value) -> bool
-    {
-        return value > 0 && isPrintable(keyCodeFromCodepoint(static_cast<char32_t>(value)));
     }
 
     /// @brief The first and last code of the BMP Private Use Area (U+E000..U+F8FF), which the
