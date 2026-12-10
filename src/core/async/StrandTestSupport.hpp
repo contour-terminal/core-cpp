@@ -15,9 +15,14 @@ namespace core::async::test
 /// Records the awaiting coroutine's handle and stays suspended.
 struct ParkSelf
 {
+    /// Where the awaiting coroutine's handle is stored.
     std::coroutine_handle<>* self;
+    /// @return False: always suspend.
     [[nodiscard]] bool await_ready() const noexcept { return false; }
+    /// Records the awaiting coroutine and leaves it suspended.
+    /// @param handle The suspended coroutine.
     void await_suspend(std::coroutine_handle<> handle) const noexcept { *self = handle; }
+    /// Resumes with nothing to return.
     void await_resume() const noexcept {}
 };
 

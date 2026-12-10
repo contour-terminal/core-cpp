@@ -45,20 +45,24 @@
 
 #if defined(__cpp_lib_jthread) && __cpp_lib_jthread >= 201911L \
     && !defined(CORE_ASYNC_FORCE_STOP_TOKEN_FALLBACK)
+    /// 1 when StopToken is `std::stop_token`, 0 when it is core-cpp's fallback.
     #define CORE_ASYNC_STOP_TOKEN_IS_STD 1
     #include <stop_token>
 #else
+    /// 1 when StopToken is `std::stop_token`, 0 when it is core-cpp's fallback.
     #define CORE_ASYNC_STOP_TOKEN_IS_STD 0
 #endif
 
 // Single-threaded WebAssembly has one thread, so the fallback has nothing to synchronise there.
 #if !defined(__EMSCRIPTEN__) || defined(__EMSCRIPTEN_PTHREADS__)
+    /// 1 when the build has threads, so the fallback must synchronise; 0 on single-threaded WebAssembly.
     #define CORE_ASYNC_STOP_TOKEN_HAS_THREADS 1
     #include <atomic>
     #include <condition_variable>
     #include <mutex>
     #include <thread>
 #else
+    /// 1 when the build has threads, so the fallback must synchronise; 0 on single-threaded WebAssembly.
     #define CORE_ASYNC_STOP_TOKEN_HAS_THREADS 0
 #endif
 
