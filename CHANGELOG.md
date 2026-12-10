@@ -37,6 +37,10 @@ workflow refuses one without a section here.
   for a small payload only fills its buffer; the bytes reached the file at the flush on close, in the destructor,
   where a full disk (ENOSPC), a quota (EDQUOT) or a network file system's refusal was discarded and both returned
   success. They now close the stream before the check and name the operating system's reason.
+- **`core::readFileAsString` reads files whose size is not known in advance**
+  ([#72](https://github.com/contour-terminal/core-cpp/issues/72), part 1). It read `file_size()` bytes, so the files of
+  `/proc` and `/sys`, FIFOs and character devices, which report a size of 0 and make their bytes when read, came back
+  empty with no sign of it. It now reads to the end, with the size only a hint for the capacity.
 
 ## [0.25.1] - 2026-11-30
 
