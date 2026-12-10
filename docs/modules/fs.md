@@ -51,6 +51,48 @@ thread and makes the few calls that set it up (on Linux the `openat2` probe and 
 `NativeDescriptor_test.cpp`'s *native: every descriptor operation parks on the blocking executor*
 runs every `IDescriptor` operation on a manual executor and holds that each one parks there.
 
+## Threads
+
+**One file system and one descriptor serve many threads at once.** Every `IDescriptor` operation
+may be called on one descriptor from any number of threads, with any number of the tasks it returns
+in flight together, and `openPreopen()`, `openHostFile()` and `relation()` on one file system
+beside them. A cache that shares its `objects/` and `tmp/` descriptors across a thread pool, each
+job on names of its own, is the use this states (Isoline's AOT cache storage).
+
+| May run at once | Is not to |
+|---|---|
+| every operation on one descriptor, from any threads, on the same names or names of their own | one `IDirectoryStream` from two threads: it takes one `next()` at a time |
+| any number of `readDirectory()` streams over one directory: each has a position of its own | destroying a descriptor or the file system while another thread is in a call on it |
+| a descriptor borrowed as `newDirectory`, `other` or a `relation()` argument, in use elsewhere | `home` or `blocking` that cannot take a `submit` from every calling thread |
+
+- **Nothing is ordered between calls in flight together**, and nothing is atomic beyond the system
+  call each makes: two calls on one name are ordered as the system orders them, and a path walked
+  while another call renames on it meets the rename or not. Concurrent `append()`s never overwrite
+  one another. The in-memory model is stronger: one lock orders its every operation.
+- **A task in flight keeps what it uses**, never the descriptor: once a call has returned its task,
+  the descriptor may be destroyed (see the shared handle above).
+- **The clock is read on more threads than one**: on Windows `SetToNow` reads the wall clock on the
+  caller's thread, and the in-memory model reads it on `blocking`.
+
+Why it holds: a native call copies, on the caller's thread, what it needs from the descriptor -- the
+shared handle, the flags and type fixed at the open, the file system's context, immutable after
+construction -- and makes its system calls on `blocking` with nothing else. Reads and writes are
+positioned (`pread`/`pwrite`, an `OVERLAPPED` offset on Windows), so no file position is shared; a
+path is walked over handles the call opens for itself. What calls do share is guarded: a handle's
+lifetime by its reference count; Linux's fallback append, where the kernel lacks `RWF_APPEND`, by the
+descriptor's append lock; a directory stream's position by the stream's lock; the owner-only
+staging counter by being atomic. Every other POSIX system appends through a second `O_APPEND`
+handle and Windows through a `FILE_APPEND_DATA` one, where the kernel places each write at the end.
+The in-memory model runs every operation under its one lock.
+
+Each implementation is held to it by a `[threading]` case that runs under ThreadSanitizer in the
+`clang-tsan` build: eight threads share one file system's `objects/`, `tmp/`, `log` and `slots`
+descriptors, each creating, writing, renaming, timing, stating, reading, listing and unlinking files
+of its own, appending to `log`, writing its own slot of `slots`, and preopening the root again to ask
+`relation()`; afterwards `log` must hold every record once and both directories nothing
+(`posix/ConcurrentUse_test.cpp`, `windows/ConcurrentUse_test.cpp`, and
+`testing/InMemoryDescriptorFileSystem_test.cpp`, over `ConcurrentUseTestSupport.hpp`).
+
 ## Beneath resolution
 
 **The kernel never resolves a path's final component**, and never resolves anything from outside
@@ -396,7 +438,7 @@ owner and ACL. A write or a size beyond 1 GiB is `FileTooLarge`.
 
 | Test | Binary | Labels | What |
 |---|---|---|---|
-| `core-cpp.fs` | `core-cpp-fs-test` | `core-cpp`, `fs` | the contract suite over both the native and the in-memory file system, under both path policies; the escape table and the mid-walk swap (`DescriptorEscape_test.cpp`); every operation parking on the blocking executor; the access-scope rows; `relation()` natively per OS, Linux mounts in a user namespace of their own and the macOS firmlinks included |
+| `core-cpp.fs` | `core-cpp-fs-test` | `core-cpp`, `fs` | the contract suite over both the native and the in-memory file system, under both path policies; one file system and its descriptors called from eight threads at once, per implementation (`[threading]`); the escape table and the mid-walk swap (`DescriptorEscape_test.cpp`); every operation parking on the blocking executor; the access-scope rows; `relation()` natively per OS, Linux mounts in a user namespace of their own and the macOS firmlinks included |
 | `core-cpp.fs-alloc`, `core-cpp.fs-memory`, `core-cpp.fs-relation-memory` | `core-cpp-fs-alloc-test`, `core-cpp-fs-memory-test`, `core-cpp-fs-relation-memory-test` | `core-cpp`, `fs` | with the global allocation functions replaced: a queued close that cannot be allocated, and what a directory stream and a relation walk hold. POSIX only, and not under a sanitizer |
 
 The Linux mount rows (`linux/Relation_test.cpp`) run in a user and mount namespace of their own
