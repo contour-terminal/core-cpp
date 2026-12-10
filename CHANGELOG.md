@@ -112,6 +112,11 @@ workflow refuses one without a section here.
 
 ### Changed
 
+- **A listener that asks for no depth gets a deep accept queue on Windows too** ([#139](https://github.com/contour-terminal/core-cpp/issues/139)):
+  a `ListenOptions::backlog` left at its default, `DefaultListenBacklog` (128), with no `queueDepth`, is read as that
+  depth and spelled per platform -- the plain 128 on POSIX as before, Windows' lowest hint, `SOMAXCONN_HINT(200)`, there,
+  instead of the plain 128 a 300-connect burst overflowed (#74). Any other backlog is still passed as it is;
+  one set to exactly 128 is read as the depth too, deeper on Windows, never shallower. `listenUnix` is unchanged.
 - **`ITcpSocket::listen(depth)` spells its depth per platform**, as `ListenOptions::queueDepth` does
   ([#74](https://github.com/contour-terminal/core-cpp/issues/74)): on Windows it now asks with `SOMAXCONN_HINT`, so
   any depth holds at least 200 there, and on every platform a depth of 0 now asks for 1.
