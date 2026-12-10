@@ -494,7 +494,13 @@ void Screen::renderComponent(Component& component, Rect parentBounds)
     // Clip to parent bounds
     screenBounds = screenBounds.intersect(parentBounds);
     if (screenBounds.empty())
+    {
+        // Not drawn this frame: it keeps no bounds from the last frame that drew it, or hit testing would
+        // send it the clicks on cells that now show something else (core-cpp#67). Its children are not
+        // reached through it.
+        component.setScreenBounds(Rect {});
         return;
+    }
 
     component.setScreenBounds(screenBounds);
 
@@ -1163,11 +1169,14 @@ void Screen::hideTooltip()
     }
 }
 
-void Screen::updateFocus(Component* oldFocus, Component* newFocus)
+void Screen::updateFocus(Component* oldFocus, Component* newFocus) const
 {
     if (oldFocus)
         oldFocus->setFocused(false);
-    if (newFocus)
+    // The old focus's onBlur() may have destroyed the new one: leaving a field commits its edit, and the
+    // view is rebuilt (core-cpp#70). Its destruction took it out of the focus map (forgetComponent()), so it
+    // is told it gained the focus only while it still holds it.
+    if (newFocus && focusedComponent() == newFocus)
         newFocus->setFocused(true);
 }
 
