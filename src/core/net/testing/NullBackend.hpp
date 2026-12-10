@@ -47,7 +47,7 @@ class NullBackend final: public IoBackend
 
     void detach(ReadinessHandler& handler) noexcept override { _attached.erase(&handler); }
 
-    /// @param timeout Ignored: see the class documentation.
+    /// Ignores the timeout: see the class documentation.
     /// @return Always nothing dispatched.
     [[nodiscard]] WaitResult wait(std::optional<platform::SteadyDuration> /*timeout*/) override
     {

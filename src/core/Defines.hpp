@@ -16,6 +16,7 @@
 #if defined(__GNUC__) || defined(__clang__)
     #define CORE_PACKED __attribute__((packed))
 #else
+    /// Packs a struct without padding where the compiler supports it; nothing elsewhere.
     #define CORE_PACKED /*!*/
 #endif
 
@@ -24,12 +25,15 @@
     #define CORE_CONCEPTS_SUPPORTED
     #define CORE_REQUIRES(x) requires x
 #else
+    /// A `requires x` clause where concepts are supported; nothing elsewhere.
+    /// @param x The constraint expression.
     #define CORE_REQUIRES(x) /*!*/
 #endif
 
 #if (defined(__cpp_consteval) && __cpp_consteval >= 201811L)
     #define CORE_CONSTEVAL consteval
 #else
+    /// `consteval` where the compiler supports it, `constexpr` elsewhere.
     #define CORE_CONSTEVAL constexpr
 #endif
 
@@ -43,6 +47,7 @@
     #endif
 #endif
 #ifndef CORE_LIFETIMEBOUND
+    /// Clang's `[[clang::lifetimebound]]` where available, nothing elsewhere (see above).
     #define CORE_LIFETIMEBOUND /*!*/
 #endif
 
@@ -51,5 +56,6 @@
 #if (defined(__cpp_lib_constexpr_algorithms) && __cpp_lib_constexpr_algorithms >= 201806L)
     #define CORE_CONSTEXPR constexpr
 #else
+    /// `constexpr` where the standard algorithms are constexpr, nothing elsewhere.
     #define CORE_CONSTEXPR /**/
 #endif

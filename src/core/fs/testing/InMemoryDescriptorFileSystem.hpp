@@ -109,7 +109,9 @@ class CORE_FS_API InMemoryDescriptorFileSystem final: public IDescriptorFileSyst
     /// @throws std::invalid_argument Where nothing has that path.
     void setAccessFacts(std::string_view path, AccessFacts facts);
 
-    /// Opens the directory @p hostDirectory of the model: `/`, `.` and the empty path are its root.
+    /// Opens the directory @p hostDirectory of the model.
+    ///
+    /// `/`, `.` and the empty path are its root.
     /// @param hostDirectory A `/`-separated path from the root.
     /// @param flags The rights the root carries; `Write` is `IsDirectory`.
     /// @return The descriptor.

@@ -49,6 +49,10 @@ jobs:
     name: Build the site (strict) and the API reference
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    # The Doxygen the API reference is kept warning-free under; see "Install Doxygen" below.
+    env:
+      DOXYGEN_VERSION: "1.18.0"
+      DOXYGEN_SHA256: 14fa81bdc34171edb5f1f02b1d60e74802f0439b77fa44e592565d517d72df90
     steps:
       - uses: actions/checkout@v7
 
@@ -65,12 +69,36 @@ jobs:
       - name: mkdocs build --strict
         run: mkdocs build --strict
 
-      # After mkdocs, which empties site/ before it writes.
-      - name: Install Doxygen
-        run: sudo apt-get update -q && sudo apt-get install -y -q doxygen graphviz
+      # Graphviz only: Doxygen itself is pinned below. After mkdocs, which empties site/ before it
+      # writes.
+      - name: Install Graphviz
+        run: scripts/ci-retry.sh sudo apt-get update -q && scripts/ci-retry.sh sudo apt-get install -y -q graphviz
 
+      # The Doxyfile fails on any warning (WARN_AS_ERROR), so the warnings this job sees must be the
+      # ones a contributor sees locally: the reference is kept clean under Doxygen 1.18.0, and
+      # Ubuntu 24.04's apt package is 1.9.8, whose C++20 parser and Markdown rules report warnings
+      # 1.18 does not. Hence the official release binary, checked against the pinned digest before
+      # anything is unpacked. Bumping it is the job's two env lines plus a clean local run.
+      - name: Install Doxygen ${{ env.DOXYGEN_VERSION }}
+        run: |
+          archive="doxygen-${DOXYGEN_VERSION}.linux.bin.tar.gz"
+          scripts/ci-retry.sh curl -sSfL -o "$RUNNER_TEMP/$archive" \
+            "https://github.com/doxygen/doxygen/releases/download/Release_${DOXYGEN_VERSION//./_}/$archive"
+          echo "$DOXYGEN_SHA256  $RUNNER_TEMP/$archive" | sha256sum --check --strict
+          mkdir -p "$RUNNER_TEMP/doxygen"
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP/doxygen" --strip-components=1
+          # A release build prints the bare version; tolerate a trailing commit hash all the same.
+          case "$("$RUNNER_TEMP/doxygen/bin/doxygen" --version)" in
+            "$DOXYGEN_VERSION" | "$DOXYGEN_VERSION "*) ;;
+            *) echo "::error::the unpacked doxygen is not $DOXYGEN_VERSION"; exit 1 ;;
+          esac
+          echo "$RUNNER_TEMP/doxygen/bin" >> "$GITHUB_PATH"
+
+      # FAIL_ON_WARNINGS lets Doxygen run to the end and only then exit non-zero, so a failing run
+      # lists every warning in this step's log, not just the first.
       - name: doxygen docs/Doxyfile
         run: |
+          doxygen --version
           doxygen docs/Doxyfile
           test -f site/api/index.html || { echo "::error::doxygen wrote no site/api/index.html"; exit 1; }
 

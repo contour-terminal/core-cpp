@@ -1093,7 +1093,11 @@ class CORE_NET_API EventLoop: public async::IExecutor
             /// Files the root for release, and stays suspended.
             struct FinalAwaiter
             {
+                /// @return False: always suspend, so the frame is filed before anything frees it.
                 [[nodiscard]] bool await_ready() const noexcept { return false; }
+                /// Files the finished root for release by the loop, directly or by hand-over from another
+                /// thread.
+                /// @param self The finished root.
                 void await_suspend(std::coroutine_handle<promise_type> self) const noexcept
                 {
                     auto& promise = self.promise();
@@ -1104,15 +1108,20 @@ class CORE_NET_API EventLoop: public async::IExecutor
                     else
                         promise.loop->handOverFinishedRoot(promise.slot);
                 }
+                /// Never reached: a root at its final suspension is destroyed, not resumed.
                 void await_resume() const noexcept {}
             };
 
+            /// @return The root owning this coroutine's frame.
             [[nodiscard]] SpawnedRoot get_return_object() noexcept
             {
                 return SpawnedRoot { std::coroutine_handle<promise_type>::from_promise(*this) };
             }
+            /// Starts suspended, so the loop records where the root sits before it runs.
             [[nodiscard]] std::suspend_always initial_suspend() const noexcept { return {}; }
+            /// @return The awaiter that files the finished root for release.
             [[nodiscard]] FinalAwaiter final_suspend() const noexcept { return {}; }
+            /// Accepts the body's `co_return;`: a spawned flow has no result.
             void return_void() const noexcept {}
             /// A spawned flow's exception ends the flow and goes no further, as it always has: the
             /// root is owned by the loop, and there is nobody to rethrow it to.

@@ -30,6 +30,7 @@ struct Ipv4Address
 {
     std::array<std::uint8_t, 4> octets {}; ///< The four octets, in the order they are written.
 
+    /// Compares octet by octet, most significant first.
     auto operator<=>(Ipv4Address const&) const = default;
 };
 
@@ -40,6 +41,7 @@ struct Ipv6Address
 {
     std::array<std::uint16_t, 8> segments {}; ///< The eight segments, in the order they are written.
 
+    /// Compares segment by segment, most significant first.
     auto operator<=>(Ipv6Address const&) const = default;
 };
 
@@ -64,6 +66,7 @@ struct IpSocketAddress
         return std::holds_alternative<Ipv6Address>(address) ? AddressFamily::Ipv6 : AddressFamily::Ipv4;
     }
 
+    /// @return Whether address, port, flow label and scope are all equal.
     bool operator==(IpSocketAddress const&) const = default;
 };
 

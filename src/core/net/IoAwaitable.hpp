@@ -185,7 +185,7 @@ class ResultAwaitable
 
     ResultAwaitable& operator=(ResultAwaitable&&) = delete;
 
-    /// **Retires an operation that was armed and never awaited.** `[[nodiscard]]` makes dropping a
+    /// **Retires an operation that was armed and never awaited**. `[[nodiscard]]` makes dropping a
     /// socket operation a warning rather than a mistake nobody sees, but a warning is not a
     /// guarantee: an owner claims its slot when the verb is called, and an awaitable destroyed
     /// before it is ever awaited would leave that slot pointing at freed storage. Reached also on

@@ -59,7 +59,9 @@ inline constexpr auto TlsExchangeBound = std::chrono::milliseconds { 10'000 };
 /// strict peer to speak TLS over.
 struct TlsLoopback
 {
+    /// The platform's default backend the loop runs on.
     std::unique_ptr<IoBackend> backend = makeDefaultBackend();
+    /// The loop both ends of the socket pair are registered with.
     EventLoop loop { *backend };
     std::unique_ptr<ISocket> transport;  ///< The end the context under test wraps; moved out by it.
     std::unique_ptr<ISocket> wire;       ///< The strict peer's plaintext end.
@@ -86,7 +88,9 @@ struct TlsLoopback
 struct HandshakeOutcome
 {
     bool finished = false; ///< Both ends answered in time.
+    /// The context under test's answer; a timeout until it answers.
     std::expected<void, NetError> local = std::unexpected(makeNetError(NetErrorCode::Timeout));
+    /// The strict peer's answer; "never answered" until it does.
     std::expected<void, std::string> peer = std::unexpected(std::string { "never answered" });
 };
 

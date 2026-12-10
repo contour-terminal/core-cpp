@@ -141,13 +141,16 @@ class InlineAddressResolver final: public IAsyncAddressResolver
     {
     }
 
-    /// @copydoc IAsyncAddressResolver::resolve
+    /// Resolves @p host on the calling thread, without suspending.
     ///
-    /// @p loop is accepted and ignored: this resolver has nothing to hand back FROM, so honouring
+    /// The loop argument is accepted and ignored: this resolver has nothing to hand back FROM, so honouring
     /// it would mean suspending for no reason. A failure carries the code
     /// @c IAddressResolver::resolveClassified gave it. Host text @c detail::checkLookupHost refuses
     /// (empty, an embedded NUL, more than 253 bytes) is @c NetErrorCode::AddressError, and @p inner
     /// is never asked, as with the threaded and the executor resolvers.
+    /// @param host Hostname or literal address, unbracketed.
+    /// @param port TCP port in host byte order.
+    /// @return The candidates, or why the lookup produced none.
     [[nodiscard]] async::Task<ResolveResult> resolve(std::string host,
                                                      std::uint16_t port,
                                                      EventLoop* /*loop*/) override
