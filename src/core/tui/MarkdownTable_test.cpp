@@ -485,7 +485,7 @@ TEST_CASE("MarkdownTable.stripInlineMarkdown.html_tags_it_does_not_reduce")
     CHECK(stripInlineMarkdown(R"(<a href="u">open)") == R"(<a href="u">open)");
     CHECK(stripInlineMarkdown("</a>") == "</a>");
     CHECK(stripInlineMarkdown("<b>bold</b>") == "<b>bold</b>");
-    CHECK(stripInlineMarkdown("<img src=x.png>") == "");
+    CHECK(stripInlineMarkdown("<img src=x.png>").empty());
 }
 
 TEST_CASE("MarkdownTable.stripInlineMarkdown.anchor_label_is_stripped_recursively")
