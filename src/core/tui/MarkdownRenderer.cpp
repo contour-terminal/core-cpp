@@ -893,13 +893,6 @@ namespace
     /// @brief Row index a cell-style callback receives for a table's header row.
     constexpr auto HeaderRowIndex = std::numeric_limits<std::size_t>::max();
 
-    /// @brief Whether a compact table emphasizes its header row and underlines it.
-    enum class CompactHeader : std::uint8_t
-    {
-        Plain,      ///< The header renders like a data row, with no underline.
-        Emphasized, ///< The header renders in the header style, underlined.
-    };
-
     /// @brief Whether table cells word-wrap to their column width.
     enum class CellWrapping : std::uint8_t
     {
@@ -1297,12 +1290,12 @@ void MarkdownRenderer::renderTable(ParsedTable const& table)
 {
     if (_tableRenderStyle == TableRenderStyle::Compact)
     {
-        renderTableCompact(table, /*showHeader=*/true);
+        renderTableCompact(table, CompactHeader::Emphasized);
         return;
     }
     if (_tableRenderStyle == TableRenderStyle::Plain)
     {
-        renderTableCompact(table, /*showHeader=*/false);
+        renderTableCompact(table, CompactHeader::Plain);
         return;
     }
 
@@ -1423,7 +1416,7 @@ void MarkdownRenderer::renderTable(ParsedTable const& table)
     renderHLine(border.bottomLeft, border.bottomT, border.bottomRight);
 }
 
-void MarkdownRenderer::renderTableCompact(ParsedTable const& table, bool showHeader)
+void MarkdownRenderer::renderTableCompact(ParsedTable const& table, CompactHeader header)
 {
     auto widths = computeColumnWidths(table);
     if (_maxWidth > 0)
@@ -1436,8 +1429,7 @@ void MarkdownRenderer::renderTableCompact(ParsedTable const& table, bool showHea
         .indent = _indent,
         .wrapping = _maxWidth > 0 ? CellWrapping::On : CellWrapping::Off,
     };
-    CompactTableWriter { context, table, std::move(widths) }.render(showHeader ? CompactHeader::Emphasized
-                                                                               : CompactHeader::Plain);
+    CompactTableWriter { context, table, std::move(widths) }.render(header);
 }
 
 void MarkdownRenderer::renderHeading(int level, std::string_view text)
