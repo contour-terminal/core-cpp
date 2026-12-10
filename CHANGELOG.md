@@ -59,6 +59,13 @@ workflow refuses one without a section here.
   expression to `__builtin_constant_p`, which evaluates it a second time, so the await runs twice; it
   hung contour's `vthost_test` on GCC 15. Await into a local, then assert on the local
   (`.agent/rules/testing.md`). `AsyncBufferedReader_test.cpp`'s one such assertion now does.
+- **`core::platform::UniqueFd`** (`<core/platform/UniqueFd.hpp>`, POSIX only), part of
+  [#72](https://github.com/contour-terminal/core-cpp/issues/72): a move-only owner of one file
+  descriptor whose every member is `noexcept`. `-1` is none; `get()`, `isOpen()`, `reset()`,
+  `reset(fd)`, `release()`, and `close()`, which returns the `errno` of a failed close as a
+  `std::error_code`. A close is one `close(2)` call and is never retried on `EINTR`, which on Linux
+  could close a descriptor another thread had just been given. `BasicUniqueFd<Closer>` takes the
+  closer as a seam.
 
 ### Fixed
 

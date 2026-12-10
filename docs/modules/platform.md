@@ -20,6 +20,7 @@ the interrupt throttle.
 | `<core/platform/PlatformError.hpp>` | `PlatformError`, the error of this module's fallible operations, and `toString()` |
 | `<core/platform/Wakeup.hpp>` | `Wakeup`, a signal one thread raises to wake another out of `poll()` or `WaitForMultipleObjects()`: an eventfd on Linux, a self-pipe on macOS and the BSDs, an event on Windows |
 | `<core/platform/SystemPipe.hpp>` | `createSystemPipe()`: an in-process byte channel whose read end an event loop can wait on, on every platform; `ChannelResult`, what one read of it produced |
+| `<core/platform/UniqueFd.hpp>` | `UniqueFd`, the move-only, non-throwing owner of one POSIX file descriptor; POSIX only, see [below](#owning-a-file-descriptor) |
 | `<core/platform/WinsockInit.hpp>` | `ensureWinsockInitialized()`, once per process; a no-op off Windows |
 | `<core/platform/SignalHandler.hpp>` | `SignalHandler`: SIGCHLD, SIGTSTP, SIGCONT and SIGINT through signalfd on Linux and handlers elsewhere, Ctrl+C and Ctrl+Break on Windows, and an optional `Wakeup` to raise on an interrupt |
 | `<core/platform/MessageQueue.hpp>` | `MessageQueue<T>`, a thread-safe queue that can raise a `Wakeup` on every push |
@@ -70,6 +71,30 @@ interface:
 The POSIX file-info provider was endo's `LinuxFileInfoProvider`, which used nothing Linux-specific;
 it is one implementation, `PosixFileInfoProvider`, for every POSIX system. Each call makes a new
 provider.
+
+## Owning a file descriptor
+
+`UniqueFd` (`<core/platform/UniqueFd.hpp>`) owns one POSIX file descriptor and closes it exactly
+once: when it is destroyed, in `reset()`, or in `close()`. It is move-only, and `-1` means it owns
+none, as does every other negative value it is given. `get()` borrows the descriptor, `isOpen()`
+asks whether there is one, `release()` hands it over unclosed, `reset(fd)` closes the old one and
+owns `fd` (resetting to the descriptor already owned changes nothing), and `close()` returns
+`std::expected<void, std::error_code>` with the `errno` of a close that failed. The destructor and
+`reset()` ignore that error. Nothing in it throws.
+
+**A close is never retried, `EINTR` included.** After an interrupted `close(2)` POSIX.1-2017 leaves
+the descriptor's state unspecified; Linux and FreeBSD have already freed it, and macOS's manual page
+lists `EINTR` without saying. A retry there closes whatever the kernel handed out under that number
+in the meantime, which in a threaded process can be another thread's fresh descriptor. So the owner
+gives the descriptor up whatever the call returned, and `close()` reports `EINTR` like any other
+error.
+
+It is `BasicUniqueFd<PosixFdCloser>`. The closer is the seam: a test passes one that records and
+fails the close, and an owner that must close through something else passes its own. The default
+closer takes no space, so a `UniqueFd` is the size of an `int`.
+
+POSIX only: the header is not published on Windows or under Emscripten, and refuses to compile on
+Windows.
 
 ## Replacing a file durably
 

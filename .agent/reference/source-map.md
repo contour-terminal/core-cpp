@@ -47,9 +47,10 @@ src/core/
                             FieldEncoder, FieldDecoder (tolerant `visitFields` structs), DecodeError
   platform/                 core::platform (endo platform, one merged Clock): Clock (re-exports
                             core/Clock.hpp; CachedClock, the wall clocks), Types,
-                            PlatformError, Wakeup, SignalHandler, SystemPipe, WinsockInit,
-                            MessageQueue, FileSystem, FileInfoProvider, ProcessEnvironment,
-                            UserPaths, PathUtils, GlobMatch, FileUri, SystemInfo, StringUtils;
+                            PlatformError, Wakeup, SignalHandler, SystemPipe, UniqueFd (POSIX),
+                            WinsockInit, MessageQueue, FileSystem, FileInfoProvider,
+                            ProcessEnvironment, UserPaths, PathUtils, GlobMatch, FileUri,
+                            SystemInfo, StringUtils;
                             detail/ posix/ linux/ windows/ are private; testing/ holds the fakes
                             (InMemoryFileSystem, MockFileInfoProvider, TestProcessEnvironment,
                             TestWorkingDirectory)
