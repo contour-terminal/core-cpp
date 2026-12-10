@@ -408,9 +408,9 @@ auto InputDialog::processEvent(InputEvent const& event) -> DialogResult
             case KeyCode::End: _cursor = _value.size(); return DialogResult::Changed;
 
             default:
-                if (isTextProducingKey(key->key))
+                if (auto const typed = typedCodepoint(*key))
                 {
-                    auto const utf8 = detail::encodeUtf8(key->codepoint);
+                    auto const utf8 = detail::encodeUtf8(*typed);
                     _value.insert(_cursor, utf8);
                     _cursor += utf8.size();
                     return DialogResult::Changed;

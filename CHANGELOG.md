@@ -155,6 +155,12 @@ workflow refuses one without a section here.
   defining `stb_image` itself. The row now finds an installed stb through `find_package(Stb)`, the find module
   vcpkg's stb port ships (a packager without one puts their own on `CMAKE_MODULE_PATH`), and builds `stb_image`
   over its `Stb_INCLUDE_DIR`; without one it is fetched as before. `core-cpp.system-stb` holds it.
+- **`InputDialog` no longer types a NUL byte for a keypad digit with NumLock off**
+  ([#136](https://github.com/contour-terminal/core-cpp/issues/136)). In the Kitty keyboard protocol a keypad digit
+  or the decimal key with NumLock off arrives with no text (`CSI 57399 u` for keypad 0), and `InputDialog` asked
+  only whether the key *can* type text, so it inserted the event's code point 0 into the value. The new
+  `typedCodepoint(KeyEvent)` answers whether this press types a character and which, and `InputDialog` and
+  `InputField` both ask it.
 
 ### Performance
 

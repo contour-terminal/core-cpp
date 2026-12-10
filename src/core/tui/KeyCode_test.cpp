@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
+#include <core/tui/InputEvent.hpp>
 #include <core/tui/KeyCode.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
 #include <cstdint>
+#include <optional>
 
 using namespace core::tui;
 
@@ -95,4 +97,25 @@ TEST_CASE("KeyCode.isPrintable_rejects_what_is_not_a_printable_character", "[tui
                                 std::uint32_t { 0x110000 });
     CAPTURE(value);
     CHECK_FALSE(isPrintable(static_cast<KeyCode>(value)));
+}
+
+// ============================================================================
+// typedCodepoint(): the one answer to "what does this key type?" (core-cpp#136)
+// ============================================================================
+
+TEST_CASE("KeyEvent.typedCodepoint_is_the_character_a_text_key_carries", "[tui,keycode]")
+{
+    CHECK(typedCodepoint(KeyEvent { .key = keyCodeFromCodepoint(U'a'), .codepoint = U'a' }) == U'a');
+    CHECK(typedCodepoint(KeyEvent { .key = KeyCode::Kp0, .codepoint = U'0' }) == U'0');
+    CHECK(typedCodepoint(KeyEvent { .key = KeyCode::KpAdd, .codepoint = U'+' }) == U'+');
+}
+
+TEST_CASE("KeyEvent.typedCodepoint_is_nothing_for_a_key_that_carries_no_character", "[tui,keycode]")
+{
+    // A keypad digit with NumLock off: a text-producing key, but this press types nothing.
+    CHECK(typedCodepoint(KeyEvent { .key = KeyCode::Kp0 }) == std::nullopt);
+    CHECK(typedCodepoint(KeyEvent { .key = KeyCode::KpDecimal }) == std::nullopt);
+    // A special key types nothing, whatever code point it carries.
+    CHECK(typedCodepoint(KeyEvent { .key = KeyCode::Enter, .codepoint = U'\r' }) == std::nullopt);
+    CHECK(typedCodepoint(KeyEvent { .key = KeyCode::Left }) == std::nullopt);
 }

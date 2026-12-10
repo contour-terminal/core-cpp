@@ -1196,7 +1196,7 @@ auto InputField::handleKey(KeyEvent const& key) -> InputFieldAction
     // ========================================================================
     // Printable characters
     // ========================================================================
-    if (key.codepoint != 0 && !ctrl && !alt && isTextProducingKey(key.key))
+    if (auto const character = typedCodepoint(key); character && !ctrl && !alt)
     {
         // Save undo state before any changes
         saveUndoState();
@@ -1208,7 +1208,7 @@ auto InputField::handleKey(KeyEvent const& key) -> InputFieldAction
             deleteSelection();
         }
 
-        auto cp = key.codepoint;
+        auto cp = *character;
         // Handle Shift and CapsLock modifiers for letter capitalization
         // Kitty keyboard protocol sends lowercase codepoint + modifier flags
         // CapsLock XOR Shift: either one (but not both) should uppercase letters
