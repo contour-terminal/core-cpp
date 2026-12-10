@@ -29,6 +29,8 @@ workflow refuses one without a section here.
   the operating system's report (`sysctlbyname()` on macOS, `getauxval()` on Linux, `elf_aux_info()` on FreeBSD,
   `IsProcessorFeaturePresent()` on Windows); nothing elsewhere. The architecture is the compiler's, so an
   x86-64 process under Rosetta reports what Rosetta offers.
+- **`core::tui::cutToDisplayWidth(text, width)`**: the longest prefix of whole grapheme clusters that fits in a
+  number of display columns.
 
 ### Fixed
 
@@ -53,6 +55,15 @@ workflow refuses one without a section here.
 - **A component that is no longer drawn takes no clicks** ([#67](https://github.com/contour-terminal/core-cpp/issues/67)).
   A component whose area, clipped to its parent, is empty kept the screen bounds of the last frame that drew it, so
   a click on cells that now show something else still reached it. It now has empty bounds until it is drawn again.
+- **Box titles and list labels are measured and cut in display columns** ([#68](https://github.com/contour-terminal/core-cpp/issues/68)).
+  `Canvas::drawBox` cut its title by bytes and centred it by its byte count, so a multi-byte title lost characters,
+  sat off-centre, or vanished; `List::render` shortened a label by bytes and could write a lone UTF-8 lead byte
+  before the ellipsis. Both now cut at grapheme-cluster boundaries in display columns.
+- **`core::tui::displayWidth()` counts display columns, and `truncate()` cuts at grapheme clusters.**
+  `displayWidth()` counted code points, so a wide character (CJK, most emoji) counted one column instead of two;
+  `truncate()` could cut inside a cluster. Code that laid text out with them now gets the columns the terminal
+  draws. `truncateToDisplayWidth()` (`MarkdownTable.hpp`) no longer pops bytes, which could leave a partial UTF-8
+  sequence.
 
 ## [0.25.1] - 2026-11-30
 

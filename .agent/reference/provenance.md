@@ -960,6 +960,7 @@ others in notes.
 | `src/core/tui/TestHelpers.hpp` | contour-terminal/endo | `src/tui/TestHelpers.hpp` | `f774a210ce989e5947b8f61d715068b1dc96088c` | core-cpp#30: the completer types are qualified `completer::` |
 | `src/core/tui/Text.cpp` | contour-terminal/endo | `src/tui/Text.cpp` | `f774a210ce989e5947b8f61d715068b1dc96088c` | - |
 | `src/core/tui/Text.hpp` | contour-terminal/endo | `src/tui/Text.hpp` | `f774a210ce989e5947b8f61d715068b1dc96088c` | - |
+| `src/core/tui/TextColumns_test.cpp` | origin: core-cpp | - | - | display-column measuring and cutting: Text.hpp's helpers, drawBox titles and List labels (core-cpp#68) |
 | `src/core/tui/TextDecorator.hpp` | contour-terminal/endo | `src/tui/TextDecorator.hpp` | `f774a210ce989e5947b8f61d715068b1dc96088c` | - |
 | `src/core/tui/Theme.cpp` | contour-terminal/endo | `src/tui/Theme.cpp` | `f774a210ce989e5947b8f61d715068b1dc96088c` | A7 fix round 1b: the path-gradient colours are described as blue and teal, not as one application's signature |
 | `src/core/tui/Theme.hpp` | contour-terminal/endo | `src/tui/Theme.hpp` | `f774a210ce989e5947b8f61d715068b1dc96088c` | A7 fix round 1b: `categoryColorFromIndex()`'s Doxygen names a host's own highlighter rather than `endo::TokenCategory` |
