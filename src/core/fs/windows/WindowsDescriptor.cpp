@@ -1305,11 +1305,12 @@ namespace
         template <typename Bytes>
         [[nodiscard]] async::Task<FsResult<std::size_t>> writeOwned(Bytes bytes, std::uint64_t offset) const
         {
-            return submit([handle = handle(), flags = flags(), bytes = std::move(bytes), offset]() {
+            return submit([handle = handle(), flags = flags(), held = std::move(bytes), offset]() mutable {
+                auto const owned = std::move(held); // dropped, and a secret wiped, when the write returns
                 return checkRights(flags, Operation::Write).and_then([&]() -> FsResult<std::size_t> {
-                    if (offset > OffsetMax || bytes.size() > OffsetMax - offset)
+                    if (offset > OffsetMax || owned.size() > OffsetMax - offset)
                         return refuse(FsErrorCode::FileTooLarge);
-                    return writeAll(handle->get(), bytes, [offset](std::size_t written) {
+                    return writeAll(handle->get(), owned, [offset](std::size_t written) {
                         return overlappedAt(offset + written);
                     });
                 });
@@ -1320,12 +1321,13 @@ namespace
         template <typename Bytes>
         [[nodiscard]] async::Task<FsResult<std::size_t>> appendOwned(Bytes bytes) const
         {
-            return submit([appendHandle = _appendHandle, flags = flags(), bytes = std::move(bytes)]() {
+            return submit([appendHandle = _appendHandle, flags = flags(), held = std::move(bytes)]() mutable {
+                auto const owned = std::move(held); // dropped, and a secret wiped, when the write returns
                 return checkRights(flags, Operation::Append).and_then([&]() -> FsResult<std::size_t> {
                     if (!appendHandle)
                         return refuse(FsErrorCode::BadDescriptor);
                     // An offset of all ones writes at the end of the file.
-                    return writeAll(appendHandle->get(), bytes, [](std::size_t) {
+                    return writeAll(appendHandle->get(), owned, [](std::size_t) {
                         auto overlapped = OVERLAPPED {};
                         overlapped.Offset = 0xFFFF'FFFFU;
                         overlapped.OffsetHigh = 0xFFFF'FFFFU;

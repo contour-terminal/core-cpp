@@ -9,6 +9,15 @@ workflow refuses one without a section here.
 
 ## [Unreleased]
 
+### Breaking
+
+- **`IDescriptor` has two new pure virtuals, `writeSecret(core::SecretBytes, std::uint64_t)` and
+  `appendSecret(core::SecretBytes)`** ([#107](https://github.com/contour-terminal/core-cpp/issues/107)). Migration:
+  an implementation outside core-cpp, a test double or decorator included, overrides both (a decorator forwards
+  them), keeping the bytes in the `SecretBytes` and copying them nowhere else. They are declared after every older
+  member, so the older vtable slots do not move, but the vtable grows: every `IDescriptor` implementer and caller
+  rebuilds. Of the consumers, only Isoline implements `IDescriptor` (its test doubles).
+
 ### Added
 
 - **`core::Sha256` hashes on the CPU's SHA-256 instructions** ([#112](https://github.com/contour-terminal/core-cpp/issues/112)):
@@ -81,11 +90,10 @@ workflow refuses one without a section here.
   ([#107](https://github.com/contour-terminal/core-cpp/issues/107)). `write()` and `append()` take a
   `std::vector<std::byte>` by value, so writing a key left a heap copy that was freed without a wipe, out of the
   caller's reach. The new calls take a `core::SecretBytes` (`<core/SecretBytes.hpp>`), a move-only copy of the bytes
-  in a buffer it owns and wipes with `secureZero` before freeing; the task holding it wipes it when it is destroyed,
-  after the write completed or failed, after a stop that kept it from running, or when it is dropped unstarted. The
-  native file systems and the in-memory model override both. They are virtual with a default, so an `IDescriptor`
-  written outside core-cpp still compiles; there they refuse with `Unsupported`, and wipe, rather than fall back on
-  `write()`'s unwiped vector -- a decorator should forward them.
+  in a buffer it owns and wipes with `secureZero` before freeing. The job drops it as soon as the write returns, on
+  the blocking executor; where the write never runs (a stop before the hop, a task dropped unstarted) the task wipes
+  it when it is destroyed. The native file systems and the in-memory model implement both. They are pure virtual:
+  see **Breaking**.
 
 ### Fixed
 

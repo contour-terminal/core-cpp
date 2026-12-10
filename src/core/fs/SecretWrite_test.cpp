@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // `writeSecret` and `appendSecret` take their bytes as a `SecretBytes`, and the copy it owns is
-// wiped on every path the call can take: written, refused, stopped before it ran, and abandoned
-// before it started (core-cpp#107). Each case hands the call a secret whose wipe is a recorder,
-// which keeps what the buffer held, wipes it with secureZero and keeps what it holds afterwards; the
-// buffer it is handed must be the very one the secret was copied into.
+// wiped on every path the call can take: written, refused, stopped before it ran, stopped after it
+// hopped (where it is wiped as the write returns, on the blocking executor), and abandoned before it
+// started (core-cpp#107). SecretWriteMemory_test.cpp holds that no other copy is left behind. Each case hands
+// the call a secret whose wipe is a recorder, which keeps what the buffer held, wipes it with secureZero and
+// keeps what it holds afterwards; the buffer it is handed must be the very one the secret was copied into.
 #include <core/ConstantTime.hpp>
 #include <core/SecretBytes.hpp>
 #include <core/async/Cancellation.hpp>
@@ -189,6 +190,44 @@ TEST_CASE("secret write: a call stopped before it ran writes nothing and wipes t
     CHECK(contentOf(fixture, "key").empty());
 }
 
+TEST_CASE(
+    "secret write: a call stopped after the hop still writes, and drops the copy on the blocking executor",
+    "[fs][secret]")
+{
+    // A stop that arrives once the call has hopped does not drop a write (async::offload); the copy
+    // is wiped as soon as the write returns, before the call hops back, not when the task goes.
+    auto fixture = DescriptorFixture::create(GENERATE(FixtureKind::InMemory, FixtureKind::Native));
+    auto const call = GENERATE(SecretCall::Write, SecretCall::Append);
+    auto const file = createFile(fixture, "key", DescriptorFlags::Read | DescriptorFlags::Write);
+    // The setup's own closes are queued on blocking; they are not the call's.
+    fixture.blocking().drain();
+    fixture.home().drain();
+    wipes().clear();
+
+    auto secret = secretOf(Key, &recordingWipe);
+    auto const* address = secret.data();
+    {
+        auto source = StopSource {};
+        auto task = start(*file, call, std::move(secret));
+        task.handle().promise().setStopToken(source.get_token());
+        task.handle().resume();
+        REQUIRE(fixture.blocking().pending() == 1);
+        source.request_stop();
+
+        fixture.blocking().drain();
+        CHECK_FALSE(task.done());
+        requireKeyWipedOnce(address); // on blocking, while the task still lives
+
+        fixture.home().drain();
+        REQUIRE(task.done());
+        auto const written = task.result();
+        CHECK(written == Key.size());
+    }
+
+    CHECK(wipes().size() == 1);
+    CHECK(contentOf(fixture, "key") == Key);
+}
+
 TEST_CASE("secret write: a call abandoned before it started writes nothing and wipes the copy",
           "[fs][secret]")
 {
@@ -223,9 +262,10 @@ Task<FsResult<T>> unsupported()
         .code = FsErrorCode::Unsupported, .systemCode = 0, .context = {} } };
 }
 
-/// A descriptor written before `writeSecret` and `appendSecret` existed: it overrides exactly the
-/// pure virtual members, every one refusing, and still compiles.
-class LegacyDescriptor final: public IDescriptor
+/// A descriptor outside core-cpp that refuses every call, a secret included: the shape of a test
+/// double such as a consumer's failing descriptor. Its `writeSecret` and `appendSecret` are
+/// coroutines that never look at the bytes, which their frames hold all the same.
+class RefusingDescriptor final: public IDescriptor
 {
   public:
     Task<FsResult<core::fs::ReadChunk>> read(std::size_t, std::uint64_t) override
@@ -304,17 +344,24 @@ class LegacyDescriptor final: public IDescriptor
         return unsupported<core::fs::MetadataHash>();
     }
     Task<FsResult<bool>> isSameObject(IDescriptor*) override { return unsupported<bool>(); }
+    Task<FsResult<std::size_t>> writeSecret(SecretBytes, std::uint64_t) override
+    {
+        co_return std::unexpected { FsError {
+            .code = FsErrorCode::Unsupported, .systemCode = 0, .context = {} } };
+    }
+    Task<FsResult<std::size_t>> appendSecret(SecretBytes) override
+    {
+        co_return std::unexpected { FsError {
+            .code = FsErrorCode::Unsupported, .systemCode = 0, .context = {} } };
+    }
 };
 
 } // namespace
 
-TEST_CASE("secret write: a descriptor that does not override it refuses, and still wipes the copy",
-          "[fs][secret]")
+TEST_CASE("secret write: a descriptor that refuses the secret still wipes the copy", "[fs][secret]")
 {
-    // Refusing is the safe default: falling back on `write` would hand the bytes over in a vector
-    // nobody wipes, which is the defect the call exists to remove.
     auto const call = GENERATE(SecretCall::Write, SecretCall::Append);
-    auto descriptor = LegacyDescriptor {};
+    auto descriptor = RefusingDescriptor {};
     wipes().clear();
 
     auto secret = secretOf(Key, &recordingWipe);

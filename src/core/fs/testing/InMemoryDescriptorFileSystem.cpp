@@ -642,23 +642,26 @@ namespace
         template <typename Bytes>
         [[nodiscard]] async::Task<FsResult<std::size_t>> writeOwned(Bytes bytes, std::uint64_t offset) const
         {
-            return submit(
-                [inode = _inode, flags = _flags, bytes = std::move(bytes), offset](InMemoryState& state) {
-                    return checkRights(flags, Operation::Write).and_then([&] {
-                        return state.writeAt(inode, bytes, offset);
-                    });
+            return submit([inode = _inode, flags = _flags, held = std::move(bytes), offset](
+                              InMemoryState& state) mutable {
+                auto const owned = std::move(held); // dropped, and a secret wiped, when the write returns
+                return checkRights(flags, Operation::Write).and_then([&] {
+                    return state.writeAt(inode, owned, offset);
                 });
+            });
         }
 
         /// @c append, over bytes the job owns, as @c writeOwned.
         template <typename Bytes>
         [[nodiscard]] async::Task<FsResult<std::size_t>> appendOwned(Bytes bytes) const
         {
-            return submit([inode = _inode, flags = _flags, bytes = std::move(bytes)](InMemoryState& state) {
-                return checkRights(flags, Operation::Append).and_then([&] {
-                    return state.writeAt(inode, bytes, state.nodes.at(inode).data.size());
+            return submit(
+                [inode = _inode, flags = _flags, held = std::move(bytes)](InMemoryState& state) mutable {
+                    auto const owned = std::move(held); // dropped, and a secret wiped, when the write returns
+                    return checkRights(flags, Operation::Append).and_then([&] {
+                        return state.writeAt(inode, owned, state.nodes.at(inode).data.size());
+                    });
                 });
-            });
         }
 
       public:

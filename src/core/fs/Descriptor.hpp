@@ -26,7 +26,6 @@
 #include <compare>
 #include <cstddef>
 #include <cstdint>
-#include <expected>
 #include <filesystem>
 #include <memory>
 #include <optional>
@@ -329,38 +328,6 @@ class IDescriptor
     /// @return How many bytes were written.
     [[nodiscard]] virtual async::Task<FsResult<std::size_t>> append(std::vector<std::byte> bytes) = 0;
 
-    /// Writes a secret at @p offset, as @c write does, and wipes the one copy of it the call holds
-    /// (core-cpp#107). Needs `Write`.
-    ///
-    /// @c write takes a `std::vector` by value, because the bytes must outlive the caller's call
-    /// expression while the task is in flight; but that vector is freed without a wipe, and its
-    /// caller cannot reach it. Here the call holds the bytes as a @c SecretBytes, which wipes them
-    /// when the task that holds them is destroyed: after the write completed or failed, after a stop
-    /// that kept it from running, and when the task is dropped before it ran.
-    ///
-    /// **An implementation that does not override it refuses with `Unsupported`**, and wipes the
-    /// copy all the same: falling back on @c write would hand the bytes over in a vector nobody
-    /// wipes. An implementation that overrides it must keep the bytes in the @c SecretBytes, and
-    /// copy them nowhere else. The native file systems and the in-memory model do.
-    /// @param bytes What to write.
-    /// @param offset Where.
-    /// @return How many bytes were written.
-    [[nodiscard]] virtual async::Task<FsResult<std::size_t>> writeSecret(
-        [[maybe_unused]] SecretBytes bytes, [[maybe_unused]] std::uint64_t offset)
-    {
-        co_return secretRefused();
-    }
-
-    /// Writes a secret at the end of the file, as @c append does, and wipes the one copy of it the
-    /// call holds, as @c writeSecret does. Needs `Write`. Refused with `Unsupported` where it is not
-    /// overridden.
-    /// @param bytes What to write.
-    /// @return How many bytes were written.
-    [[nodiscard]] virtual async::Task<FsResult<std::size_t>> appendSecret([[maybe_unused]] SecretBytes bytes)
-    {
-        co_return secretRefused();
-    }
-
     /// Tells the system how a range will be accessed.
     /// @param offset Where the range starts.
     /// @param length How long it is; 0 to the end.
@@ -495,16 +462,33 @@ class IDescriptor
     /// @return Whether both refer to one object.
     [[nodiscard]] virtual async::Task<FsResult<bool>> isSameObject(IDescriptor* other) = 0;
 
-  private:
-    /// What @c writeSecret and @c appendSecret answer where they are not overridden. Their bytes
-    /// are a parameter of the coroutine, so the frame that holds them wipes them when it goes.
-    /// @return `Unsupported`.
-    [[nodiscard]] static FsResult<std::size_t> secretRefused()
-    {
-        return std::unexpected { FsError { .code = FsErrorCode::Unsupported,
-                                           .systemCode = 0,
-                                           .context = "this descriptor takes no secret" } };
-    }
+    // writeSecret and appendSecret come last, after every older member, so that every older member
+    // keeps its vtable slot.
+
+    /// Writes a secret at @p offset, as @c write does, and wipes the one copy of it the call holds
+    /// (core-cpp#107). Needs `Write`.
+    ///
+    /// @c write takes a `std::vector` by value, because the bytes must outlive the caller's call
+    /// expression while the task is in flight; but that vector is freed without a wipe, and its
+    /// caller cannot reach it. Here the call holds the bytes as a @c SecretBytes, and drops them --
+    /// wiping them -- as soon as the write returns, on the thread that made it. Where the write
+    /// never runs, the task wipes them when it is destroyed: after a stop that kept it from running,
+    /// and when it is dropped before it ran.
+    ///
+    /// Pure virtual, as both @c async::IExecutor::submit overloads are: an implementation that does
+    /// not take a secret, a decorator in particular, fails to build rather than answering at run
+    /// time. An implementation keeps the bytes in the @c SecretBytes and copies them nowhere else.
+    /// @param bytes What to write.
+    /// @param offset Where.
+    /// @return How many bytes were written.
+    [[nodiscard]] virtual async::Task<FsResult<std::size_t>> writeSecret(SecretBytes bytes,
+                                                                         std::uint64_t offset) = 0;
+
+    /// Writes a secret at the end of the file, as @c append does, and wipes the one copy of it the
+    /// call holds, as @c writeSecret does. Needs `Write`.
+    /// @param bytes What to write.
+    /// @return How many bytes were written.
+    [[nodiscard]] virtual async::Task<FsResult<std::size_t>> appendSecret(SecretBytes bytes) = 0;
 };
 
 /// How two opened directories relate in the real directory tree. `Same` is zero, so a

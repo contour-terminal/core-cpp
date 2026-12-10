@@ -47,12 +47,13 @@ thread and makes the few calls that set it up (on Linux the `openat2` probe and 
   returns a `std::vector<std::byte>`, `write` and `append` take one by value.
 - **A secret is written with `writeSecret` or `appendSecret`** ([#107](https://github.com/contour-terminal/core-cpp/issues/107)).
   The vector `write` takes is freed without a wipe, where its caller cannot reach it; these take a
-  `core::SecretBytes` instead, whose one copy of the bytes is wiped with `secureZero` when the task
-  holding it is destroyed: after the write completed or failed, after a stop that kept it from
-  running, and when the task is dropped before it ran. Both need what `write` and `append` need. An
-  `IDescriptor` written outside core-cpp still compiles: where it does not override them, they refuse
-  with `Unsupported` (and wipe) rather than fall back on `write`'s unwiped vector, so a decorator
-  forwards them. `SecretWrite_test.cpp` watches the wipe on every path, in memory and native.
+  `core::SecretBytes` instead, whose one copy of the bytes is wiped with `secureZero` as soon as the
+  write returns, on `blocking`; where the write never runs -- a stop before the hop, a task dropped
+  before it ran -- the task wipes it when it is destroyed. Both need what `write` and `append` need.
+  They are pure virtual, last in `IDescriptor`: every implementation, a decorator included, overrides
+  them. `SecretWrite_test.cpp` watches the wipe on every path, in memory and native, and
+  `SecretWriteMemory_test.cpp` (`fs-secret-memory`) reads every heap block freed during the call and
+  finds the key in none.
 - **A directory is read in batches.** `IDescriptor::readDirectory` opens an `IDirectoryStream` that
   holds one batch of entries at a time, never the whole listing.
 

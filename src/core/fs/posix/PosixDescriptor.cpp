@@ -866,18 +866,19 @@ namespace
         template <typename Bytes>
         [[nodiscard]] async::Task<FsResult<std::size_t>> writeOwned(Bytes bytes, std::uint64_t offset) const
         {
-            return submit([handle = handle(), flags = flags(), bytes = std::move(bytes), offset]()
+            return submit([handle = handle(), flags = flags(), held = std::move(bytes), offset]() mutable
                               -> FsResult<std::size_t> {
+                auto const owned = std::move(held); // dropped, and a secret wiped, when the write returns
                 return checkRights(flags, Operation::Write).and_then([&]() -> FsResult<std::size_t> {
-                    if (offset > OffsetMax || bytes.size() > OffsetMax - offset)
+                    if (offset > OffsetMax || owned.size() > OffsetMax - offset)
                         return refuse(FsErrorCode::FileTooLarge);
                     auto written = std::size_t { 0 };
-                    while (written < bytes.size())
+                    while (written < owned.size())
                     {
                         auto const count = detail::retryOnInterrupt([&] {
                             return ::pwrite(handle->get(),
-                                            bytes.data() + written,
-                                            bytes.size() - written,
+                                            owned.data() + written,
+                                            owned.size() - written,
                                             static_cast<off_t>(offset + written));
                         });
                         if (count < 0)
@@ -903,9 +904,10 @@ namespace
                            appendHandle = _appendHandle,
                            appendLock = _appendLock,
                            flags = flags(),
-                           bytes = std::move(bytes)]() {
+                           held = std::move(bytes)]() mutable {
+                auto const owned = std::move(held); // dropped, and a secret wiped, when the write returns
                 return checkRights(flags, Operation::Append).and_then([&] {
-                    return detail::appendBytes(handle->get(), appendHandle.get(), *appendLock, bytes);
+                    return detail::appendBytes(handle->get(), appendHandle.get(), *appendLock, owned);
                 });
             });
         }
