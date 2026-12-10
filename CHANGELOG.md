@@ -9,6 +9,23 @@ workflow refuses one without a section here.
 
 ## [Unreleased]
 
+### Added
+
+- **`core::tui::cutToDisplayWidth(text, width)`**: the longest prefix of whole grapheme clusters that fits in a
+  number of display columns.
+
+### Fixed
+
+- **Box titles and list labels are measured and cut in display columns** ([#68](https://github.com/contour-terminal/core-cpp/issues/68)).
+  `Canvas::drawBox` cut its title by bytes and centred it by its byte count, so a multi-byte title lost characters,
+  sat off-centre, or vanished; `List::render` shortened a label by bytes and could write a lone UTF-8 lead byte
+  before the ellipsis. Both now cut at grapheme-cluster boundaries in display columns.
+- **`core::tui::displayWidth()` counts display columns, and `truncate()` cuts at grapheme clusters.**
+  `displayWidth()` counted code points, so a wide character (CJK, most emoji) counted one column instead of two;
+  `truncate()` could cut inside a cluster. Code that laid text out with them now gets the columns the terminal
+  draws. `truncateToDisplayWidth()` (`MarkdownTable.hpp`) no longer pops bytes, which could leave a partial UTF-8
+  sequence.
+
 ## [0.25.1] - 2026-11-30
 
 ### Fixed
