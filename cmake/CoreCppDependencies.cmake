@@ -156,7 +156,8 @@ core_cpp_dependency(Threads
     FIND_PACKAGE Threads
     NO_FETCH)
 
-## @brief WRAP of the Catch2 row: a Catch2 that core-cpp built from source is compiled as C++23.
+## @brief WRAP of the Catch2 row: a Catch2 that core-cpp built from source is compiled as C++23, and
+## sanitized as core-cpp's own code is.
 ##
 ## Catch2 compiles parts of itself only when the standard has them: the
 ## StringMaker<std::string_view> specialization needs C++17. Built at the compiler's default,
@@ -166,6 +167,11 @@ core_cpp_dependency(Threads
 ## OPTIONS, which would write a cache entry into the parent's cache. An IMPORTED Catch2 (from
 ## find_package) was built by someone else and is left alone; one the parent provided never
 ## reaches a WRAP.
+##
+## Under CORE_CPP_SANITIZERS the test runner is instrumented like everything it links: MSVC refuses to
+## link objects whose container annotations differ (LNK2038 `annotate_string`, `annotate_vector`
+## between an /fsanitize=address test and a Catch2 built without it, core-cpp#38), and elsewhere an
+## uninstrumented runner is a blind spot in what the sanitizer checks.
 function(core_cpp_catch2_standard name)
     foreach(alias IN ITEMS Catch2::Catch2 Catch2::Catch2WithMain)
         if(NOT TARGET ${alias})
@@ -180,6 +186,9 @@ function(core_cpp_catch2_standard name)
             set(real ${alias})
         endif()
         set_target_properties(${real} PROPERTIES CXX_STANDARD 23 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
+        if(CORE_CPP_SANITIZER_FLAGS)
+            target_compile_options(${real} PRIVATE ${CORE_CPP_SANITIZER_FLAGS})
+        endif()
     endforeach()
 endfunction()
 
