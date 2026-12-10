@@ -18,9 +18,9 @@ namespace core::tui
 /// @brief RGB color representation.
 struct RgbColor
 {
-    std::uint8_t r = 0;
-    std::uint8_t g = 0;
-    std::uint8_t b = 0;
+    std::uint8_t r = 0; ///< Red component.
+    std::uint8_t g = 0; ///< Green component.
+    std::uint8_t b = 0; ///< Blue component.
 
     /// Componentwise equality.
     [[nodiscard]] constexpr bool operator==(RgbColor const&) const noexcept = default;
@@ -119,7 +119,10 @@ class CORE_TUI_OUTPUT_API SyncGuard
 
     SyncGuard(SyncGuard const&) = delete;
     auto operator=(SyncGuard const&) -> SyncGuard& = delete;
+    /// @brief Takes over the other guard's bracket; the moved-from guard no longer ends it.
     SyncGuard(SyncGuard&&) noexcept;
+    /// @brief Ends this guard's bracket, if any, and takes over the other guard's.
+    /// @return This guard.
     auto operator=(SyncGuard&&) noexcept -> SyncGuard&;
 
   private:

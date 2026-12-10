@@ -52,7 +52,10 @@ class CORE_TUI_CORE_API Completer
     // Non-copyable but movable
     Completer(Completer const&) = delete;
     Completer& operator=(Completer const&) = delete;
+    /// Takes over the providers of another completer.
     Completer(Completer&&) = default;
+    /// Takes over the providers of another completer.
+    /// @return This completer.
     Completer& operator=(Completer&&) = default;
 
     /// @brief Registers a completion provider.

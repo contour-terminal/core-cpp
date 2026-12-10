@@ -38,6 +38,7 @@ class CORE_TUI_CORE_API HoverState
   public:
     /// @brief Callback type for hover events.
     using HoverCallback = std::function<void(HoverInfo const&)>;
+    /// @brief Callback type for the pointer leaving a hovered target.
     using LeaveCallback = std::function<void()>;
 
     /// @brief Default hover delay (500ms).
