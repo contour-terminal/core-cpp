@@ -11,6 +11,7 @@
 #include <core/tui/Unicode.hpp>
 
 #include <algorithm>
+#include <array>
 #include <format>
 #include <limits>
 #include <optional>
@@ -632,160 +633,263 @@ void MarkdownRenderer::renderLine(std::string_view line)
     _output.writeRaw("\n");
 }
 
+namespace
+{
+    /// @brief The styles one inline run renders with.
+    ///
+    /// The emphasis, code and link styles are the theme's, underlined when the base style is, so
+    /// that a heading's or a link's underline is not interrupted by the inline markup inside it.
+    struct InlineStyles
+    {
+        Style const* base;         ///< Style for plain text, or nullptr for unstyled raw output.
+        Style const* boldOverride; ///< The caller's style for bold text, or nullptr for the theme's.
+        Style bold;                ///< `**bold**` and `__bold__`.
+        Style italic;              ///< `*italic*`.
+        Style code;                ///< `` `code` ``.
+        Style link;                ///< Links, autolinks, and the label of an HTML anchor.
+    };
+
+    /// @brief An emphasis delimiter and the style of the text it encloses.
+    struct EmphasisRule
+    {
+        std::string_view delimiter;  ///< Opens and closes the span.
+        Style InlineStyles::* style; ///< Style of the enclosed text.
+    };
+
+    /// @brief The emphasis delimiters, in the order they are tried: `**` before `*`, so that an
+    ///        unclosed `**` still reaches the italic rule.
+    constexpr auto EmphasisRules = std::array {
+        EmphasisRule { "**", &InlineStyles::bold },
+        EmphasisRule { "*", &InlineStyles::italic },
+        EmphasisRule { "__", &InlineStyles::bold },
+    };
+
+    /// @brief The characters that may start an inline construct; plain text runs up to the next one.
+    constexpr auto InlineSpecialCharacters = std::string_view { "`*_[!<" };
+
+    /// @brief The closing tag of an inline HTML anchor.
+    constexpr auto AnchorCloseTag = std::string_view { "</a>" };
+
+    /// @brief Renders inline markdown: code spans, emphasis, links, autolinks, inline HTML anchors
+    ///        and images, and the plain text between them.
+    ///
+    /// Each construct is one rule of a table, tried in order at a character that may start it; the
+    /// first that matches renders its span, and text no rule matches is written as plain text.
+    class InlineRenderer
+    {
+      public:
+        /// @brief Constructs a renderer writing to @p output in the styles of @p theme.
+        /// @param output The terminal output to write to; must outlive the renderer.
+        /// @param theme The styling theme; must outlive the renderer.
+        InlineRenderer(TerminalOutput& output, MarkdownTheme const& theme) noexcept:
+            _output(output), _theme(theme)
+        {
+        }
+
+        /// @brief Renders @p text.
+        /// @param text The inline markdown to render.
+        /// @param baseStyle Style for plain text (nullptr = unstyled raw output).
+        /// @param boldStyle Style override for bold text (nullptr = the theme's).
+        void render(std::string_view text, Style const* baseStyle, Style const* boldStyle)
+        {
+            auto const run = Run { .text = text, .styles = stylesFor(baseStyle, boldStyle) };
+            auto pos = std::size_t { 0 };
+            while (pos < text.size())
+                pos = renderAt(run, pos);
+        }
+
+      private:
+        /// @brief The text being rendered and the styles it renders with.
+        struct Run
+        {
+            std::string_view text; ///< The inline markdown.
+            InlineStyles styles;   ///< Its styles.
+        };
+
+        /// @brief Renders the construct at a position, if it is one.
+        /// @return The position after the construct, or std::nullopt when it does not match.
+        using RuleFn = auto (InlineRenderer::*)(Run const&, std::size_t) -> std::optional<std::size_t>;
+
+        /// @brief An inline construct: the characters that may start it, and how it renders.
+        struct Rule
+        {
+            std::string_view triggers; ///< Characters that may start the construct.
+            RuleFn render;             ///< Renders it.
+        };
+
+        /// @brief The styles a run renders with, given the caller's base and bold styles.
+        [[nodiscard]] auto stylesFor(Style const* baseStyle, Style const* boldStyle) const -> InlineStyles
+        {
+            auto styles = InlineStyles {
+                .base = baseStyle,
+                .boldOverride = boldStyle,
+                .bold = boldStyle ? *boldStyle : _theme.bold,
+                .italic = _theme.italic,
+                .code = _theme.codeInline,
+                .link = _theme.link,
+            };
+            if (baseStyle && baseStyle->underline)
+                for (auto* const style:
+                     std::array { &styles.bold, &styles.italic, &styles.code, &styles.link })
+                    style->underline = true;
+            return styles;
+        }
+
+        /// @brief Renders the construct or the plain text starting at @p pos.
+        /// @return The position after what was rendered.
+        auto renderAt(Run const& run, std::size_t pos) -> std::size_t
+        {
+            // The inline constructs, in the order they are tried at one position.
+            static constexpr auto Rules = std::array {
+                Rule { .triggers = "`", .render = &InlineRenderer::renderCodeSpan },
+                Rule { .triggers = "*_", .render = &InlineRenderer::renderEmphasis },
+                Rule { .triggers = "<", .render = &InlineRenderer::renderHtmlTag },
+                Rule { .triggers = "<", .render = &InlineRenderer::renderAutolink },
+                Rule { .triggers = "[!", .render = &InlineRenderer::renderLinkSpan },
+            };
+            for (auto const& rule: Rules)
+            {
+                if (!rule.triggers.contains(run.text[pos]))
+                    continue;
+                if (auto const next = (this->*rule.render)(run, pos))
+                    return *next;
+            }
+            return renderPlainText(run, pos);
+        }
+
+        /// @brief Inline code: `` `...` `` or ``` ``...`` ``` (CommonMark multi-backtick).
+        auto renderCodeSpan(Run const& run, std::size_t pos) -> std::optional<std::size_t>
+        {
+            auto const span = findInlineCodeEnd(run.text, pos);
+            if (!span)
+                return std::nullopt;
+            _output.writeText(span->content, run.styles.code);
+            return span->endPos;
+        }
+
+        /// @brief Bold and italic, by the first rule of EmphasisRules whose delimiter is closed.
+        auto renderEmphasis(Run const& run, std::size_t pos) -> std::optional<std::size_t>
+        {
+            for (auto const& [delimiter, style]: EmphasisRules)
+            {
+                if (!run.text.substr(pos).starts_with(delimiter))
+                    continue;
+                auto const contentStart = pos + delimiter.size();
+                auto const close = run.text.find(delimiter, contentStart);
+                if (close == std::string_view::npos)
+                    continue;
+                _output.writeText(run.text.substr(contentStart, close - contentStart), run.styles.*style);
+                return close + delimiter.size();
+            }
+            return std::nullopt;
+        }
+
+        /// @brief Inline HTML: an `<a href>` anchor, or an `<img>` that degrades to its alt text.
+        ///
+        /// Block placement of an image happens in renderLine()/renderHtmlContent().
+        auto renderHtmlTag(Run const& run, std::size_t pos) -> std::optional<std::size_t>
+        {
+            auto const tag = parseHtmlTag(run.text, pos);
+            if (!tag || tag->isClosing)
+                return std::nullopt;
+            if (tag->name == "a")
+                return renderHtmlAnchor(run, *tag);
+            if (tag->name == "img")
+            {
+                _output.writeText(htmlAttr(tag->attrs, "alt").value_or(std::string_view {}), plainStyle(run));
+                return tag->endPos;
+            }
+            return std::nullopt;
+        }
+
+        /// @brief An `<a href="...">label</a>` anchor whose opening @p tag has been parsed.
+        auto renderHtmlAnchor(Run const& run, HtmlTag const& tag) -> std::optional<std::size_t>
+        {
+            auto const href = htmlAttr(tag.attrs, "href");
+            auto const rest = run.text.substr(tag.endPos);
+            auto const close = findCaseInsensitive(rest, AnchorCloseTag);
+            if (!href || close == std::string_view::npos)
+                return std::nullopt;
+            renderLinkLabel(run, rest.substr(0, close), *href);
+            return tag.endPos + close + AnchorCloseTag.size();
+        }
+
+        /// @brief A CommonMark autolink: `<https://example.com>` or `<user@example.com>`.
+        ///
+        /// The no-whitespace/no-quote rule of isAutolinkTarget() keeps HTML tags out of it.
+        auto renderAutolink(Run const& run, std::size_t pos) -> std::optional<std::size_t>
+        {
+            auto const close = run.text.find('>', pos + 1);
+            if (close == std::string_view::npos)
+                return std::nullopt;
+            auto const inner = run.text.substr(pos + 1, close - pos - 1);
+            if (!isAutolinkTarget(inner))
+                return std::nullopt;
+            auto const url = isAbsoluteUrl(inner) ? std::string(inner) : std::format("mailto:{}", inner);
+            _output.writeHyperlink(inner, url, run.styles.link);
+            return close + 1;
+        }
+
+        /// @brief A link `[text](url)`, or an image `![alt](src)` that degrades to its alt text.
+        ///
+        /// An image sharing a line with other content is its alt text; block placement happens in
+        /// renderLine()/renderHtmlContent().
+        auto renderLinkSpan(Run const& run, std::size_t pos) -> std::optional<std::size_t>
+        {
+            auto const span = findLinkSpan(run.text, pos);
+            if (!span)
+                return std::nullopt;
+            if (span->isImage)
+                _output.writeText(span->label, plainStyle(run));
+            else
+                renderLinkLabel(run, span->label, span->url);
+            return span->endPos;
+        }
+
+        /// @brief Renders a link's label as inline markdown, hyperlinked when @p url is absolute.
+        ///
+        /// Relative paths and fragments would be broken links in a terminal, so they are not
+        /// clickable. Recursing over the label renders the README badge idiom
+        /// `[![alt](badge.svg)](target)` as its alt text, hyperlinked.
+        void renderLinkLabel(Run const& run, std::string_view label, std::string_view url)
+        {
+            auto const clickable = isAbsoluteUrl(url);
+            if (clickable)
+                _output.beginHyperlink(url, {});
+            render(label, &run.styles.link, run.styles.boldOverride);
+            if (clickable)
+                _output.endHyperlink();
+        }
+
+        /// @brief Plain text from @p pos up to the next character that may start a construct.
+        /// @return The position after the text.
+        auto renderPlainText(Run const& run, std::size_t pos) -> std::size_t
+        {
+            auto const end =
+                std::min(run.text.find_first_of(InlineSpecialCharacters, pos + 1), run.text.size());
+            auto const span = run.text.substr(pos, end - pos);
+            if (run.styles.base)
+                _output.writeText(span, *run.styles.base);
+            else
+                _output.writeRaw(span);
+            return end;
+        }
+
+        /// @brief The style of text that degrades to plain text, such as an image's alt text.
+        [[nodiscard]] static auto plainStyle(Run const& run) -> Style
+        {
+            return run.styles.base ? *run.styles.base : Style {};
+        }
+
+        TerminalOutput& _output;
+        MarkdownTheme const& _theme;
+    };
+
+} // namespace
+
 void MarkdownRenderer::renderInline(std::string_view text, Style const* baseStyle, Style const* boldStyle)
 {
-    auto effectiveBold = boldStyle ? *boldStyle : _theme.bold;
-    auto effectiveItalic = _theme.italic;
-    auto effectiveCode = _theme.codeInline;
-    auto effectiveLink = _theme.link;
-
-    // Inherit underline from base style so decorations aren't interrupted by inline emphasis.
-    if (baseStyle && baseStyle->underline)
-    {
-        effectiveBold.underline = true;
-        effectiveItalic.underline = true;
-        effectiveCode.underline = true;
-        effectiveLink.underline = true;
-    }
-
-    auto pos = std::size_t { 0 };
-    while (pos < text.size())
-    {
-        // Inline code: `...` or ``...`` (CommonMark multi-backtick)
-        if (text[pos] == '`')
-        {
-            if (auto const span = findInlineCodeEnd(text, pos))
-            {
-                _output.writeText(span->content, effectiveCode);
-                pos = span->endPos;
-                continue;
-            }
-        }
-
-        // Bold: **...**
-        if (pos + 1 < text.size() && text[pos] == '*' && text[pos + 1] == '*')
-        {
-            auto const endBold = text.find("**", pos + 2);
-            if (endBold != std::string_view::npos)
-            {
-                _output.writeText(text.substr(pos + 2, endBold - pos - 2), effectiveBold);
-                pos = endBold + 2;
-                continue;
-            }
-        }
-
-        // Italic: *...*
-        if (text[pos] == '*')
-        {
-            auto const endItalic = text.find('*', pos + 1);
-            if (endItalic != std::string_view::npos)
-            {
-                _output.writeText(text.substr(pos + 1, endItalic - pos - 1), effectiveItalic);
-                pos = endItalic + 1;
-                continue;
-            }
-        }
-
-        // Bold: __...__
-        if (pos + 1 < text.size() && text[pos] == '_' && text[pos + 1] == '_')
-        {
-            auto const endBold = text.find("__", pos + 2);
-            if (endBold != std::string_view::npos)
-            {
-                _output.writeText(text.substr(pos + 2, endBold - pos - 2), effectiveBold);
-                pos = endBold + 2;
-                continue;
-            }
-        }
-
-        // Inline HTML anchors and images, then CommonMark autolinks.
-        if (text[pos] == '<')
-        {
-            if (auto const tag = parseHtmlTag(text, pos); tag && !tag->isClosing)
-            {
-                if (tag->name == "a")
-                {
-                    auto const href = htmlAttr(tag->attrs, "href");
-                    auto const close = findCaseInsensitive(text.substr(tag->endPos), "</a>");
-                    if (href && close != std::string_view::npos)
-                    {
-                        auto const label = text.substr(tag->endPos, close);
-                        auto const clickable = isAbsoluteUrl(*href);
-                        if (clickable)
-                            _output.beginHyperlink(*href, {});
-                        renderInline(label, &effectiveLink, boldStyle);
-                        if (clickable)
-                            _output.endHyperlink();
-                        pos = tag->endPos + close + 4;
-                        continue;
-                    }
-                }
-                else if (tag->name == "img")
-                {
-                    // Inline images degrade to alt text; block placement happens
-                    // in renderLine()/renderHtmlContent().
-                    _output.writeText(htmlAttr(tag->attrs, "alt").value_or(std::string_view {}),
-                                      baseStyle ? *baseStyle : Style {});
-                    pos = tag->endPos;
-                    continue;
-                }
-            }
-
-            // Autolink: <https://example.com> or <user@example.com>. The
-            // no-whitespace/no-quote rule keeps HTML tags out of this branch.
-            if (auto const close = text.find('>', pos + 1); close != std::string_view::npos)
-            {
-                if (auto const inner = text.substr(pos + 1, close - pos - 1); isAutolinkTarget(inner))
-                {
-                    auto const url =
-                        isAbsoluteUrl(inner) ? std::string(inner) : std::format("mailto:{}", inner);
-                    _output.writeHyperlink(inner, url, effectiveLink);
-                    pos = close + 1;
-                    continue;
-                }
-            }
-        }
-
-        // Link [text](url) or image ![alt](src).
-        if (text[pos] == '[' || text[pos] == '!')
-        {
-            if (auto const span = findLinkSpan(text, pos))
-            {
-                if (span->isImage)
-                {
-                    // An image sharing a line with other content degrades to alt text;
-                    // block placement happens in renderLine()/renderHtmlContent().
-                    _output.writeText(span->label, baseStyle ? *baseStyle : Style {});
-                }
-                else if (isAbsoluteUrl(span->url))
-                {
-                    // Only absolute URIs are clickable; relative paths and
-                    // fragments would produce broken links in a terminal.
-                    // Recursing over the label renders the README badge idiom
-                    // [![alt](badge.svg)](target) as its alt text, hyperlinked.
-                    _output.beginHyperlink(span->url, {});
-                    renderInline(span->label, &effectiveLink, boldStyle);
-                    _output.endHyperlink();
-                }
-                else
-                {
-                    renderInline(span->label, &effectiveLink, boldStyle);
-                }
-                pos = span->endPos;
-                continue;
-            }
-        }
-
-        // Regular character — find the next special character
-        auto const nextSpecial = text.find_first_of("`*_[!<", pos + 1);
-        auto const end = (nextSpecial != std::string_view::npos) ? nextSpecial : text.size();
-        auto const span = text.substr(pos, end - pos);
-        if (baseStyle)
-            _output.writeText(span, *baseStyle);
-        else
-            _output.writeRaw(span);
-        pos = end;
-    }
+    InlineRenderer { _output, _theme }.render(text, baseStyle, boldStyle);
 }
 
 void MarkdownRenderer::processStreamBuffer()

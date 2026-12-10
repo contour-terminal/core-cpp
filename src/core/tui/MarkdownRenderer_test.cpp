@@ -7,12 +7,15 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
+#include <format>
 #include <optional>
 #include <ranges>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <variant>
 #include <vector>
 
 using namespace core::tui;
@@ -1684,4 +1687,100 @@ TEST_CASE("MarkdownRenderer.stream.a_builtin_fence_tag_still_highlights_beside_a
     renderer.endStream();
 
     CHECK(output.spans.size() > 1);
+}
+
+// ============================================================================
+// Characterization: inline spans, pinned as golden output
+// ============================================================================
+
+namespace
+{
+/// @brief A Style's distinguishing attributes as letters: b(old), i(talic), u(nderline), s(trike),
+///        d(im), v(inverse), f(oreground set), g (background set). Empty for the default style.
+[[nodiscard]] auto styleTag(Style const& style) -> std::string
+{
+    auto tag = std::string {};
+    auto const flags = std::array {
+        std::pair { style.bold, 'b' },
+        std::pair { style.italic, 'i' },
+        std::pair { style.underline, 'u' },
+        std::pair { style.strikethrough, 's' },
+        std::pair { style.dim, 'd' },
+        std::pair { style.inverse, 'v' },
+        std::pair { !std::holds_alternative<std::monostate>(style.fg), 'f' },
+        std::pair { !std::holds_alternative<std::monostate>(style.bg), 'g' },
+    };
+    for (auto const& [isSet, letter]: flags)
+        if (isSet)
+            tag += letter;
+    return tag;
+}
+
+/// @brief A TerminalOutput that serializes every call into one string: styled text as
+///        `[text|tag]`, raw text as `{text}`, hyperlinks as `<url>` ... `</>` or `(text->url|tag)`.
+class GoldenOutput: public TerminalOutput
+{
+  public:
+    std::string log;
+
+    void writeText(std::string_view text, Style const& style) override
+    {
+        log += std::format("[{}|{}]", text, styleTag(style));
+    }
+
+    void writeRaw(std::string_view text) override { log += std::format("{{{}}}", text); }
+
+    void writeHyperlink(std::string_view text, std::string_view url, Style const& style) override
+    {
+        log += std::format("({}->{}|{})", text, url, styleTag(style));
+    }
+
+    void beginHyperlink(std::string_view url, std::string_view) override { log += std::format("<{}>", url); }
+
+    void endHyperlink() override { log += "</>"; }
+
+    void flush() override {}
+};
+
+/// @brief Renders @p markdown with the default theme and returns the serialized output.
+[[nodiscard]] auto renderGolden(std::string_view markdown) -> std::string
+{
+    GoldenOutput output;
+    MarkdownRenderer renderer(output);
+    renderer.render(markdown);
+    return output.log;
+}
+} // namespace
+
+TEST_CASE("MarkdownRenderer.inline.golden_emphasis_and_code")
+{
+    CHECK(renderGolden("a `c` ``d`e`` **B** *I* __U__ snake_case\n")
+          == "{a }[c|g]{ }[d`e|g]{ }[B|b]{ }[I|i]{ }[U|b]{ snake}{_case}{\n}");
+}
+
+TEST_CASE("MarkdownRenderer.inline.golden_unclosed_delimiters_fall_through")
+{
+    // An unclosed `**` falls to the italic rule, which closes on the second `*`; a lone `*`,
+    // `__` and backtick stay literal.
+    CHECK(renderGolden("**x *y* end\n") == "[|i]{x }[y|i]{ end}{\n}");
+    CHECK(renderGolden("a * b __c `d\n") == "{a }{* b }{_}{_c }{`d}{\n}");
+}
+
+TEST_CASE("MarkdownRenderer.inline.golden_links_images_and_html")
+{
+    CHECK(renderGolden("x [Abs](https://a.org) [Rel](rel.md) ![P](p.png) y\n")
+          == "{x }<https://a.org>[Abs|uf]</>{ }[Rel|uf]{ }[P|]{ y}{\n}");
+    CHECK(renderGolden("x <https://e.org> <me@x.org> <not a link> <b>t</b>\n")
+          == "{x }(https://e.org->https://e.org|uf){ }(me@x.org->mailto:me@x.org|uf){ }{<not a link> "
+             "}{<b>t}{</b>}{\n}");
+    CHECK(renderGolden(
+              "x <a href=\"https://h.org\">go **now**</a> <a href=\"rel\">r</a> <a>n</a> <img alt=\"A\"> y\n")
+          == "{x }<https://h.org>[go |uf][now|bu]</>{ }[r|uf]{ }{<a>n}{</a> }[A|]{ y}{\n}");
+}
+
+TEST_CASE("MarkdownRenderer.inline.golden_base_underline_is_inherited")
+{
+    // A heading 2 is underlined; its inline emphasis, code and links keep the underline.
+    CHECK(renderGolden("## H *i* `c` [l](https://l.org)\n")
+          == "[H |bu][i|iu][ |bu][c|ug][ |bu]<https://l.org>[l|uf]</>{\n}");
 }
