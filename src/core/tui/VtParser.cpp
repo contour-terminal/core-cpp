@@ -1034,6 +1034,9 @@ void VtParser::decodePasteStartOrKey(char finalByte, std::vector<InputEvent>& ev
         return;
     }
     _pasteBuf.clear();
+    // A Win32 high surrogate held from a key typed before the paste is dropped: the paste is input of
+    // its own, so that half must not pair with a low half typed after it (core-cpp#142).
+    _pendingHighSurrogate = 0;
     _state = State::PasteBody;
 }
 
