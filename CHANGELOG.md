@@ -39,6 +39,11 @@ workflow refuses one without a section here.
   lock); and that destroying a descriptor or file system during a call on it stays the caller's to prevent. The
   native POSIX and Windows file systems and the in-memory model already behaved so; a `[threading]` case per
   implementation now holds them to it under ThreadSanitizer. No code changed.
+- **`core::cli`: options among the operands, and option names with their prefix only, per command**
+  ([#106](https://github.com/contour-terminal/core-cpp/issues/106)). `Command::optionPlacement =
+  OptionPlacement::Anywhere` reads a known option wherever it stands until a `--` (`compile in.wat -o out.wasm`);
+  `Command::optionNames = OptionNameSpelling::PrefixRequired` takes an option only as `-NAME` or `--NAME`, so a
+  bare word equal to an option's name is an operand. The defaults are the behaviour so far.
 
 ### Fixed
 

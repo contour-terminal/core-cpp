@@ -376,8 +376,12 @@ namespace // {{{ helper
             if (Option const* opt = findOption(context, current.substr(1))) // -NAME
                 return parseOptionValue(context, *opt);
         }
-        else if (Option const* opt = findOption(context, current)) // Natural style option: NAME
-            return parseOptionValue(context, *opt);
+        // Natural style option: NAME, unless the command requires the prefix (core-cpp#106).
+        else if (context.currentCommand.back()->optionNames == OptionNameSpelling::PrefixOptional)
+        {
+            if (Option const* opt = findOption(context, current))
+                return parseOptionValue(context, *opt);
+        }
 
         return optional<ParsedOption> {};
     }
@@ -492,6 +496,37 @@ namespace // {{{ helper
             CLI_DEBUG(std::format("parseCommand: found implicit sub command: {}", implicitCommand->name));
             // DO not consume token
             return parseCommand(*implicitCommand, context);
+        }
+
+        if (com.verbatim.has_value() && com.optionPlacement == OptionPlacement::Anywhere)
+        {
+            // Options and operands mix until a "--" (core-cpp#106): a known option is read wherever it
+            // stands, a token that looks like an option and is not one is refused, and every other token
+            // is an operand. A bare "-" is an operand, as below.
+            while (hasTokensAvailable(context))
+            {
+                if (currentToken(context) == "--")
+                {
+                    ++context.pos;
+                    while (hasTokensAvailable(context))
+                        context.output.verbatim.emplace_back(context.args.at(context.pos++));
+                    break;
+                }
+                if (auto options = parseOptionList(context); !options)
+                    return options;
+                if (context.verbatimStarted)
+                {
+                    while (hasTokensAvailable(context))
+                        context.output.verbatim.emplace_back(context.args.at(context.pos++));
+                    break;
+                }
+                if (!hasTokensAvailable(context) || currentToken(context) == "--")
+                    continue;
+                if (looksLikeOption(currentToken(context)))
+                    return refuseUnknownOption(context);
+                context.output.verbatim.emplace_back(context.args.at(context.pos++));
+            }
+            return {};
         }
 
         if (com.verbatim.has_value())
