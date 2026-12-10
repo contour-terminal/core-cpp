@@ -65,14 +65,16 @@ concept WireEnum = std::is_enum_v<Enum> && requires { EnumWire<Enum>::Values; };
 template <typename Flag>
 struct FlagWire;
 
+/// Whether @p T is a `core::Flags` set: false for every other type.
 template <typename T>
 struct FlagSetTraits: std::false_type
 {
 };
+/// A `core::Flags` set, and the flag type it holds.
 template <typename Flag>
 struct FlagSetTraits<Flags<Flag>>: std::true_type
 {
-    using FlagType = Flag;
+    using FlagType = Flag; ///< The enum whose values the set holds.
 };
 
 /// A `core::Flags` set.

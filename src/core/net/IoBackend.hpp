@@ -470,7 +470,7 @@ class IoBackend
     /// Asks the host to pump the loop at @p deadline. Meaningful only on a host-driven
     /// backend, where the loop has no wait to put a timeout on; every other backend
     /// takes its timeout through @c wait and ignores this.
-    /// @param deadline When the next pump is due, or nullopt if nothing is scheduled.
+    /// The argument is when the next pump is due, or nullopt if nothing is scheduled.
     virtual void armWakeAt(std::optional<platform::SteadyTimePoint> /*deadline*/) noexcept {}
 
     /// Registers what a host's pump calls: one turn of the loop this backend drives.
@@ -486,9 +486,8 @@ class IoBackend
     /// The loop sets it once at construction and clears it in the last step of its
     /// teardown; a backend still holding the pointer afterwards would call into freed
     /// storage on the host's next turn.
-    /// @param pump What to call on the loop's thread when the host pumps, or nullptr to
-    ///        unregister.
-    /// @param state Passed to @p pump untouched.
+    /// The first argument is what to call on the loop's thread when the host pumps, or nullptr
+    /// to unregister; the second is passed to it untouched.
     virtual void setPump(HostCallback /*pump*/, void* /*state*/) noexcept {}
 };
 

@@ -27,12 +27,17 @@ class ScrollableSelection
 
     // --- State Access ---
 
+    /// @return The index of the selected item.
     [[nodiscard]] constexpr size_t selected() const noexcept { return _selected; }
 
+    /// @return The index of the first visible item.
     [[nodiscard]] constexpr size_t scrollOffset() const noexcept { return _scrollOffset; }
 
+    /// @return The maximum number of items visible at once.
     [[nodiscard]] constexpr size_t maxVisible() const noexcept { return _maxVisible; }
 
+    /// @brief Changes how many items are visible at once, as when the list is resized.
+    /// @param n The new maximum; at least one item stays visible.
     constexpr void setMaxVisible(size_t n) noexcept { _maxVisible = std::max<size_t>(n, 1); }
 
     /// @brief Sets the selected index directly and adjusts scroll.

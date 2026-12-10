@@ -65,7 +65,7 @@ enum class ScreenBuffer : uint8_t
 /// default one.
 struct ScreenConfig
 {
-    Viewport viewport = Viewport::Fullscreen;
+    Viewport viewport = Viewport::Fullscreen;       ///< Which part of the terminal the screen occupies.
     Rect fixedArea {};                              ///< For Viewport::Fixed.
     int inlineMaxHeight = 0;                        ///< For Viewport::Inline (0 = no limit).
     UnscrollMode unscrollMode = UnscrollMode::Auto; ///< Unscroll behavior for inline mode.
@@ -148,6 +148,7 @@ class CORE_TUI_CORE_API Screen
 
     /// Returns the root component. Add top-level components as children.
     [[nodiscard]] Component& root() noexcept;
+    /// Returns the root component, read-only.
     [[nodiscard]] Component const& root() const noexcept;
 
     // --- Rendering ---
@@ -262,6 +263,7 @@ class CORE_TUI_CORE_API Screen
     /// Returns the surface this screen draws on.
     [[nodiscard]] ScreenSurface& surface() noexcept { return _surface; }
 
+    /// Returns the surface this screen draws on, read-only.
     [[nodiscard]] ScreenSurface const& surface() const noexcept { return _surface; }
 
     // --- Overlay System ---
@@ -329,6 +331,7 @@ class CORE_TUI_CORE_API Screen
     /// Returns the hover state manager.
     [[nodiscard]] HoverState& hoverState() noexcept { return _hoverState; }
 
+    /// Returns the hover state manager, read-only.
     [[nodiscard]] HoverState const& hoverState() const noexcept { return _hoverState; }
 
     /// Returns the recommended poll timeout in ms, considering hover state.

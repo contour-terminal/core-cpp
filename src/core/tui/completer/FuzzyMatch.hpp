@@ -98,7 +98,7 @@ struct CORE_TUI_CORE_API FuzzyMatch
                                             FuzzyConfig const& config = {}) noexcept;
 
     /// @brief Check if character is a word boundary.
-    /// Currently checks: '/', '_', '-', ' ', '\t', '.'
+    /// Currently checks: `/`, `_`, `-`, space, `\t`, `.`
     /// @note Consider extending to Unicode word boundaries per UAX#29
     /// (Unicode Text Segmentation) in the future. This would require
     /// integrating with libunicode's word boundary detection.

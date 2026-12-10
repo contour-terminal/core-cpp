@@ -109,9 +109,9 @@ class CORE_TUI_CORE_API HyperlinkEmitter
 /// silently leaves the terminal pointing at a stale target.
 struct CORE_TUI_CORE_API FlushLinks
 {
-    HyperlinkIndex current;  ///< The frame being flushed.
-    HyperlinkIndex previous; ///< The frame on screen; empty when not diffing.
-    HyperlinkEmitter emitter;
+    HyperlinkIndex current;   ///< The frame being flushed.
+    HyperlinkIndex previous;  ///< The frame on screen; empty when not diffing.
+    HyperlinkEmitter emitter; ///< Brackets the flushed cells' writes with OSC 8 framing.
 
     /// Whether either frame has any regions at all. Hoisted because the per-cell retargeted()
     /// test would otherwise run for every unchanged cell of every frame, links or not.

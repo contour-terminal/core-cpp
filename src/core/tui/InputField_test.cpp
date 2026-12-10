@@ -2952,3 +2952,21 @@ TEST_CASE("InputField.render_multiline_decorator_underline_and_background")
     CHECK(hasRgbBackground(buffer, { .x = 0, .y = 0 }, decorator.bg));
     CHECK(hasRgbBackground(buffer, { .x = 3, .y = 1 }, decorator.bg));
 }
+
+TEST_CASE("InputField.render_multiline_decorator_index_counts_only_drawn_graphemes_of_a_clipped_line")
+{
+    // A line wider than the field is clipped, and the decorator's grapheme index advances only over
+    // the graphemes drawn: "abcdefgh" shows a, b, c, d (0 to 3), the newline is 4, and the second
+    // line's 'c' is 5 -- not 9, its index in the buffer.
+    InputField field;
+    field.setMultiline(true);
+    field.setText("abcdefgh\ncd");
+    UnderlineAndBackgroundDecorator decorator;
+    decorator.underlinedGrapheme = 5;
+    field.setTextDecorator(&decorator);
+
+    auto const buffer = renderInto(field, 2, 4);
+
+    CHECK(requireCell(buffer, { .x = 0, .y = 1 }).style.underlineStyle == UnderlineStyle::Dashed);
+    CHECK(requireCell(buffer, { .x = 1, .y = 1 }).style.underlineStyle == UnderlineStyle::None);
+}

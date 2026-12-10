@@ -36,6 +36,7 @@
     #define CORE_GENERATOR_IS_STD_GENERATOR 1
     #include <generator>
 #else
+    /// 1 when core::Generator is std::generator, 0 when it is the self-contained fallback.
     #define CORE_GENERATOR_IS_STD_GENERATOR 0
 #endif
 

@@ -104,6 +104,7 @@ struct CpuCounterSample
     /// The measures, indexed by CpuCounter.
     std::array<std::optional<std::uint64_t>, CpuCounterCount> values {};
 
+    /// @return True if both samples hold the same measures.
     [[nodiscard]] bool operator==(CpuCounterSample const&) const = default;
 };
 

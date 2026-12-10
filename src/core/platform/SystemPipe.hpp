@@ -71,6 +71,7 @@ class CORE_PLATFORM_API ChannelResult
     ///         `empty()`, and the end of the stream is neither.
     [[nodiscard]] constexpr std::size_t bytesRead() const noexcept { return _bytesRead; }
 
+    /// @return True if both results read the same number of bytes and agree on the end of the stream.
     constexpr bool operator==(ChannelResult const&) const noexcept = default;
 
   private:
@@ -110,7 +111,9 @@ class SystemPipe
     SystemPipe() = default;
     SystemPipe(SystemPipe const&) = delete;
     SystemPipe& operator=(SystemPipe const&) = delete;
+    /// Moves the base; a concrete pipe moves its handles with it.
     SystemPipe(SystemPipe&&) = default;
+    /// @copydoc SystemPipe(SystemPipe&&)
     SystemPipe& operator=(SystemPipe&&) = default;
 
     /// @return The native handle the loop watches for read-readiness. On POSIX

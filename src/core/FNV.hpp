@@ -23,15 +23,20 @@ class FNV
 {
   public:
     constexpr FNV() noexcept: _basis { 2166136261llu }, _prime { 16777619llu } {}
+    /// Constructs a hasher with custom FNV parameters.
+    /// @param prime The FNV prime each step multiplies by.
+    /// @param basis The offset basis a fresh hash starts from.
     constexpr FNV(U prime, U basis) noexcept: _basis(basis), _prime(prime) {}
 
+    /// @return The FNV prime each step multiplies by.
     [[nodiscard]] constexpr U prime() const noexcept { return _prime; }
+    /// @return The offset basis a fresh hash starts from.
     [[nodiscard]] constexpr U basis() const noexcept { return _basis; }
 
     /// Initiate incremental hash building for the first value.
     constexpr U operator()(T value) const noexcept { return (*this)(basis(), value); }
 
-    /// Incrementally builds up an FNV hash by applying @p _value to already constructed @p _memory
+    /// Incrementally builds up an FNV hash by applying @p value to already constructed @p memory
     /// and returns the applied FNV result.
     constexpr U operator()(U memory, T value) const noexcept
     {
@@ -40,6 +45,8 @@ class FNV
         return memory;
     }
 
+    /// Incrementally hashes @p value and then each of @p moreValues onto @p memory.
+    /// @return The hash after the last value.
     template <typename... V>
     constexpr U operator()(U memory, T value, V... moreValues) const noexcept
     {
@@ -88,7 +95,6 @@ class FNV
         return (*this)(memory, moreValues...);
     }
 
-    /// Builds the FNV hash between [_begin, _end)
     /// Builds the FNV hash for a string view (char only).
     ///
     /// Hashes all characters in @p str starting from the given memory value.
@@ -100,7 +106,7 @@ class FNV
         return memory;
     }
 
-    /// Builds the FNV hash between [_begin, _end)
+    /// Builds the FNV hash of [@p begin, @p end).
     constexpr U operator()(T const* begin, T const* end) const noexcept
     {
         auto memory = _basis;
@@ -109,10 +115,9 @@ class FNV
         return memory;
     }
 
-    /// Builds the FNV hash between [_begin, _begin + len)
+    /// Builds the FNV hash of [@p data, @p data + @p len).
     constexpr U operator()(T const* data, size_t len) const noexcept { return (*this)(data, data + len); }
 
-    /// Builds the FNV hash between [_begin, _begin + len)
     /// Builds the FNV hash for a std::string (char only).
     ///
     /// Hashes the string's character data sequentially.
@@ -123,7 +128,9 @@ class FNV
     }
 
   protected:
+    /// The offset basis a fresh hash starts from.
     U const _basis;
+    /// The FNV prime each step multiplies by.
     U const _prime;
 };
 
