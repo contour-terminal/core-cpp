@@ -8,6 +8,7 @@
 #include <core/Utf8Path.hpp>
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cctype>
 #include <concepts>
@@ -690,15 +691,21 @@ inline std::basic_string<T> toUpper(std::basic_string<T> const& value)
     // The std::error_code overload, because a file that is not there is the ordinary failure a
     // caller hits -- contour reads a CA certificate through this -- and the throwing overload
     // made the documented "empty if it could not be read" a lie.
-    auto errorCode = std::error_code {};
-    auto const fileSize = std::filesystem::file_size(path, errorCode);
-    if (errorCode)
+    //
+    // Read to the end, with file_size() only a hint for the capacity: a FIFO, a character device
+    // and the files of /proc and /sys report a size of 0 and make their bytes when read, so reading
+    // file_size() bytes returned nothing for every one of them (core-cpp#72).
+    auto in = std::ifstream(path, std::ios::binary);
+    if (!in)
         return {};
 
-    auto text = std::string(static_cast<std::size_t>(fileSize), '\0');
-    auto in = std::ifstream(path, std::ios::binary);
-    in.read(text.data(), static_cast<std::streamsize>(fileSize));
-    text.resize(static_cast<std::size_t>(in.gcount()));
+    auto text = std::string {};
+    auto errorCode = std::error_code {};
+    if (auto const sizeHint = std::filesystem::file_size(path, errorCode); !errorCode)
+        text.reserve(static_cast<std::size_t>(sizeHint));
+    auto chunk = std::array<char, 4096> {};
+    while (in.read(chunk.data(), static_cast<std::streamsize>(chunk.size())) || in.gcount() > 0)
+        text.append(chunk.data(), static_cast<std::size_t>(in.gcount()));
     return text;
 }
 

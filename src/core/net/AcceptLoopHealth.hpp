@@ -42,8 +42,11 @@ struct SurfaceCondition
 class CORE_NET_API AcceptLoopHealth
 {
   public:
-    /// Told of each change -- degraded, recovered, gave up -- outside the lock, on the reporting
-    /// loop's thread.
+    /// Told of each change -- degraded, recovered, gave up -- on the reporting loop's thread, one change
+    /// at a time and in the order the changes were recorded (core-cpp#61). It may read snapshot(), which
+    /// shows the registry as of its change and of none recorded after it, so a listener can act on a
+    /// snapshot without another loop's report overtaking it; it must not record() into this registry,
+    /// which would wait for its own delivery.
     using Listener = std::function<void(AcceptLoopEvent const&)>;
 
     AcceptLoopHealth() = default;
@@ -71,7 +74,9 @@ class CORE_NET_API AcceptLoopHealth
     void forward(AcceptLoopHealth& target);
 
     /// Records one report of an accept loop: a degraded loop is added, one that recovered or stopped
-    /// is removed, and one that gave up is added for good. A @c AcceptLoopEventKind::Warning changes nothing
+    /// is removed, and one that gave up is added for good. Waits while another report is being delivered
+    /// to the listener and the forward: reports are delivered one at a time, in the order they are
+    /// recorded. A @c AcceptLoopEventKind::Warning changes nothing
     /// here and is not passed on. What `serve`'s @c AcceptLoopReporting::onEvent is written to feed.
     /// @param event The report.
     void record(AcceptLoopEvent const& event);
@@ -81,6 +86,9 @@ class CORE_NET_API AcceptLoopHealth
     [[nodiscard]] std::vector<SurfaceCondition> snapshot() const;
 
   private:
+    /// Held by record() from the change until its delivery is done: serialises deliveries in record order.
+    /// Taken before `_mutex`, never while holding it.
+    std::mutex _delivery;
     mutable std::mutex _mutex;
     std::vector<SurfaceCondition> _conditions; ///< Guarded by `_mutex`.
     Listener _listener;                        ///< Guarded by `_mutex`; copied out before it is called.

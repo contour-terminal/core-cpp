@@ -48,6 +48,10 @@ enum class IdentityModel : std::uint8_t
 ///
 /// A write or a size beyond 1 GiB is `FileTooLarge`, so a test can hand it any guest-sized number.
 ///
+/// Every operation, and every setup helper below, runs under one lock on the model, so any number
+/// of threads may call it and its descriptors at once (@c IDescriptor, "Threads"), and its
+/// operations are ordered as that lock admits them. Its clock is read on `blocking`, under that lock.
+///
 /// An unlinked node stays readable through a descriptor that is open on it, and its memory is kept
 /// until the file system is destroyed.
 ///

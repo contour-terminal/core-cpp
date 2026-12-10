@@ -2,6 +2,7 @@
 #include <core/tui/List.hpp>
 
 #include <core/tui/Canvas.hpp>
+#include <core/tui/Text.hpp>
 #include <core/tui/Theme.hpp>
 
 #include <algorithm>
@@ -110,9 +111,11 @@ void List::render(Canvas& canvas)
 
         // Item label
         auto const labelMaxWidth = width - col;
+        // Shortened in display columns, at a grapheme-cluster boundary: a cut in bytes could leave a lone
+        // UTF-8 lead byte before the ellipsis (core-cpp#68).
         auto displayLabel = item.label;
-        if (std::cmp_greater(displayLabel.size(), labelMaxWidth))
-            displayLabel = displayLabel.substr(0, static_cast<std::size_t>(labelMaxWidth - 1)) + "\u2026";
+        if (displayWidth(displayLabel) > labelMaxWidth)
+            displayLabel = cutToDisplayWidth(displayLabel, labelMaxWidth - 1) + "\u2026";
 
         canvas.putString(row, col, displayLabel, itemStyle);
     }

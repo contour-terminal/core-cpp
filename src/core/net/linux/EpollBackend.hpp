@@ -95,7 +95,11 @@ class EpollBackend final: public IoBackend
 
     /// Removes @p registration from the epoll set if it is in it. Keeps any private
     /// duplicate, so re-arming the same handler costs no second descriptor.
-    void disarm(Registration& registration) const noexcept;
+    void disarm(Registration& registration) noexcept;
+
+    /// Counts one armed registration fewer on @p watched in _armedDescriptors, dropping its entry at zero.
+    /// @param watched The descriptor a registration that was armed watched.
+    void forgetArmed(platform::NativeHandle watched) noexcept;
 
     /// The largest number of ready events one `epoll_wait` reports. A wait that fills the batch
     /// reports the rest on the next one -- level-triggered interest means nothing is lost by
@@ -126,6 +130,11 @@ class EpollBackend final: public IoBackend
     /// The live registrations, keyed by the handler's address — which is the
     /// registration's identity, since two registrations may share a descriptor.
     std::unordered_map<ReadinessHandler const*, Registration> _registrations;
+
+    /// How many armed registrations watch each descriptor: what tells arm() a registration is the second one
+    /// on its descriptor, in one lookup rather than a walk over every registration (core-cpp#76). A
+    /// registration counts while it is armed, under the descriptor it watches (Registration::watched).
+    std::unordered_map<platform::NativeHandle, std::size_t> _armedDescriptors;
 };
 
 } // namespace core::net
