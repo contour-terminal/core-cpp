@@ -896,6 +896,14 @@ if(NOT EMSCRIPTEN AND NOT CORE_CPP_PLATFORM_WASI AND TARGET core::base)
     core_cpp_apply_toolchain(core-cpp-bench-sha256)
 endif()
 
+# The benchmark behind core-cpp#76: what arming one more readiness registration costs a backend that
+# already holds N (bench/ReadinessArmBench.cpp). Built so it cannot rot, registered with nothing.
+if(UNIX AND NOT EMSCRIPTEN AND TARGET core::net)
+    add_executable(core-cpp-bench-readiness-arm bench/ReadinessArmBench.cpp)
+    target_link_libraries(core-cpp-bench-readiness-arm PRIVATE core::net)
+    core_cpp_apply_toolchain(core-cpp-bench-readiness-arm)
+endif()
+
 # One copy of core-cpp's process and thread state across a shared-library boundary. Only a shared
 # core-cpp can promise it -- a static one is linked into each image -- so the case is registered only
 # for CORE_CPP_BUILD_SHARED. The probe is a shared library of its own, compiled with hidden

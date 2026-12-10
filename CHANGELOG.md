@@ -69,6 +69,15 @@ workflow refuses one without a section here.
   before hit testing, and the main content's height is measured before overlays are drawn, so the lower rows of an
   overlay reaching below it took no click, scroll or hover. The tooltip stays excluded.
 
+### Performance
+
+- **Arming a readiness registration no longer walks every registration** ([#76](https://github.com/contour-terminal/core-cpp/issues/76)).
+  `EpollBackend::arm` and `KqueueBackend::arm` looked for a second registration on the same descriptor by scanning
+  all of them, once per accepted connection, so the cost grew with the connections a loop held (in morph's
+  10,000-user benchmark, 37 % of the I/O thread). They now keep an index of the armed descriptors. kqueue on an
+  M1 Max, attach + arm + disarm + detach of one more descriptor (`core-cpp-bench-readiness-arm`): 36.5 µs with
+  10,000 armed before, 0.84 µs after, flat in the count.
+
 ## [0.25.1] - 2026-11-30
 
 ### Fixed

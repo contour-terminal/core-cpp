@@ -113,10 +113,9 @@ std::expected<void, NetError> KqueueBackend::arm(ReadinessHandler& handler,
     {
         // A second registration on one descriptor needs a private one — see
         // Registration::watched for why a dup() is not the default.
-        auto const duplicate = std::ranges::any_of(_registrations, [&handler](auto const& entry) noexcept {
-            return entry.second.armed && entry.second.watched == handler.handle;
-        });
-        if (duplicate)
+        // One lookup in the armed descriptors' index, not a walk over every registration: the walk ran
+        // once per accepted connection and grew with the connections held (core-cpp#76).
+        if (_armedDescriptors.contains(handler.handle))
         {
             auto const copy = ::dup(handler.handle);
             if (copy < 0)
@@ -191,15 +190,18 @@ std::expected<void, NetError> KqueueBackend::arm(ReadinessHandler& handler,
         return std::unexpected { detail::socketError(refused,
                                                      "KqueueBackend::setInterest: kevent refused a filter") };
 
+    if (!registration.armed)
+        ++_armedDescriptors[registration.watched];
     registration.armed = true;
     registration.interest = interest;
     return {};
 }
 
-void KqueueBackend::disarm(Registration& registration) const noexcept
+void KqueueBackend::disarm(Registration& registration) noexcept
 {
     if (!registration.armed)
         return;
+    forgetArmed(registration.watched);
     // EV_RECEIPT for the same reason as arm(): without an eventlist an ENOENT on the
     // first delete (a filter that was never armed) would abort the changelist and
     // leave the second filter registered against a registration that is going away.
@@ -297,6 +299,13 @@ WaitResult KqueueBackend::wait(std::optional<platform::SteadyDuration> timeout)
     }
 
     return WaitResult { .dispatched = _batch.dispatch() };
+}
+
+void KqueueBackend::forgetArmed(platform::NativeHandle watched) noexcept
+{
+    if (auto const found = _armedDescriptors.find(watched);
+        found != _armedDescriptors.end() && --found->second == 0)
+        _armedDescriptors.erase(found);
 }
 
 } // namespace core::net
