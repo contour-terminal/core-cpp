@@ -64,6 +64,10 @@ workflow refuses one without a section here.
   `truncate()` could cut inside a cluster. Code that laid text out with them now gets the columns the terminal
   draws. `truncateToDisplayWidth()` (`MarkdownTable.hpp`) no longer pops bytes, which could leave a partial UTF-8
   sequence.
+- **In the inline viewport, an overlay below the main content gets its mouse events**
+  ([#66](https://github.com/contour-terminal/core-cpp/issues/66)). Events below the main content were dropped
+  before hit testing, and the main content's height is measured before overlays are drawn, so the lower rows of an
+  overlay reaching below it took no click, scroll or hover. The tooltip stays excluded.
 
 ## [0.25.1] - 2026-11-30
 

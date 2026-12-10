@@ -2844,3 +2844,40 @@ TEST_CASE("Screen.componentNoLongerDrawn_takesNoClicks")
     std::ignore = screen.dispatchEvent(mouseAt(MouseEvent::Type::Press, 3, 1));
     CHECK(button.received.empty());
 }
+
+namespace
+{
+
+/// @brief A MouseRecorder that paints every one of its rows, so that an inline frame includes them.
+struct PaintedMouseRecorder: MouseRecorder
+{
+    void render(Canvas& canvas) override
+    {
+        for (auto const row: std::views::iota(0, canvas.height()))
+            canvas.putString(0, row, "##", {});
+    }
+};
+
+} // namespace
+
+TEST_CASE("Screen.inlineViewport_anOverlayBelowTheContentGetsItsMouseEvents")
+{
+    // In the inline viewport, mouse events below the main content were dropped before hit testing; the main
+    // content's height is measured before overlays are drawn, so an overlay that reaches below it never
+    // got a press on its lower rows (core-cpp#66). Pressed on every terminal row: each of the overlay's three
+    // rows reaches it, and the one content row reaches the content.
+    auto surface = MockScreenSurface(std::make_unique<MockTerminalOutput>(40, 24));
+    auto screen = Screen(surface, ScreenConfig { .viewport = Viewport::Inline, .inlineMaxHeight = 12 });
+    auto content = PaintedMouseRecorder {};
+    auto overlay = PaintedMouseRecorder {};
+    overlay.size = Size { .width = 10, .height = 3 };
+    screen.root().addChild(content, LayoutParams { .area = { .x = 0, .y = 0, .width = 40, .height = 1 } });
+    screen.showOverlay(overlay, Point { .x = 0, .y = 2 });
+    screen.draw();
+
+    for (auto const row: std::views::iota(1, 25))
+        std::ignore = screen.dispatchEvent(mouseAt(MouseEvent::Type::Press, 2, row));
+
+    CHECK(content.received.size() == 1);
+    CHECK(overlay.received.size() == 3);
+}

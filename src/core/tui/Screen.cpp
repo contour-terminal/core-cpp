@@ -976,9 +976,17 @@ EventResult Screen::dispatchMouseEvent(MouseEvent const& mouse)
 
         mouseRow = mouse.y - 1 - _inlineContentStartRow;
 
+        // The rows an event may land on: the main content's, and those of every overlay drawn below it
+        // (core-cpp#66). The tooltip is left out, as the content height leaves it out: it opens under the
+        // pointer and is no target.
+        auto reachableRows = contentHeight;
+        for (auto const& entry: _overlays)
+            if (entry.component != nullptr && entry.component != &_tooltip && entry.component->visible())
+                reachableRows = std::max(reachableRows, entry.component->screenBounds().bottom());
+
         // Outside the inline content only a captured event is delivered: the drag it belongs to may
         // leave the content and come back.
-        if (!isCaptured && (mouseRow < 0 || mouseRow >= contentHeight))
+        if (!isCaptured && (mouseRow < 0 || mouseRow >= reachableRows))
         {
             // Still update hover state (to trigger leave if needed)
             if (mouse.type == MouseEvent::Type::Move)
