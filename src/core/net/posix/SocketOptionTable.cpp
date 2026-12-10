@@ -45,13 +45,13 @@ namespace
     /// `MCLBYTES / (MSIZE + MCLBYTES)`: 7456540 bytes at the default 8 MiB. A documented row value
     /// rather than a runtime query, and conservative: 4 MiB stays under the default with room, at
     /// the price of clamping below a limit an administrator raised.
-    constexpr std::uint64_t BufferMaximum = 4U * 1024U * 1024U;
+    constexpr std::uint64_t BufferMaximum = std::uint64_t { 4 } * 1024U * 1024U;
 #else
     constexpr auto BufferScale = OptionScale::Identity;
 
     /// FreeBSD and the other BSDs refuse above the same scaled `kern.ipc.maxsockbuf`, whose default
     /// is 2 MiB (1864135 bytes after scaling); 1 MiB stays under it, as macOS's row does.
-    constexpr std::uint64_t BufferMaximum = 1024U * 1024U;
+    constexpr std::uint64_t BufferMaximum = std::uint64_t { 1024 } * 1024U;
 #endif
 
     /// The keepalive limits Linux enforces (`MAX_TCP_KEEPIDLE`, `MAX_TCP_KEEPINTVL`,
