@@ -124,14 +124,23 @@ TEST_CASE("listenArgumentForDepth bounds a depth to what each platform gives", "
     CHECK(listenArgumentForDepth(IntMax, ListenBacklogDialect::Posix) == IntMax);
 }
 
-TEST_CASE("ListenOptions passes the backlog as it is unless a queue depth is set", "[net][listen-backlog]")
+TEST_CASE("ListenOptions passes the backlog as it is unless it is the default or a queue depth is set",
+          "[net][listen-backlog]")
 {
     for (auto const dialect: { ListenBacklogDialect::Posix, ListenBacklogDialect::Windows })
     {
-        // Unset, nothing changes: the default 128, a backlog of 1, and fastcached's hand-spelled
-        // SOMAXCONN_HINT(4096) reach `::listen` exactly as before.
-        CHECK(listenArgumentOf(ListenOptions {}, dialect) == 128);
+        // Unset, a backlog left at its default is that depth, spelled for the platform (core-cpp#139):
+        // the plain 128 on POSIX as ever, Windows' lowest hint, SOMAXCONN_HINT(200), there.
+        CHECK(listenArgumentOf(ListenOptions {}, dialect)
+              == listenArgumentForDepth(core::net::DefaultListenBacklog, dialect));
+        // Any other backlog reaches `::listen` exactly as before: a backlog of 1, and fastcached's
+        // hand-spelled SOMAXCONN_HINT(4096).
         CHECK(listenArgumentOf(ListenOptions { .backlog = 1 }, dialect) == 1);
+        // Only the default itself: its neighbours pass as they are.
+        CHECK(listenArgumentOf(ListenOptions { .backlog = core::net::DefaultListenBacklog - 1 }, dialect)
+              == 127);
+        CHECK(listenArgumentOf(ListenOptions { .backlog = core::net::DefaultListenBacklog + 1 }, dialect)
+              == 129);
         CHECK(listenArgumentOf(ListenOptions { .backlog = -4096 }, dialect) == -4096);
 
         // Set, it decides, and the backlog is ignored.
@@ -139,6 +148,15 @@ TEST_CASE("ListenOptions passes the backlog as it is unless a queue depth is set
               == listenArgumentForDepth(4096, dialect));
     }
     CHECK_FALSE(ListenOptions {}.queueDepth.has_value());
+    // So Windows gets a deeper queue by default than the plain 128 it overflowed -- its lowest hint,
+    // SOMAXCONN_HINT(200) -- and POSIX the same one.
+    CHECK(listenArgumentOf(ListenOptions {}, ListenBacklogDialect::Windows) == -200);
+    CHECK(listenArgumentOf(ListenOptions {}, ListenBacklogDialect::Posix) == 128);
+    // A backlog set to the default cannot be told from one left at it: the depth too, deeper, never
+    // shallower.
+    CHECK(listenArgumentOf(ListenOptions { .backlog = core::net::DefaultListenBacklog },
+                           ListenBacklogDialect::Windows)
+          == -200);
 }
 
 TEST_CASE("The depth a listener asks for is the limit the kernel records", "[net][listen-backlog][loopback]")

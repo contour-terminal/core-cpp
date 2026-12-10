@@ -29,9 +29,9 @@ workflow refuses one without a section here.
   `4096` to `::listen` on POSIX, where the kernel lowers it to `somaxconn`, and `SOMAXCONN_HINT(4096)` (`-4096`)
   on Windows, which clamps it to [200, 65535]. fastcached measured a plain backlog of 128 overflowing under a
   300-connect loopback burst on Windows, and `SOMAXCONN` still overflowing, where the hint held 600 at once. A
-  depth of zero or less asks for the platform's lowest (1 on POSIX, 200 on Windows). Unset, the default,
-  `backlog` is passed as it is, so nothing changes for a caller that does not set it, fastcached's hand-spelled
-  `-4096` included. The spelling is data -- `ListenBacklogSpellings` (`<core/net/ListenBacklog.hpp>`), one row
+  depth of zero or less asks for the platform's lowest (1 on POSIX, 200 on Windows). Unset, a set `backlog`
+  is passed as it is, fastcached's hand-spelled `-4096` included; one left at its default is read as that depth
+  ([#139](https://github.com/contour-terminal/core-cpp/issues/139), under Changed). The spelling is data -- `ListenBacklogSpellings` (`<core/net/ListenBacklog.hpp>`), one row
   per `ListenBacklogDialect` -- and `listenArgumentForDepth(depth, dialect)` and `listenArgumentOf(options,
   dialect)` are the pure mappings, tested for every dialect on every host. `listenUnix()` still passes its
   backlog as it is: nothing documents `SOMAXCONN_HINT` for Windows' AF_UNIX.
@@ -116,6 +116,12 @@ workflow refuses one without a section here.
 
 ### Changed
 
+- **A listener that asks for no depth gets a deep accept queue on Windows too** ([#139](https://github.com/contour-terminal/core-cpp/issues/139)):
+  a `ListenOptions::backlog` left at its default, `DefaultListenBacklog` (128), with no `queueDepth`, is read as that
+  depth and spelled per platform: the plain 128 on POSIX as before, and on Windows its lowest hint,
+  `SOMAXCONN_HINT(200)`, instead of the plain 128 a 300-connect burst overflowed (#74). The positional
+  `listen(loop, host, port)` gets it too. Any other backlog is still passed as it is;
+  one set to exactly 128 is read as the depth too, deeper on Windows, never shallower. `listenUnix` is unchanged.
 - **`core::tui`'s renderers and parsers are under the root's complexity threshold**
   ([#22](https://github.com/contour-terminal/core-cpp/issues/22)): `InputField::render`, `StyledText::fromMarkdown`,
   `Screen::flushInline`, `VtParser::dispatchCsi`, `MarkdownRenderer::renderInline` and `renderTableCompact`,
@@ -132,6 +138,10 @@ workflow refuses one without a section here.
 - **A Win32 high surrogate typed before a bracketed paste no longer pairs with a low one typed after it**
   ([#142](https://github.com/contour-terminal/core-cpp/issues/142)): `VtParser` dropped a lone half when another Win32
   key came, but held it across a paste, so the two halves made a character nobody typed. A paste's start now drops it.
+- **A sanitized build instruments the dependencies it fetches** ([#38](https://github.com/contour-terminal/core-cpp/issues/38)):
+  under `CORE_CPP_SANITIZERS`, every library CPM builds from source (Catch2, libunicode, Tracy) gets the same
+  sanitizer flags as core-cpp's own code. MSVC refused to link the `cl-debug-asan` tests against uninstrumented ones
+  (LNK2038, `annotate_string`).
 - **The POSIX socket-option table builds where a keepalive option is not defined**
   ([#96](https://github.com/contour-terminal/core-cpp/issues/96)): Mac OS X before 10.8 (a MacPorts build of contour)
   has no `TCP_KEEPINTVL` or `TCP_KEEPCNT`, and stopped there. Each such option's rows (and the idle time's, on a

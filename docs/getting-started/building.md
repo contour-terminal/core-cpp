@@ -51,6 +51,7 @@ cmake --workflow --preset ci-clang-debug     # the same three steps in one comma
 | `clang-tracy` | Linux, macOS | clang | RelWithDebInfo with the Tracy profiler |
 | `appleclang-debug`, `appleclang-release` | macOS | AppleClang | Apple's own compiler and libc++ |
 | `cl-debug`, `cl-release` | Windows | MSVC | `cl-debug` runs the tests under the Debug CRT's iterator checks |
+| `cl-debug-asan` | Windows | MSVC | `cl-debug` with AddressSanitizer: the one sanitiser run over Windows sources |
 | `clangcl-debug`, `clangcl-release` | Windows | clang-cl | |
 | `cl-release-tls` | Windows | MSVC | with `core::net_tls` (OpenSSL) |
 | `clang-debug-shared` | Linux, macOS | clang | `CORE_CPP_BUILD_SHARED`: every compiled module a shared library, hidden visibility |

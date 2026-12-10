@@ -32,6 +32,10 @@
 namespace core::net
 {
 
+/// @c ListenOptions::backlog's default. Left at it, with no @c ListenOptions::queueDepth, it is read as a
+/// depth and spelled per platform (core-cpp#139); see @c listenArgumentOf.
+inline constexpr int DefaultListenBacklog = 128;
+
 /// What one `listen` asks for.
 ///
 /// **A named descriptor rather than positional parameters**, for the reason @c DialOptions gives:
@@ -49,8 +53,9 @@ struct ListenOptions
     std::uint16_t port = 0;
 
     /// The `::listen` backlog, passed as it is on every platform -- unless @c queueDepth is set,
-    /// which then decides the argument and this is ignored.
-    int backlog = 128;
+    /// which then decides the argument and this is ignored, or it is left at
+    /// @c DefaultListenBacklog, which is read as that depth (core-cpp#139).
+    int backlog = DefaultListenBacklog;
 
     /// Whether other listeners may bind the same address and port at the same time.
     ///
@@ -77,7 +82,7 @@ struct ListenOptions
     SocketBufferSizes buffers {};
 
     /// The accept queue's depth, asked of every platform in its own spelling; unset passes
-    /// @c backlog as it is, as before this field existed.
+    /// @c backlog as it is -- or, at its default, as a depth of @c DefaultListenBacklog.
     ///
     /// Set, it is spelled by @c listenArgumentForDepth: the plain value on POSIX, where the kernel
     /// lowers it to `somaxconn`, and `SOMAXCONN_HINT(depth)` on Windows, which clamps it to
@@ -98,12 +103,21 @@ struct ListenOptions
 /// @param options What a listen asks for.
 /// @param dialect How the platform's `::listen` reads its argument.
 /// @return The argument to pass `::listen`: @c ListenOptions::queueDepth spelled for @p dialect
-///         when it is set, and @c ListenOptions::backlog as it is when it is not.
+///         when it is set; else a @c ListenOptions::backlog left at @c DefaultListenBacklog spelled
+///         as that depth, and any other backlog as it is.
+///
+/// **The default is a depth.** A caller who asks for nothing gets the depth @c DefaultListenBacklog
+/// on every platform: on POSIX the same plain 128 as ever, on Windows the lowest hint,
+/// `SOMAXCONN_HINT(200)`, instead of the plain 128 that a 300-connect burst overflowed (core-cpp#74,
+/// #139). A backlog cannot say whether a caller set it, so one set to 128 is read as the depth too:
+/// on Windows a deeper queue than it asked for, never a shallower one.
 [[nodiscard]] constexpr int listenArgumentOf(ListenOptions const& options,
                                              ListenBacklogDialect dialect) noexcept
 {
-    return options.queueDepth.has_value() ? listenArgumentForDepth(*options.queueDepth, dialect)
-                                          : options.backlog;
+    if (options.queueDepth.has_value())
+        return listenArgumentForDepth(*options.queueDepth, dialect);
+    return options.backlog == DefaultListenBacklog ? listenArgumentForDepth(DefaultListenBacklog, dialect)
+                                                   : options.backlog;
 }
 
 /// Binds a TCP listener as @p options asks, driven by @p loop's backend.
@@ -122,10 +136,8 @@ struct ListenOptions
 /// @param port The bind port; 0 requests an OS-assigned ephemeral port.
 /// @param backlog The listen backlog.
 /// @return The bound listener, or a @c NetError on failure.
-[[nodiscard]] CORE_NET_API std::expected<std::unique_ptr<IListener>, NetError> listen(EventLoop& loop,
-                                                                                      std::string_view host,
-                                                                                      std::uint16_t port,
-                                                                                      int backlog = 128);
+[[nodiscard]] CORE_NET_API std::expected<std::unique_ptr<IListener>, NetError> listen(
+    EventLoop& loop, std::string_view host, std::uint16_t port, int backlog = DefaultListenBacklog);
 
 /// Adopts an already-bound, already-listening handle as an @c IListener driven by @p loop.
 ///
