@@ -1155,3 +1155,34 @@ TEST_CASE("VtParser.OSC.response_is_a_protocol_report", "[tui,vtparser]")
 {
     CHECK(isProtocolReport(InputEvent { OscResponse { .payload = "52;c;" } }));
 }
+
+// ============================================================================
+// Legacy Shift+Tab (CSI Z)
+// ============================================================================
+
+TEST_CASE("VtParser.CSI.Z_is_shift_tab", "[tui,vtparser]")
+{
+    // ESC [ Z is what xterm and most terminals send for Shift+Tab when the Kitty keyboard protocol is
+    // not in effect (core-cpp#63): one event, the same one the Kitty form CSI 9 ; 2 u yields.
+    auto parser = VtParser {};
+    auto const events = parser.feed("\033[Z");
+    REQUIRE(events.size() == 1);
+    auto const* key = std::get_if<KeyEvent>(&events.front());
+    REQUIRE(key != nullptr);
+    CHECK(key->key == KeyCode::Tab);
+    CHECK(key->modifiers == Modifier::Shift);
+
+    auto const kitty = parseKey("\033[9;2u");
+    REQUIRE(kitty.has_value());
+    CHECK(kitty->key == key->key);
+    CHECK(kitty->modifiers == key->modifiers);
+}
+
+TEST_CASE("VtParser.CSI.Z_keeps_the_modifiers_it_carries", "[tui,vtparser]")
+{
+    // CSI 1 ; 5 Z: Shift+Tab with Ctrl held, in the xterm modifier encoding the arrow keys use.
+    auto const key = parseKey("\033[1;5Z");
+    REQUIRE(key.has_value());
+    CHECK(key->key == KeyCode::Tab);
+    CHECK(key->modifiers == (Modifier::Shift | Modifier::Ctrl));
+}

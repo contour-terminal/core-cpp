@@ -9,8 +9,42 @@ workflow refuses one without a section here.
 
 ## [Unreleased]
 
+### Added
+
+- **`core::Sha256` hashes on the CPU's SHA-256 instructions** ([#112](https://github.com/contour-terminal/core-cpp/issues/112)):
+  the x86 SHA extensions (with SSSE3 and SSE4.1) in an x86-64 build, the ARMv8 SHA-256 instructions in an arm64
+  one, and the portable code everywhere else. Nothing changes for a caller: a default hasher uses the process's
+  engine, chosen once from the CPU, and every engine produces the same digest. Outside a constant expression,
+  `update()` now compresses whole blocks straight from the caller's buffer instead of copying every byte through
+  the pending block; in a constant expression the portable code runs as before, so `Sha256` and `hmacSha256()`
+  stay `constexpr`. Measured with `core-cpp-bench-sha256` on an Apple M1 Max (Release, AppleClang): about
+  2.06 GB/s from 4 KiB to 8 MiB and 1.08 GB/s at 64 bytes on `arm-sha2`, against 0.19 and 0.09 GB/s on the
+  portable engine, which is as fast as before.
+  The engines and their selection are public: `core::Sha256Engine`, `sha256EngineName()`, `sha256EngineRunsOn()`,
+  the pure `selectSha256Engine(CpuFeatures)`, `activeSha256Engine()`, and `Sha256::withEngine(engine)`, which
+  returns `std::nullopt` for an engine this build or this CPU cannot run. The engines come from Pace (formerly
+  fastcached) at `9a165df2`.
+- **`core::detectCpuFeatures()`** (`<core/CpuFeatures.hpp>`): the instruction-set extensions this process can
+  execute, as a `core::CpuFeatures` set of `core::CpuFeature` bits. CPUID on x86-64, on every system; on arm64
+  the operating system's report (`sysctlbyname()` on macOS, `getauxval()` on Linux, `elf_aux_info()` on FreeBSD,
+  `IsProcessorFeaturePresent()` on Windows); nothing elsewhere. The architecture is the compiler's, so an
+  x86-64 process under Rosetta reports what Rosetta offers.
+
 ### Fixed
 
+- **`NativeFileSystem::writeFile` and `appendFile` report bytes that never reached the file**
+  ([#79](https://github.com/contour-terminal/core-cpp/issues/79)). They checked the stream after `write()`, which
+  for a small payload only fills its buffer; the bytes reached the file at the flush on close, in the destructor,
+  where a full disk (ENOSPC), a quota (EDQUOT) or a network file system's refusal was discarded and both returned
+  success. They now close the stream before the check and name the operating system's reason.
+- **`core::readFileAsString` reads files whose size is not known in advance**
+  ([#72](https://github.com/contour-terminal/core-cpp/issues/72), part 1). It read `file_size()` bytes, so the files of
+  `/proc` and `/sys`, FIFOs and character devices, which report a size of 0 and make their bytes when read, came back
+  empty with no sign of it. It now reads to the end, with the size only a hint for the capacity.
+- **`VtParser` decodes the legacy Shift+Tab, `CSI Z`** ([#63](https://github.com/contour-terminal/core-cpp/issues/63)).
+  xterm and most terminals send `ESC [ Z` for Shift+Tab when the Kitty keyboard protocol is not in effect, and it
+  produced no event; it now yields `KeyEvent { Tab, Shift }`, the event the Kitty form yields, plus any modifier its
+  parameter carries.
 - **A focus change survives a blur handler that destroys the new focus**
   ([#70](https://github.com/contour-terminal/core-cpp/issues/70)). `Screen::setFocus()` ran the old focus's
   `onBlur()`, then told the new one it gained the focus, on freed memory when the blur had destroyed it (a field
