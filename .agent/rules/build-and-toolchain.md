@@ -141,6 +141,17 @@ presets, scripts and paths.
   invalid-parameter handler never sees. The canary installs a CRT report hook that passes the
   runtime's report on to stderr and exits with a plain failure first.
 
+
+- **`cl-debug-asan` is the one job that runs a sanitiser over Windows sources** -- the `windows/`
+  trees and every `_WIN32` arm of a shared header ([core-cpp#38](https://github.com/contour-terminal/core-cpp/issues/38)).
+  It is `cl-debug` with `CORE_CPP_SANITIZERS=address` and `/RTC1` removed from the Debug flags,
+  which `/fsanitize=address` refuses; MSVC's ASan keeps the Debug CRT and its iterator checks. It
+  is MSVC's ASan, not clang-cl's, because clang-cl's does not build here. Measured on 2026-09-26:
+  `clangcl-debug` with it does not compile, the Debug CRT refusing ASan (`-MDd not allowed with
+  -fsanitize=address`), and `clangcl-release` does not link, because on the MSVC driver
+  `core_cpp_apply_toolchain` passes no sanitiser flag to the link step (`__asan_init`
+  unresolved) -- right for `cl`, which embeds what the linker needs, not for clang-cl, whose ASan
+  runtime has to be named to the linker.
 ## No executable raises a modal error dialog, and the build installs that
 
 - **A failed `assert()`, an iterator-debug check or an `abort()` in a Windows Debug build opens
@@ -489,12 +500,3 @@ Every one of these was first classified "mechanical" by a text scan, because a s
 toward "nothing unusual here". Read the body. Target `std::views::iota`; for `argv`,
 `std::span{argv, argc}.subspan(1)`. Origin:
 [fastcached#1452](https://github.com/LASTRADA-Software/fastcached/issues/1452).
-
-## Open work
-
-- **[core-cpp#38](https://github.com/contour-terminal/core-cpp/issues/38)** — no job runs a
-  sanitiser over a Windows source (the clang-tidy half is the `windows (clang-tidy)` job). Measured
-  on 2026-09-26: `clangcl-debug` with `CORE_CPP_SANITIZERS=address` configures but does not compile,
-  because the Debug CRT refuses ASan (`-MDd not allowed with -fsanitize=address`), and
-  `clangcl-release` with it does not link, because on the MSVC driver `core_cpp_apply_toolchain`
-  passes no sanitiser flag to the link step (`__asan_init` unresolved).
