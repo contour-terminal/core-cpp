@@ -38,6 +38,8 @@ src/core/
                             Escape, FNV, Flags, Times, UserInfo, Utils, Overloaded, Deferred,
                             Base64, Generator (endo), Profiling, Ranges, Sha256, Utf8Path,
                             WideString (Windows only: UTF-8 and UTF-16 for the wide Win32 API),
+                            Sha256 engines and CpuFeatures (Pace), with one *CpuFeatures.cpp per
+                            system (Darwin, Linux, FreeBsd, Windows; NoCpuFeatureReport elsewhere),
                             Clock (IClock, SteadyClock, ManualClock; moved from platform in U.5)
   log/                      core::log (crispy): LogStore, LogSink; Assert (fatal, SoftRequire)
   cli/                      core::cli (crispy): CLI, App

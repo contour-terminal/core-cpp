@@ -1,18 +1,61 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
+#include <core/BaseExport.hpp>
+#include <core/CpuFeatures.hpp>
+
 #include <algorithm>
 #include <array>
 #include <bit>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <ranges>
 #include <span>
 #include <string_view>
+#include <type_traits>
 
 namespace core
 {
+
+/// Which implementation compresses SHA-256 blocks outside a constant expression.
+///
+/// Every engine produces the same digest, byte for byte, so which one ran cannot be seen in the
+/// result: a digest computed on a machine with SHA instructions is checked on one without. An engine
+/// is never persisted or transmitted, so a new one may go anywhere after `Portable`.
+enum class Sha256Engine : std::uint8_t
+{
+    Portable, ///< FIPS 180-4 in portable C++: the fallback everywhere, and the reference every other engine
+              ///< is tested against.
+    X86ShaNi, ///< The x86 SHA extensions, with SSSE3 and SSE4.1; carried by x86-64 builds.
+    ArmSha2,  ///< The ARMv8 SHA-256 instructions; carried by arm64 builds.
+    Last,     ///< The number of engines; not an engine.
+};
+
+/// A short name for an engine, for test output and benchmark labels.
+/// @param engine The engine; not `Sha256Engine::Last`.
+/// @return Its name: `portable`, `x86-sha-ni` or `arm-sha2`.
+[[nodiscard]] CORE_BASE_API std::string_view sha256EngineName(Sha256Engine engine) noexcept;
+
+/// Whether @p engine can run on a CPU offering @p features: this build carries its code, and the CPU
+/// has every instruction it uses. `Sha256Engine::Portable` always can.
+/// @param engine The engine; not `Sha256Engine::Last`.
+/// @param features What the CPU offers.
+/// @return True when the engine may be used there.
+[[nodiscard]] CORE_BASE_API bool sha256EngineRunsOn(Sha256Engine engine, CpuFeatures features) noexcept;
+
+/// The engine a CPU offering @p features should use: the hardware engine that runs on it, else
+/// `Sha256Engine::Portable`. A pure function, so every branch is testable on one machine by handing it
+/// features that machine does not have.
+/// @param features What the CPU offers.
+/// @return The engine to use.
+[[nodiscard]] CORE_BASE_API Sha256Engine selectSha256Engine(CpuFeatures features) noexcept;
+
+/// The engine this process hashes with unless a hasher was given another (`Sha256::withEngine()`):
+/// `selectSha256Engine()` over `detectCpuFeatures()`, taken once.
+/// @return The process-wide engine.
+[[nodiscard]] CORE_BASE_API Sha256Engine activeSha256Engine() noexcept;
 
 namespace detail::sha256
 {
@@ -43,6 +86,12 @@ namespace detail::sha256
 
     /// The byte HMAC XORs into every byte of the key block for the outer hash (RFC 2104 §2, opad).
     inline constexpr auto OuterPad = std::byte { 0x5c };
+
+    /// Bytes in one compression block.
+    inline constexpr auto BlockSize = std::size_t { 64 };
+
+    /// The running state: the eight working variables, a to h.
+    using State = std::array<std::uint32_t, 8>;
 
     // The functions of FIPS 180-4 §4.1.2, spelled as the standard spells them, so a reader can
     // check each against it line by line rather than reverse the algebra of a "simplified" form.
@@ -104,6 +153,49 @@ namespace detail::sha256
         for (auto const index: std::views::iota(std::size_t { 0 }, sizeof(T)))
             out[index] = static_cast<std::byte>(value >> ((sizeof(T) - 1 - index) * 8));
     }
+
+    /// Compresses one block into the running state (FIPS 180-4 §6.2.2), spelled as the standard
+    /// spells it. The portable engine: what a constant expression runs, and what
+    /// `Sha256Engine::Portable` runs block by block.
+    /// @param state The running state.
+    /// @param block The block.
+    constexpr void compressBlock(State& state, std::span<std::byte const, BlockSize> block) noexcept
+    {
+        auto schedule = std::array<std::uint32_t, 64> {};
+        for (auto const index: std::views::iota(std::size_t { 0 }, std::size_t { 16 }))
+            schedule[index] = loadBigEndian(block.subspan(index * 4).first<4>());
+        for (auto const index: std::views::iota(std::size_t { 16 }, schedule.size()))
+            schedule[index] = smallSigma1(schedule[index - 2]) + schedule[index - 7]
+                              + smallSigma0(schedule[index - 15]) + schedule[index - 16];
+
+        auto working = state;
+        for (auto const index: std::views::iota(std::size_t { 0 }, schedule.size()))
+        {
+            auto const temp1 = working[7] + bigSigma1(working[4]) + choose(working[4], working[5], working[6])
+                               + RoundConstants[index] + schedule[index];
+            auto const temp2 = bigSigma0(working[0]) + majority(working[0], working[1], working[2]);
+
+            working[7] = working[6];
+            working[6] = working[5];
+            working[5] = working[4];
+            working[4] = working[3] + temp1;
+            working[3] = working[2];
+            working[2] = working[1];
+            working[1] = working[0];
+            working[0] = temp1 + temp2;
+        }
+
+        for (auto const index: std::views::iota(std::size_t { 0 }, state.size()))
+            state[index] += working[index];
+    }
+
+    /// Compresses whole blocks into the running state on an engine, at run time.
+    /// @param engine The engine, which this CPU runs; `std::nullopt` for `activeSha256Engine()`.
+    /// @param state The running state.
+    /// @param blocks A whole number of blocks, compressed in order.
+    CORE_BASE_API void compressBlocks(std::optional<Sha256Engine> engine,
+                                      State& state,
+                                      std::span<std::byte const> blocks) noexcept;
 } // namespace detail::sha256
 
 /// SHA-256 (FIPS 180-4), incremental, and usable in a constant expression.
@@ -114,10 +206,16 @@ namespace detail::sha256
 /// overloads, which digest the same bytes the same way.
 ///
 /// It needs nothing but the standard library, so a module that must not depend on TLS (or on
-/// OpenSSL, which core-cpp links only behind `CORE_CPP_WITH_TLS`) can still hash. It is the
-/// portable scalar algorithm alone: it uses no SHA instructions, so it suits identifiers, keys
-/// and other short inputs rather than bulk data. A message must be shorter than 2^61 bytes, the
-/// standard's 2^64 bits.
+/// OpenSSL, which core-cpp links only behind `CORE_CPP_WITH_TLS`) can still hash. A message must be
+/// shorter than 2^61 bytes, the standard's 2^64 bits.
+///
+/// **Engines.** At run time, blocks are compressed by an engine (`Sha256Engine`): the CPU's SHA-256
+/// instructions where this build carries them and the CPU has them, else the portable code. A
+/// hasher made by the default constructor uses the process's engine (`activeSha256Engine()`), looked
+/// up when it compresses, so that construction stays `constexpr`; `withEngine()` chooses one.
+/// `update()` hands every whole block of its input to the engine straight from the caller's buffer,
+/// in one call, so a long message is not copied. In a constant expression the portable code runs
+/// and every byte passes through the pending block, as it did before there were engines.
 class Sha256
 {
   public:
@@ -125,13 +223,25 @@ class Sha256
     static constexpr std::size_t DigestSize = 32;
 
     /// Bytes in a SHA-256 compression block. HMAC's key padding depends on it.
-    static constexpr std::size_t BlockSize = 64;
+    static constexpr std::size_t BlockSize = detail::sha256::BlockSize;
 
     /// A SHA-256 digest, the bytes in the order the standard writes them.
     using Digest = std::array<std::byte, DigestSize>;
 
-    /// A hasher that has absorbed nothing yet.
+    /// A hasher that has absorbed nothing yet, on the process's engine (`activeSha256Engine()`).
     constexpr Sha256() noexcept = default;
+
+    /// A hasher on a chosen engine, or none where this build or this CPU cannot run it.
+    ///
+    /// The only way to choose one: an engine the CPU lacks comes back as no hasher, where a hasher
+    /// that merely asserted would, in a release build, execute an instruction the CPU does not have.
+    /// @param engine The engine; not `Sha256Engine::Last`.
+    /// @return The hasher, or `std::nullopt` where `sha256EngineRunsOn()` says no for this CPU.
+    [[nodiscard]] CORE_BASE_API static std::optional<Sha256> withEngine(Sha256Engine engine) noexcept;
+
+    /// The engine this hasher compresses with at run time.
+    /// @return The engine `withEngine()` chose, else the process's (`activeSha256Engine()`).
+    [[nodiscard]] Sha256Engine engine() const noexcept { return _engine.value_or(activeSha256Engine()); }
 
     /// Absorbs more of the message. May be called any number of times, also after `finish()`.
     /// @param input The next bytes of the message.
@@ -197,10 +307,14 @@ class Sha256
     using Block = std::array<std::byte, BlockSize>;
 
     /// The eight working variables, a to h.
-    using State = std::array<std::uint32_t, 8>;
+    using State = detail::sha256::State;
 
     /// Bytes at the end of the last block that hold the message length.
     static constexpr std::size_t LengthSize = 8;
+
+    /// A hasher on @p engine, which the caller has checked this CPU runs.
+    /// @param engine The engine.
+    constexpr explicit Sha256(Sha256Engine engine) noexcept: _engine { engine } {}
 
     /// How much of `_pending` holds message bytes not yet compressed.
     /// @return A count below `BlockSize`.
@@ -209,10 +323,10 @@ class Sha256
         return static_cast<std::size_t>(_bytesAbsorbed % BlockSize);
     }
 
-    /// Absorbs @p input, whichever byte type it is held in.
+    /// Absorbs @p input in a constant expression, whichever byte type it is held in.
     ///
-    /// Every byte passes through `_pending`, so one compression serves both byte types, in a
-    /// constant expression too, and a caller's chunking cannot change which blocks are compressed.
+    /// Every byte passes through `_pending`, so one compression serves both byte types, and a
+    /// caller's chunking cannot change which blocks are compressed.
     /// @param input The next bytes of the message.
     template <typename Byte>
     constexpr void absorb(std::span<Byte const> input) noexcept
@@ -231,46 +345,41 @@ class Sha256
         }
     }
 
-    /// Compresses one block into the running state (FIPS 180-4 §6.2.2), spelled as the standard
-    /// spells it.
-    /// @param state The running state.
-    /// @param block The block.
-    static constexpr void compress(State& state, Block const& block) noexcept
+    /// Absorbs @p input at run time: tops up a partial block, then hands every whole block after it
+    /// to the engine straight from @p input, in one call, and keeps the rest for later. Only the
+    /// bytes of a partial block are copied.
+    /// @param input The next bytes of the message.
+    void absorbAtRunTime(std::span<std::byte const> input) noexcept
     {
-        using detail::sha256::bigSigma0;
-        using detail::sha256::bigSigma1;
-        using detail::sha256::choose;
-        using detail::sha256::majority;
-        using detail::sha256::smallSigma0;
-        using detail::sha256::smallSigma1;
-
-        auto schedule = std::array<std::uint32_t, 64> {};
-        for (auto const index: std::views::iota(std::size_t { 0 }, std::size_t { 16 }))
-            schedule[index] =
-                detail::sha256::loadBigEndian(std::span { block }.subspan(index * 4).first<4>());
-        for (auto const index: std::views::iota(std::size_t { 16 }, schedule.size()))
-            schedule[index] = smallSigma1(schedule[index - 2]) + schedule[index - 7]
-                              + smallSigma0(schedule[index - 15]) + schedule[index - 16];
-
-        auto working = state;
-        for (auto const index: std::views::iota(std::size_t { 0 }, schedule.size()))
+        auto const filled = pendingSize();
+        if (filled != 0)
         {
-            auto const temp1 = working[7] + bigSigma1(working[4]) + choose(working[4], working[5], working[6])
-                               + detail::sha256::RoundConstants[index] + schedule[index];
-            auto const temp2 = bigSigma0(working[0]) + majority(working[0], working[1], working[2]);
-
-            working[7] = working[6];
-            working[6] = working[5];
-            working[5] = working[4];
-            working[4] = working[3] + temp1;
-            working[3] = working[2];
-            working[2] = working[1];
-            working[1] = working[0];
-            working[0] = temp1 + temp2;
+            auto const take = std::min(BlockSize - filled, input.size());
+            std::ranges::copy(input.first(take), std::span { _pending }.subspan(filled).begin());
+            _bytesAbsorbed += take;
+            input = input.subspan(take);
+            if (filled + take < BlockSize)
+                return;
+            detail::sha256::compressBlocks(_engine, _state, _pending);
         }
 
-        for (auto const index: std::views::iota(std::size_t { 0 }, state.size()))
-            state[index] += working[index];
+        auto const whole = input.size() - (input.size() % BlockSize);
+        if (whole != 0)
+            detail::sha256::compressBlocks(_engine, _state, input.first(whole));
+        std::ranges::copy(input.subspan(whole), _pending.begin());
+        _bytesAbsorbed += input.size();
+    }
+
+    /// Compresses one block into @p state: with the portable code in a constant expression, and on
+    /// this hasher's engine at run time.
+    /// @param state The running state.
+    /// @param block The block.
+    constexpr void compress(State& state, Block const& block) const noexcept
+    {
+        if (std::is_constant_evaluated())
+            detail::sha256::compressBlock(state, block);
+        else
+            detail::sha256::compressBlocks(_engine, state, block);
     }
 
     /// The running state, which starts as FIPS 180-4's initial hash value.
@@ -281,6 +390,10 @@ class Sha256
 
     /// The partial block awaiting the rest of its bytes; its first `pendingSize()` bytes count.
     Block _pending {};
+
+    /// The engine `withEngine()` chose; none for the process's (`activeSha256Engine()`), which is
+    /// looked up at run time so that the default constructor can stay `constexpr`.
+    std::optional<Sha256Engine> _engine;
 };
 
 // Defined after the class, not in it: clang parses in-class member bodies in declaration order, so
@@ -290,12 +403,18 @@ class Sha256
 
 constexpr void Sha256::update(std::span<std::byte const> input) noexcept
 {
-    absorb(input);
+    if (std::is_constant_evaluated())
+        absorb(input);
+    else
+        absorbAtRunTime(input);
 }
 
 constexpr void Sha256::update(std::string_view input) noexcept
 {
-    absorb(std::span { input });
+    if (std::is_constant_evaluated())
+        absorb(std::span { input });
+    else
+        absorbAtRunTime(std::as_bytes(std::span { input }));
 }
 
 namespace detail::sha256
