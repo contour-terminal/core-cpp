@@ -62,6 +62,16 @@ class Utf16ToUtf8
             appendCodepoint(output, unit);
     }
 
+    /// Ends the stream: a high surrogate still held, whose low half will never come, becomes U+FFFD.
+    /// @param output The string to append to.
+    void finish(std::string& output)
+    {
+        if (_pendingHigh == 0)
+            return;
+        _pendingHigh = 0;
+        appendCodepoint(output, Replacement);
+    }
+
     /// @return Whether a high surrogate is held, waiting for its low half.
     [[nodiscard]] bool pending() const noexcept { return _pendingHigh != 0; }
 

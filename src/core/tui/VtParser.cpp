@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <core/tui/VtParser.hpp>
 
+#include <core/tui/detail/Utf16ToUtf8.hpp>
+
 #include <algorithm>
 #include <array>
 #include <charconv>
@@ -375,12 +377,18 @@ namespace
     ///
     /// Windows Terminal may emit Win32 input mode sequences for newlines and other keys
     /// inside bracketed paste regions when both modes are active simultaneously.
+    ///
+    /// Each sequence's Uc is one UTF-16 code unit, so a character past the BMP takes two sequences.
+    /// The units are converted to UTF-8 with surrogates paired (core-cpp#137); a surrogate that
+    /// cannot be paired -- including a high one followed by literal text or by the end of the
+    /// paste -- and a Uc that is no code unit at all become U+FFFD, as detail::Utf16ToUtf8 does.
     /// @param buf The raw paste buffer content.
     /// @return Cleaned string with Win32 sequences replaced by their actual characters.
     auto sanitizeWin32PasteSequences(std::string_view buf) -> std::string
     {
         auto result = std::string {};
         result.reserve(buf.size());
+        auto utf16 = detail::Utf16ToUtf8 {};
 
         std::size_t i = 0;
         while (i < buf.size())
@@ -411,9 +419,11 @@ namespace
                         // Key-down with a character: emit the actual character.
                         // CR (13) → '\n' for proper line separation.
                         if (unicodeChar == '\r')
-                            result += '\n';
+                            utf16.append(result, u'\n');
+                        else if (unicodeChar <= 0xFFFF)
+                            utf16.append(result, static_cast<char16_t>(unicodeChar));
                         else
-                            result += static_cast<char>(unicodeChar);
+                            utf16.append(result, static_cast<char16_t>(detail::Utf16ToUtf8::Replacement));
                     }
                     // Key-up events (keyDown==0) and modifier-only keys (unicodeChar==0)
                     // are silently dropped.
@@ -425,10 +435,12 @@ namespace
                 // Not a Win32 input mode sequence — fall through to copy the ESC literally
             }
 
+            utf16.finish(result);
             result += buf[i];
             ++i;
         }
 
+        utf16.finish(result);
         return result;
     }
 

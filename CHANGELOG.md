@@ -161,6 +161,13 @@ workflow refuses one without a section here.
   only whether the key *can* type text, so it inserted the event's code point 0 into the value. The new
   `typedCodepoint(KeyEvent)` answers whether this press types a character and which, and `InputDialog` and
   `InputField` both ask it.
+- **A non-ASCII character pasted in Win32 input mode arrives as UTF-8**
+  ([#137](https://github.com/contour-terminal/core-cpp/issues/137)). With bracketed paste and Win32 input mode both
+  on, Windows Terminal can put `CSI Vk;Sc;Uc;Kd;Cs;Rc _` key sequences inside a paste, and `VtParser` replaced each
+  key-down with the low byte of its UTF-16 unit: `é` became the lone byte 0xE9, which is not UTF-8, `€` became
+  0xAC, and a character past the BMP two garbled bytes. Each unit is now converted to UTF-8 with its surrogates
+  paired, by `detail::Utf16ToUtf8`; a surrogate with no partner, and a reported value that is no UTF-16 unit,
+  become U+FFFD, so the `PasteEvent`'s text is always valid UTF-8.
 
 ### Performance
 

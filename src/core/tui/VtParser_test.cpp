@@ -826,6 +826,56 @@ TEST_CASE("VtParser.Paste.win32_printable_chars_replaced", "[tui,vtparser]")
     CHECK(paste->text == "before\tafter");
 }
 
+namespace
+{
+
+/// The one PasteEvent's text for a bracketed paste of @p body, or nullopt if no such event came.
+auto pasteText(std::string_view body) -> std::optional<std::string>
+{
+    auto parser = VtParser {};
+    auto const events = parser.feed(std::format("\033[200~{}\033[201~", body));
+    if (events.size() != 1)
+        return std::nullopt;
+    if (auto const* paste = std::get_if<PasteEvent>(events.data()))
+        return paste->text;
+    return std::nullopt;
+}
+
+} // namespace
+
+TEST_CASE("VtParser.Paste.win32_characters_past_ascii_arrive_as_utf8", "[tui,vtparser]")
+{
+    // A Win32 sequence reports one UTF-16 code unit. Each used to become its low byte: U+00E9 a lone
+    // 0xE9, U+20AC 0xAC, and U+1F600 two garbled bytes from its surrogates (core-cpp#137).
+    auto const text = pasteText("\033[0;0;233;1;0;1_"   // U+00E9 key-down
+                                "\033[0;0;233;0;0;1_"   // its key-up
+                                "\033[0;0;8364;1;0;1_"  // U+20AC
+                                "\033[0;0;55357;1;0;1_" // U+1F600: high surrogate 0xD83D
+                                "\033[0;0;55357;0;0;1_" // its key-up, between the two halves
+                                "\033[0;0;56832;1;0;1_" // low surrogate 0xDE00
+                                "\033[0;0;56832;0;0;1_");
+    CHECK(text
+          == "\xC3\xA9"
+             "\xE2\x82\xAC"
+             "\xF0\x9F\x98\x80");
+}
+
+TEST_CASE("VtParser.Paste.win32_unpaired_surrogate_becomes_the_replacement_character", "[tui,vtparser]")
+{
+    // As detail::Utf16ToUtf8 does everywhere: a surrogate with no partner is U+FFFD, so the paste
+    // is always valid UTF-8 and the user sees that a character was lost.
+    auto constexpr Replacement = std::string_view { "\xEF\xBF\xBD" };
+    // A low surrogate with no high one before it.
+    CHECK(pasteText("\033[0;0;56832;1;0;1_x") == std::format("{}x", Replacement));
+    // A high surrogate followed by literal text, by another key, or by the end of the paste.
+    CHECK(pasteText("\033[0;0;55357;1;0;1_x") == std::format("{}x", Replacement));
+    CHECK(pasteText("\033[0;0;55357;1;0;1_\033[0;0;97;1;0;1_") == std::format("{}a", Replacement));
+    CHECK(pasteText("\033[0;0;55357;1;0;1_\033[13;28;13;1;0;1_") == std::format("{}\n", Replacement));
+    CHECK(pasteText("x\033[0;0;55357;1;0;1_") == std::format("x{}", Replacement));
+    // A reported value that is no UTF-16 code unit at all.
+    CHECK(pasteText("\033[0;0;65536;1;0;1_") == Replacement);
+}
+
 // ============================================================================
 // Bounded buffers
 //
