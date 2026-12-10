@@ -199,7 +199,9 @@ class ConcurrentUse
         auto start = std::atomic<bool> { false };
         auto perThread = std::vector<std::vector<std::string>>(ConcurrentThreads);
         {
-            auto threads = std::vector<std::jthread> {};
+            // std::thread joined by hand: the libc++ of CI's macOS runners has no std::jthread.
+            auto threads = std::vector<std::thread> {};
+            threads.reserve(ConcurrentThreads);
             for (auto const thread: std::views::iota(std::size_t { 0 }, ConcurrentThreads))
                 threads.emplace_back([this, &start, &shared, &perThread, thread] {
                     while (!start.load())
@@ -207,6 +209,8 @@ class ConcurrentUse
                     perThread[thread] = work(*shared, thread);
                 });
             start.store(true);
+            for (auto& thread: threads)
+                thread.join();
         }
         for (auto const& found: perThread)
             problems.insert(problems.end(), found.begin(), found.end());
