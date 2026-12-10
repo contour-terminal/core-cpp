@@ -101,6 +101,12 @@ workflow refuses one without a section here.
 
 ### Fixed
 
+- **The POSIX socket-option table builds where a keepalive option is not defined**
+  ([#96](https://github.com/contour-terminal/core-cpp/issues/96)): Mac OS X before 10.8 (a MacPorts build of contour)
+  has no `TCP_KEEPINTVL` or `TCP_KEEPCNT`, and stopped there. Each such option's rows (and the idle time's, on a
+  system with neither `TCP_KEEPIDLE` nor `TCP_KEEPALIVE`) are now left out, so the option reads as `Unsupported`.
+  `armKeepAlive` then answers `Unsupported` before setting the flag, never arming a socket on intervals it did not ask
+  for, and a dial's `KeepAlive::Yes` leaves the connection without keepalive there.
 - **`NativeFileSystem::writeFile` and `appendFile` report bytes that never reached the file**
   ([#79](https://github.com/contour-terminal/core-cpp/issues/79)). They checked the stream after `write()`, which
   for a small payload only fills its buffer; the bytes reached the file at the flush on close, in the destructor,
