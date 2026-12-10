@@ -30,6 +30,14 @@ workflow refuses one without a section here.
   `IsProcessorFeaturePresent()` on Windows); nothing elsewhere. The architecture is the compiler's, so an
   x86-64 process under Rosetta reports what Rosetta offers.
 
+### Fixed
+
+- **`CORE_CPP_WITH_IMAGES` configures with `CORE_CPP_FETCH_DEPS=OFF` when stb is installed.** The stb row had no
+  `find_package()`, so a build that may not fetch -- a vcpkg port, a distribution -- could have images only by
+  defining `stb_image` itself. The row now finds an installed stb through `find_package(Stb)`, the find module
+  vcpkg's stb port ships (a packager without one puts their own on `CMAKE_MODULE_PATH`), and builds `stb_image`
+  over its `Stb_INCLUDE_DIR`; without one it is fetched as before. `core-cpp.system-stb` holds it.
+
 ## [0.25.1] - 2026-11-30
 
 ### Fixed

@@ -276,18 +276,26 @@ core_cpp_dependency(libunicode
                 "BUILD_SHARED_LIBS OFF" ${_coreCppLibunicodePlatformOptions}
     WRAP core_cpp_libunicode_without_simd)
 
-## @brief WRAP of the stb row: the INTERFACE target over the DOWNLOAD_ONLY source tree.
+## @brief WRAP of the stb row: the INTERFACE target over the headers find_package() or CPM provided.
 ##
 ## stb is a set of single-header libraries with no build system, so there is nothing to add as a
-## subdirectory and nothing to find: the row fetches the sources and this turns them into a target.
-## SYSTEM, because stb_image.h and stb_image_resize2.h do not compile clean under core-cpp's
-## pedantic set and are not core-cpp's to fix.
+## subdirectory: an installed stb is a directory of headers a find module names in Stb_INCLUDE_DIR,
+## and a fetched one is the DOWNLOAD_ONLY source tree. This turns either into a target. SYSTEM,
+## because stb_image.h and stb_image_resize2.h do not compile clean under core-cpp's pedantic set and
+## are not core-cpp's to fix.
 function(core_cpp_stb_target name)
-    if(TARGET stb_image OR NOT ${name}_SOURCE_DIR)
+    if(TARGET stb_image)
+        return()
+    endif()
+    if(${name}_SOURCE_DIR)
+        set(includeDir "${${name}_SOURCE_DIR}")
+    elseif(Stb_INCLUDE_DIR)
+        set(includeDir "${Stb_INCLUDE_DIR}")
+    else()
         return()
     endif()
     add_library(stb_image INTERFACE)
-    target_include_directories(stb_image SYSTEM INTERFACE "${${name}_SOURCE_DIR}")
+    target_include_directories(stb_image SYSTEM INTERFACE "${includeDir}")
 endfunction()
 
 # stb, for core::tui's image loading and scaling (stb_image.h, stb_image_resize2.h). Pinned to a
@@ -295,15 +303,21 @@ endfunction()
 # can reproduce. The pin is the commit endo's own CPM cache holds, so this is the code endo's tui
 # was written against. Never fetched under Emscripten, where CORE_CPP_WITH_IMAGES is off.
 #
-# Fetch-only, with no FIND_PACKAGE: stb ships no build system, no config package and no version, so
-# there is nothing for find_package() to find and nothing a system copy could be checked against.
-# A parent project that already has stb satisfies the row the way any row is satisfied from
-# outside: by defining the `stb_image` target before core-cpp is added, which resolution step 1
-# finds. NO_FETCH is therefore not set -- without a fetch and without a parent's target there is no
-# stb at all, and CORE_CPP_WITH_IMAGES is the switch that says whether it is needed.
+# stb ships no build system, no config package and no version, so there is nothing a system copy
+# could be checked against. What an installation has is headers, and `find_package(Stb)` finds them
+# through a find module named Stb -- vcpkg's stb port ships it (Stb_FOUND, Stb_INCLUDE_DIR), and a
+# packager without one puts their own on CMAKE_MODULE_PATH. Without that row a build with
+# CORE_CPP_FETCH_DEPS=OFF could not have CORE_CPP_WITH_IMAGES at all, which is how vcpkg and a
+# distribution build (core-cpp#55; tests/cmake/check-system-stb.cmake). With no Stb module the
+# lookup finds nothing, quietly, and the row is fetched as before. A parent project that already has
+# stb defines the `stb_image` target before core-cpp is added, which resolution step 1 finds.
+# NO_FETCH is not set -- without a fetch, an installation or a parent's target there is no stb at
+# all, and CORE_CPP_WITH_IMAGES is the switch that says whether it is needed. stb_image is linked
+# $<BUILD_INTERFACE:...> (src/core/tui/CMakeLists.txt), so an installed package re-finds no stb.
 core_cpp_dependency(stb
     WHEN CORE_CPP_WITH_IMAGES
     TARGETS stb_image
+    FIND_PACKAGE Stb
     CPM NAME stb GITHUB_REPOSITORY nothings/stb
         GIT_TAG f1c79c02822848a9bed4315b12c8c8f3761e1296 DOWNLOAD_ONLY YES
     WRAP core_cpp_stb_target)

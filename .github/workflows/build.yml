@@ -266,6 +266,13 @@ jobs:
           cmake -DROOT="$GITHUB_WORKSPACE" -DWORK_DIR="$RUNNER_TEMP/layering"
           -P tests/cmake/check-layering.cmake
 
+      # The stb row taken from an installation, as the vcpkg port and a distribution build it.
+      # covers: core-cpp.system-stb
+      - name: An installed stb satisfies the stb row
+        run: >-
+          cmake -DROOT="$GITHUB_WORKSPACE" -DWORK_DIR="$RUNNER_TEMP/system-stb"
+          -P tests/cmake/check-system-stb.cmake
+
       # The rename table of tools/migrate/ against the headers this tree actually delivers. This is
       # the only job that runs it: it is `tree-level`, so the build jobs exclude it (Ruling R96).
       # Running here, before anything is configured, means a table that has drifted is the first
