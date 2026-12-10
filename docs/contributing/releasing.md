@@ -18,10 +18,12 @@ version is 0, a minor release may break the API; every break is listed under **B
 
 ```sh
 # 1. Move the [Unreleased] entries under "## [X.Y.Z] - YYYY-MM-DD" in CHANGELOG.md.
-# 2. Set project(core-cpp VERSION X.Y.Z) in CMakeLists.txt.
+# 2. Set project(core-cpp VERSION X.Y.Z) in CMakeLists.txt, and "version" in
+#    packaging/vcpkg/ports/core-cpp/vcpkg.json to the same number.
 # 3. Check before tagging:
 cmake -DTAG=vX.Y.Z -DROOT=. -P tests/cmake/check-release.cmake
 # 4. Commit, tag vX.Y.Z and push the tag; then review and publish the draft release.
+# 5. Set the tag archive's SHA512 in packaging/vcpkg/ports/core-cpp/portfile.cmake.
 ```
 
 The maintainers use the `/draft-release` and `/publish-release` skills for steps 1 to 4 and for

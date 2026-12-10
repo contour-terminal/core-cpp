@@ -34,7 +34,10 @@ A human publishes the draft. Nothing is published by CI.
 
 1. **Move the `[Unreleased]` entries under a new `## [X.Y.Z] - YYYY-MM-DD` heading** in
    `CHANGELOG.md`, and record every import's commit where the release carries a new one.
-2. **Set `project(core-cpp VERSION X.Y.Z)`** in `CMakeLists.txt` to the same number.
+2. **Set `project(core-cpp VERSION X.Y.Z)`** in `CMakeLists.txt` to the same number, and
+   `"version"` in `packaging/vcpkg/ports/core-cpp/vcpkg.json` with it: the portfile refuses a tree
+   whose version is not the port's, so CI's `vcpkg-port` job is red on a release that bumps one
+   and not the other.
 3. **Check it locally before tagging:**
    ```sh
    cmake -DTAG=vX.Y.Z -DROOT=. -P tests/cmake/check-release.cmake
@@ -45,7 +48,11 @@ A human publishes the draft. Nothing is published by CI.
 5. **Verify and publish** with `/publish-release`, which refuses until CI is green on the tag and
    every expected asset (the vendor archive and `SHA256SUMS`) is attached, then publishes, marks
    the release latest and opens the next `[Unreleased]` section.
-6. **Tell the consumers.** Each consumer's pull request moves its pin; contour re-vendors the
+6. **Point the vcpkg port at the tag.** The tag's archive exists only once it is pushed, so its
+   `SHA512` in `packaging/vcpkg/ports/core-cpp/portfile.cmake` is set after: an install with the
+   old hash fails and prints the archive's actual one
+   ([Installing with vcpkg](../../docs/getting-started/install.md#installing-with-vcpkg-overlay-port)).
+7. **Tell the consumers.** Each consumer's pull request moves its pin; contour re-vendors the
    tag and its manifest check verifies the copy
    ([`consumer-migration.md`](consumer-migration.md)).
 

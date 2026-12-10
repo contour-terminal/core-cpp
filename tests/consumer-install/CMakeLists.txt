@@ -5,9 +5,11 @@
 # package through CMAKE_PREFIX_PATH, as any consumer of an installed library does.
 #
 #   cmake -S tests/consumer-install -B <dir> -DCMAKE_PREFIX_PATH=<prefix> -DEXPECTED_VERSION=<x.y.z>
+#         [-DEXPECT_TARGETS=core::tui;...]
 #   cmake --build <dir> && ctest --test-dir <dir> --output-on-failure
 #
-# tests/cmake/check-install.cmake installs the build under test into a fresh prefix and drives this.
+# tests/cmake/check-install.cmake installs the build under test into a fresh prefix and drives this;
+# CI's vcpkg-port job drives it against the overlay port's installation (packaging/vcpkg).
 cmake_minimum_required(VERSION 3.25...3.31)
 project(core-cpp-consumer-install VERSION 1.0.0 LANGUAGES CXX)
 
@@ -36,8 +38,11 @@ if(core-cpp_FOUND)
 endif()
 
 # The installed names are the aliases a source build has, so a consumer's link line does not
-# change with how it gets core-cpp.
-foreach(target IN ITEMS core::base core::log core::platform core::async core::net_types core::net)
+# change with how it gets core-cpp. A packaging that promises more -- the vcpkg port's default
+# features promise core::tui -- names it in EXPECT_TARGETS, and each one is linked below too, so its
+# dependencies must be re-found and its link must resolve. core_cpp_install() leaves out a target
+# whose dependency it cannot re-find with a status line only, so this is where that would show.
+foreach(target IN ITEMS core::base core::log core::platform core::async core::net_types core::net ${EXPECT_TARGETS})
     if(NOT TARGET ${target})
         message(FATAL_ERROR "consumer-install: the installed core-cpp package defines no ${target}")
     endif()
@@ -49,7 +54,7 @@ target_compile_features(consumer-install PRIVATE cxx_std_23)
 # No C++ modules here, and a C++20-or-later target is scanned for them by default: em++ has no
 # clang-scan-deps beside it, so the scan fails before a line compiles (tests/consumer-wasm says so too).
 set_target_properties(consumer-install PROPERTIES CXX_SCAN_FOR_MODULES OFF)
-target_link_libraries(consumer-install PRIVATE core::net)
+target_link_libraries(consumer-install PRIVATE core::net ${EXPECT_TARGETS})
 target_compile_definitions(consumer-install PRIVATE "CONSUMER_EXPECTED_VERSION=\"${EXPECTED_VERSION}\"")
 if(EMSCRIPTEN)
     # core-cpp throws, and emcc disables exceptions by default (tests/consumer-wasm says why).

@@ -66,6 +66,17 @@ workflow refuses one without a section here.
   `std::error_code`. A close is one `close(2)` call and is never retried on `EINTR`, which on Linux
   could close a descriptor another thread had just been given. `BasicUniqueFd<Closer>` takes the
   closer as a seam.
+- **A vcpkg port, as an overlay in this repository** (`packaging/vcpkg/ports`,
+  [#55](https://github.com/contour-terminal/core-cpp/issues/55)): `vcpkg install core-cpp
+  --overlay-ports=packaging/vcpkg/ports` builds core-cpp top-level with `CORE_CPP_FETCH_DEPS=OFF` and installs
+  the `core-cpp` package. The features `tui-core`, `tui`, `images`, `tls`, `tracy` and `testing` map to
+  `CORE_CPP_WITH_TUI_CORE`, `CORE_CPP_WITH_TUI`, `CORE_CPP_WITH_IMAGES`, `CORE_CPP_WITH_TLS`,
+  `CORE_CPP_WITH_TRACY` and `CORE_CPP_CATCH2_MAIN`, with libunicode, stb, OpenSSL, Tracy and Catch2 from vcpkg;
+  `tui` and `images` are the defaults, as they are core-cpp's. A dynamic triplet builds it shared. libunicode,
+  which the vcpkg registry lacks, has an overlay port beside it. `CORE_CPP_VCPKG_SOURCE_DIR` builds an unreleased
+  tree instead of the tag, which CI's new `vcpkg-port` job does on `x64-windows` before running
+  `tests/consumer-install` against the installation. Submitting the ports to microsoft/vcpkg is still to come
+  ([Installing with vcpkg](https://contour-terminal.github.io/core-cpp/getting-started/install/#installing-with-vcpkg-overlay-port)).
 
 ### Fixed
 
@@ -109,6 +120,14 @@ workflow refuses one without a section here.
   consumer read all-serving while a surface was degraded. A delivery lock, apart from the state lock, now holds each
   report from its change until the listener and the forward are told; the listener may still read `snapshot()`, and
   must not `record()` into the same registry.
+- **`hmacSha256()` wipes the copies of the key it makes** ([#107](https://github.com/contour-terminal/core-cpp/issues/107)):
+  the key block, the padded block, both hashers, the inner digest and an over-long key's own hasher and digest
+  are cleared with `secureZero` before it returns, where they used to stay on the stack.
+- **`CORE_CPP_WITH_IMAGES` configures with `CORE_CPP_FETCH_DEPS=OFF` when stb is installed.** The stb row had no
+  `find_package()`, so a build that may not fetch -- a vcpkg port, a distribution -- could have images only by
+  defining `stb_image` itself. The row now finds an installed stb through `find_package(Stb)`, the find module
+  vcpkg's stb port ships (a packager without one puts their own on `CMAKE_MODULE_PATH`), and builds `stb_image`
+  over its `Stb_INCLUDE_DIR`; without one it is fetched as before. `core-cpp.system-stb` holds it.
 
 ### Performance
 
@@ -118,12 +137,6 @@ workflow refuses one without a section here.
   10,000-user benchmark, 37 % of the I/O thread). They now keep an index of the armed descriptors. kqueue on an
   M1 Max, attach + arm + disarm + detach of one more descriptor (`core-cpp-bench-readiness-arm`): 36.5 µs with
   10,000 armed before, 0.84 µs after, flat in the count.
-
-### Fixed
-
-- **`hmacSha256()` wipes the copies of the key it makes** ([#107](https://github.com/contour-terminal/core-cpp/issues/107)):
-  the key block, the padded block, both hashers, the inner digest and an over-long key's own hasher and digest
-  are cleared with `secureZero` before it returns, where they used to stay on the stack.
 
 ## [0.25.1] - 2026-11-30
 

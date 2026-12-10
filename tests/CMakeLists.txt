@@ -101,6 +101,18 @@ add_test(NAME core-cpp.layering
                  -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/check-layering.cmake")
 set_tests_properties(core-cpp.layering PROPERTIES LABELS "core-cpp;hygiene;tree-level" TIMEOUT 120)
 
+# The stb row is satisfied by an installed stb that find_package(Stb) finds, so a build with
+# CORE_CPP_FETCH_DEPS=OFF -- the vcpkg port, a distribution -- can have CORE_CPP_WITH_IMAGES
+# (core-cpp#55). Three configures with no language enabled, like layering's, and the same bound.
+add_test(NAME core-cpp.system-stb
+         COMMAND "${CMAKE_COMMAND}"
+                 "-DROOT=${CORE_CPP_SOURCE_DIR}"
+                 "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/system-stb"
+                 "-DGENERATOR=${CMAKE_GENERATOR}"
+                 "-DMAKE_PROGRAM=${CMAKE_MAKE_PROGRAM}"
+                 -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/check-system-stb.cmake")
+set_tests_properties(core-cpp.system-stb PROPERTIES LABELS "core-cpp;hygiene;tree-level" TIMEOUT 120)
+
 # core::tui_core reaches nothing of platform, async, net or the terminal half of the TUI
 # (docs/design/tui-headless.md), read from two sides because the module table bounds links and every
 # header sits under one include root: the includes of tui_core's own source and header lists, and

@@ -1,0 +1,76 @@
+{
+  "name": "core-cpp",
+  "version": "0.25.1",
+  "description": "The shared C++23 foundation libraries of the Contour Terminal projects: coroutines, networking, platform abstraction, a descriptor-relative file system, HTTP/1.1 and a terminal UI.",
+  "homepage": "https://github.com/contour-terminal/core-cpp",
+  "license": "Apache-2.0",
+  "supports": "!uwp",
+  "dependencies": [
+    {
+      "name": "vcpkg-cmake",
+      "host": true
+    },
+    {
+      "name": "vcpkg-cmake-config",
+      "host": true
+    }
+  ],
+  "default-features": [
+    "images",
+    "tui"
+  ],
+  "features": {
+    "images": {
+      "description": "Decode and scale images in core::tui (stb_image)",
+      "dependencies": [
+        {
+          "name": "core-cpp",
+          "default-features": false,
+          "features": [
+            "tui"
+          ]
+        },
+        "stb"
+      ]
+    },
+    "testing": {
+      "description": "core::testing_main, the Catch2 main() with core-cpp's exit-code contract",
+      "dependencies": [
+        "catch2"
+      ]
+    },
+    "tls": {
+      "description": "core::net_tls, TLS over core::net (OpenSSL)",
+      "dependencies": [
+        "openssl"
+      ]
+    },
+    "tracy": {
+      "description": "Instrument core-cpp for the Tracy profiler",
+      "dependencies": [
+        {
+          "name": "tracy",
+          "default-features": false
+        }
+      ]
+    },
+    "tui": {
+      "description": "core::tui, the terminal UI with its event loop, on top of core::tui_core",
+      "dependencies": [
+        {
+          "name": "core-cpp",
+          "default-features": false,
+          "features": [
+            "tui-core"
+          ]
+        }
+      ]
+    },
+    "tui-core": {
+      "description": "core::tui_core, the headless TUI that needs no terminal (libunicode)",
+      "dependencies": [
+        "libunicode"
+      ]
+    }
+  }
+}

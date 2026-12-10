@@ -277,6 +277,13 @@ jobs:
           cmake -DROOT="$GITHUB_WORKSPACE" -DWORK_DIR="$RUNNER_TEMP/layering"
           -P tests/cmake/check-layering.cmake
 
+      # The stb row taken from an installation, as the vcpkg port and a distribution build it.
+      # covers: core-cpp.system-stb
+      - name: An installed stb satisfies the stb row
+        run: >-
+          cmake -DROOT="$GITHUB_WORKSPACE" -DWORK_DIR="$RUNNER_TEMP/system-stb"
+          -P tests/cmake/check-system-stb.cmake
+
       # The rename table of tools/migrate/ against the headers this tree actually delivers. This is
       # the only job that runs it: it is `tree-level`, so the build jobs exclude it (Ruling R96).
       # Running here, before anything is configured, means a table that has drifted is the first
@@ -1067,6 +1074,86 @@ jobs:
         run: python scripts/tidy-database.py --build-dir out/build/clangcl-release --tidy "$CLANG_TIDY_EXE"
 
   # ---------------------------------------------------------------------------------------------
+  # The vcpkg overlay port (packaging/vcpkg/ports, core-cpp#55), built from this checkout rather
+  # than from the release tag its portfile names: CORE_CPP_VCPKG_SOURCE_DIR points the port here,
+  # and the portfile refuses a tree whose project() version is not the port's, so a release that
+  # bumps one without the other is red here. x64-windows is a dynamic triplet, so this is core-cpp
+  # built shared (CORE_CPP_BUILD_SHARED) with every dependency from vcpkg and nothing fetched
+  # (CORE_CPP_FETCH_DEPS=OFF): libunicode and stb for the default features, through the overlay's
+  # libunicode port and vcpkg's own stb. tests/consumer-install then finds the installed package
+  # through vcpkg's toolchain, links core::net and core::tui, and runs.
+  vcpkg-port:
+    name: windows (vcpkg overlay port)
+    runs-on: windows-2025
+    timeout-minutes: 60
+    env:
+      VCPKG_COMMIT: e6f9e70a29a3e80a1fc510d8503304315447112f
+      VCPKG_ARCHIVES: ${{ github.workspace }}/.cache/vcpkg-archives
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+
+      - name: Install Ninja
+        run: choco install ninja -y --no-progress
+
+      # libunicode and stb come back from here on a warm cache. core-cpp itself never does: it is
+      # installed --editable, because vcpkg hashes the port's files and not the tree it builds, so
+      # an archive of it would be a build of some earlier commit.
+      - name: Cache vcpkg binary archives
+        uses: actions/cache@v6
+        with:
+          path: .cache/vcpkg-archives
+          key: vcpkg-port-x64-windows-${{ env.VCPKG_COMMIT }}-${{ hashFiles('packaging/vcpkg/ports/libunicode/**') }}
+          restore-keys: vcpkg-port-x64-windows-${{ env.VCPKG_COMMIT }}-
+
+      - name: vcpkg
+        uses: lukka/run-vcpkg@v11
+        with:
+          vcpkgGitCommitId: ${{ env.VCPKG_COMMIT }}
+
+      # As in the windows matrix: run-vcpkg's x-gha provider is gone, so a files provider in the
+      # cached directory replaces it. VCPKG_KEEP_ENV_VARS lets CORE_CPP_VCPKG_SOURCE_DIR through
+      # vcpkg's cleaning of a port build's environment on Windows.
+      - name: Point the port at this checkout
+        run: |
+          archives="${VCPKG_ARCHIVES//\\//}"
+          mkdir -p "$archives"
+          echo "VCPKG_BINARY_SOURCES=clear;files,$archives,readwrite" >> "$GITHUB_ENV"
+          echo "VCPKG_EXE=${VCPKG_ROOT//\\//}/vcpkg.exe" >> "$GITHUB_ENV"
+          echo "TOOLCHAIN_FILE=${VCPKG_ROOT//\\//}/scripts/buildsystems/vcpkg.cmake" >> "$GITHUB_ENV"
+          echo "CORE_CPP_VCPKG_SOURCE_DIR=${GITHUB_WORKSPACE//\\//}" >> "$GITHUB_ENV"
+          echo "VCPKG_KEEP_ENV_VARS=CORE_CPP_VCPKG_SOURCE_DIR" >> "$GITHUB_ENV"
+          echo "VCPKG_INSTALLED=${RUNNER_TEMP//\\//}/vcpkg-installed" >> "$GITHUB_ENV"
+
+      # The sources (libunicode's tag, the Unicode Character Database from www.unicode.org, stb) are
+      # fetched first, retried, so that a flaky server is told apart from a build that fails: the
+      # install below runs once.
+      - name: Download the port's sources
+        run: >-
+          scripts/ci-retry.sh "$VCPKG_EXE" install core-cpp --triplet x64-windows
+          --overlay-ports=packaging/vcpkg/ports --x-install-root="$VCPKG_INSTALLED" --only-downloads
+
+      - name: MSVC developer environment
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: vcpkg install core-cpp (default features)
+        run: >-
+          "$VCPKG_EXE" install core-cpp --triplet x64-windows --overlay-ports=packaging/vcpkg/ports
+          --x-install-root="$VCPKG_INSTALLED" --editable
+
+      - name: A consumer finds the installed package and runs
+        run: |
+          version=$(python -c "import json; print(json.load(open('packaging/vcpkg/ports/core-cpp/vcpkg.json'))['version'])")
+          build="$RUNNER_TEMP/consumer-vcpkg"
+          cmake -S tests/consumer-install -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            "-DCMAKE_TOOLCHAIN_FILE=$TOOLCHAIN_FILE" "-DVCPKG_INSTALLED_DIR=$VCPKG_INSTALLED" \
+            -DVCPKG_TARGET_TRIPLET=x64-windows -DVCPKG_MANIFEST_MODE=OFF \
+            "-DEXPECTED_VERSION=$version" "-DEXPECT_TARGETS=core::tui"
+          cmake --build "$build"
+          ctest --test-dir "$build" --output-on-failure
+
+  # ---------------------------------------------------------------------------------------------
   emscripten:
     name: emscripten (emsdk ${{ matrix.emsdk }})
     runs-on: ubuntu-24.04
@@ -1689,7 +1776,7 @@ jobs:
   ci-ok:
     name: ci-ok
     if: always()
-    needs: [style, linux, macos, windows, windows-clang-tidy, sanitizers, clang-tidy, emscripten, wasi, consumer-smoke, compile-cache]
+    needs: [style, linux, macos, windows, windows-clang-tidy, vcpkg-port, sanitizers, clang-tidy, emscripten, wasi, consumer-smoke, compile-cache]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
