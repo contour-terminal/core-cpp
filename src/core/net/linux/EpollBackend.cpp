@@ -6,7 +6,6 @@
 
 #include <sys/epoll.h>
 
-#include <algorithm>
 #include <array>
 #include <cerrno>
 #include <cstdint>
@@ -124,10 +123,9 @@ std::expected<void, NetError> EpollBackend::arm(ReadinessHandler& handler,
         // keyed by descriptor and refuses the same one twice with EEXIST, while poll(2)
         // simply takes two entries. Only a genuine duplicate pays for it — see
         // Registration::watched for why a dup() is not the default.
-        auto const duplicate = std::ranges::any_of(_registrations, [&handler](auto const& entry) noexcept {
-            return entry.second.armed && entry.second.watched == handler.handle;
-        });
-        if (duplicate)
+        // One lookup in the armed descriptors' index, not a walk over every registration: the walk ran
+        // once per accepted connection and grew with the connections held (core-cpp#76).
+        if (_armedDescriptors.contains(handler.handle))
         {
             auto const copy = ::dup(handler.handle);
             if (copy < 0)
@@ -146,15 +144,18 @@ std::expected<void, NetError> EpollBackend::arm(ReadinessHandler& handler,
     if (::epoll_ctl(_epollFd, operation, registration.watched, &event) != 0)
         return std::unexpected { detail::socketError(errno, "EpollBackend::setInterest: epoll_ctl") };
 
+    if (!registration.armed)
+        ++_armedDescriptors[registration.watched];
     registration.armed = true;
     registration.interest = interest;
     return {};
 }
 
-void EpollBackend::disarm(Registration& registration) const noexcept
+void EpollBackend::disarm(Registration& registration) noexcept
 {
     if (!registration.armed)
         return;
+    forgetArmed(registration.watched);
     auto event = epoll_event {};
     ::epoll_ctl(_epollFd, EPOLL_CTL_DEL, registration.watched, &event);
     registration.armed = false;
@@ -210,6 +211,13 @@ WaitResult EpollBackend::wait(std::optional<platform::SteadyDuration> timeout)
         _batch.add(*static_cast<ReadinessHandler*>(event.data.ptr), fromEpollEvents(event.events));
 
     return WaitResult { .dispatched = _batch.dispatch() };
+}
+
+void EpollBackend::forgetArmed(platform::NativeHandle watched) noexcept
+{
+    if (auto const found = _armedDescriptors.find(watched);
+        found != _armedDescriptors.end() && --found->second == 0)
+        _armedDescriptors.erase(found);
 }
 
 } // namespace core::net
