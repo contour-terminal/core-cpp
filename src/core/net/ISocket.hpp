@@ -44,7 +44,9 @@ namespace core::net
 /// @c fd is -1 when none arrived; ownership of a received fd transfers to the caller.
 struct ReadWithFd
 {
+    /// How many bytes the read stored.
     std::size_t bytesRead = 0;
+    /// The received file descriptor, owned by the caller, or -1.
     int fd = -1;
 };
 

@@ -538,6 +538,9 @@ namespace
     };
 
     /// @brief Offsets a KeyCode within a run of consecutive enumerators.
+    /// @param first The run's first enumerator.
+    /// @param offset How far past @p first to go; the run must reach that far.
+    /// @return The enumerator @p offset places after @p first.
     constexpr auto keyCodeAt(KeyCode first, int offset) -> KeyCode
     {
         return static_cast<KeyCode>(static_cast<std::uint32_t>(first) + static_cast<std::uint32_t>(offset));
@@ -578,6 +581,8 @@ namespace
     /// its "report associated text" field (flag 16, which this parser neither requests nor reads)
     /// could carry it. Without "report all keys as escape codes" (flag 8) such a key's text arrives
     /// as UTF-8, and pasted text arrives in a bracketed paste, where it is text like any other.
+    /// @param keycode The key code (the first subparameter of the key field).
+    /// @return Whether @p keycode is text to emit as its codepoint.
     constexpr auto isKittyText(int keycode) -> bool
     {
         auto const isFunctional =
@@ -660,6 +665,8 @@ namespace
     }
 
     /// @brief Tells whether a UTF-16 code unit is half of a surrogate pair.
+    /// @param unit The code unit, as the Uc parameter of a Win32-input-mode key reports it.
+    /// @return Whether @p unit is a high or a low surrogate (U+D800 to U+DFFF).
     constexpr auto isUtf16Surrogate(int unit) -> bool
     {
         return unit >= 0xD800 && unit <= 0xDFFF;

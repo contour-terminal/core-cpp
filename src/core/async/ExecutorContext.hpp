@@ -181,7 +181,10 @@ class ResumeTarget final
     /// @param executor Where to resume; must outlive every @c submit through this target.
     explicit ResumeTarget(IExecutor& executor) noexcept: _executor(&executor) {}
 
+    /// Copies the executor and shares what keeps it alive.
     ResumeTarget(ResumeTarget const&) = default;
+    /// Copies the executor and shares what keeps it alive.
+    /// @return This target.
     ResumeTarget& operator=(ResumeTarget const&) = default;
 
     /// Takes @p other's executor and what keeps it alive, leaving @p other empty: a target that

@@ -42,8 +42,8 @@ class TextDecorator
     /// @brief Underline decoration for a grapheme cluster.
     struct UnderlineDecoration
     {
-        UnderlineStyle style = UnderlineStyle::Curly;
-        RgbColor color;
+        UnderlineStyle style = UnderlineStyle::Curly; ///< The underline's shape.
+        RgbColor color;                               ///< The underline's color.
     };
 
     /// @brief Returns underline decoration for a grapheme cluster.

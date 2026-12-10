@@ -39,8 +39,10 @@
 #if !defined(__EMSCRIPTEN__) || defined(__EMSCRIPTEN_PTHREADS__)
     #include <condition_variable>
 
+    /// 1 when the build has threads, so a strand may be running a task on another thread; 0 otherwise.
     #define CORE_CPP_ASYNC_HAS_THREADS 1
 #else
+    /// 1 when the build has threads, so a strand may be running a task on another thread; 0 otherwise.
     #define CORE_CPP_ASYNC_HAS_THREADS 0
 #endif
 

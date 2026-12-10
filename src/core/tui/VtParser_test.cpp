@@ -1358,6 +1358,7 @@ TEST_CASE("VtParser.SGRMouse.wheel_buttons_release_modifiers_and_ui_handled", "[
 {
     auto const up = parseOne<MouseEvent>("\033[<64;5;6M");
     CHECK(up.type == MouseEvent::Type::ScrollUp);
+    CHECK(up.button == 0);
     CHECK(up.x == 5);
     CHECK(up.y == 6);
     CHECK(up.modifiers == Modifier::None);
@@ -1365,6 +1366,8 @@ TEST_CASE("VtParser.SGRMouse.wheel_buttons_release_modifiers_and_ui_handled", "[
 
     auto const down = parseOne<MouseEvent>("\033[<65;1;2M");
     CHECK(down.type == MouseEvent::Type::ScrollDown);
+    // The wheel reports no button: 65's low bits (1) are the direction, not a button number.
+    CHECK(down.button == 0);
 
     // 80 = 64 (wheel up) | 16 (Ctrl).
     auto const ctrlWheel = parseOne<MouseEvent>("\033[<80;1;1M");

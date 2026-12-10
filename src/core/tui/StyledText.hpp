@@ -18,8 +18,8 @@ struct MarkdownTheme;
 /// A segment of styled text within a line.
 struct StyledSpan
 {
-    std::string text;
-    Style style;
+    std::string text; ///< The span's UTF-8 text.
+    Style style;      ///< How the text is drawn.
 };
 
 /// A line composed of multiple styled spans.

@@ -1871,3 +1871,47 @@ TEST_CASE("MarkdownRenderer.table.compact_cell_style_callback")
              "{  }[---|d]{  }[---|d]{\n}"
              "{  }{}[a|]{  }{  }{}[b|i]{  }{\n}");
 }
+
+TEST_CASE("MarkdownRenderer.table.compact_cell_style_callback_gets_the_untruncated_text")
+{
+    // At 10 columns the last column shrinks to 3. "x </a>" wraps into "x" and "</a>", and the
+    // wrapped "</a>" is still wider than 3, so it is cut with an ellipsis for display; the callback
+    // is handed the wrapped text before that cut, not the "</…" that is drawn.
+    TextCapturingOutput output;
+    MarkdownRenderer renderer(output);
+    renderer.setTableRenderStyle(TableRenderStyle::Compact);
+    renderer.setMaxWidth(10);
+    auto texts = std::vector<std::string> {};
+    renderer.setCellStyleCallback(
+        [&texts](std::size_t row, std::size_t col, std::string_view text) -> std::optional<Style> {
+            if (row == 0 && col == 1)
+                texts.emplace_back(text);
+            return std::nullopt;
+        });
+
+    renderer.render("| A | B |\n|---|---|\n| a | x </a> |\n");
+
+    CHECK(texts == std::vector<std::string> { "x", "</a>" });
+    CHECK(output.captured
+          == "  A    B  \n"
+             "  ---  ---\n"
+             "  a    x  \n"
+             "       </…\n");
+}
+
+TEST_CASE("MarkdownRenderer.table.compact_shrinks_the_last_column_down_to_three")
+{
+    // At 10 columns, the indent and the gap (4) and column A (3) leave exactly 3 for the last
+    // column, the least it shrinks to; at 9 only 2 would be left, and it keeps its width.
+    auto const markdown = std::string_view { "| A | B |\n|---|---|\n| a | bbbb cc |\n" };
+    CHECK(renderTableText(markdown, TableRenderStyle::Compact, 10)
+          == "  A    B  \n"
+             "  ---  ---\n"
+             "  a    bbb\n"
+             "       b  \n"
+             "       cc \n");
+    CHECK(renderTableText(markdown, TableRenderStyle::Compact, 9)
+          == "  A    B      \n"
+             "  ---  -------\n"
+             "  a    bbbb cc\n");
+}

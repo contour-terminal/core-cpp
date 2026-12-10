@@ -98,6 +98,9 @@ template <typename Exception>
 // The condition is reduced to a named bool before being negated. Negating `(cond)` directly
 // would put a `!(a && b)` into every expansion, which readability-simplify-boolean-expr then
 // reports against the *call site* — a warning the caller cannot act on.
+/// Checks a precondition: when @p cond is false, reports through the installed fail handler (or to
+/// stderr when none is set) and then aborts.
+/// @param cond The condition the caller must have established.
 #define Require(cond)                                                              \
     do                                                                             \
     {                                                                              \
@@ -108,6 +111,9 @@ template <typename Exception>
         }                                                                          \
     } while (0)
 
+/// Checks a postcondition: when @p cond is false, reports through the installed fail handler (or to
+/// stderr when none is set) and then aborts.
+/// @param cond The condition the code just run must have established.
 #define Guarantee(cond)                                                             \
     do                                                                              \
     {                                                                               \
