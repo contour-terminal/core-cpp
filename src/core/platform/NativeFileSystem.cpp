@@ -126,6 +126,30 @@ std::expected<std::string, std::string> NativeFileSystem::readFile(fs::path cons
     return oss.str();
 }
 
+namespace
+{
+    /// @brief Closes a stream that was written to, and says why its bytes did not all reach the file.
+    ///
+    /// A small payload only fills the stream's buffer, so write() succeeds; the bytes reach the file
+    /// at the flush on close, where a full disk (ENOSPC), a quota (EDQUOT) or a network file system
+    /// refuses them. A stream left to its destructor discards that error, and the caller reports
+    /// success for bytes that were never written (core-cpp#79).
+    ///
+    /// @param stream The stream, written to and not yet closed.
+    /// @return Nothing when every byte reached the file, else the operating system's reason.
+    [[nodiscard]] std::optional<std::string> closeAfterWriting(std::ofstream& stream)
+    {
+        errno = 0;
+        stream.close();
+        if (stream)
+            return std::nullopt;
+        auto const errorNumber = errno;
+        if (errorNumber == 0)
+            return "the stream reported a failure";
+        return std::error_code(errorNumber, std::generic_category()).message();
+    }
+} // namespace
+
 std::expected<void, std::string> NativeFileSystem::writeFile(fs::path const& path,
                                                              std::string_view content) const
 {
@@ -134,8 +158,8 @@ std::expected<void, std::string> NativeFileSystem::writeFile(fs::path const& pat
         return std::unexpected(std::format("Cannot open file for writing: {}", core::pathToUtf8(path)));
 
     ofs.write(content.data(), static_cast<std::streamsize>(content.size()));
-    if (!ofs)
-        return std::unexpected(std::format("Error writing file: {}", core::pathToUtf8(path)));
+    if (auto failure = closeAfterWriting(ofs))
+        return std::unexpected(std::format("Error writing file: {}: {}", core::pathToUtf8(path), *failure));
     return {};
 }
 
@@ -147,8 +171,9 @@ std::expected<void, std::string> NativeFileSystem::appendFile(fs::path const& pa
         return std::unexpected(std::format("Cannot open file for appending: {}", core::pathToUtf8(path)));
 
     ofs.write(content.data(), static_cast<std::streamsize>(content.size()));
-    if (!ofs)
-        return std::unexpected(std::format("Error appending to file: {}", core::pathToUtf8(path)));
+    if (auto failure = closeAfterWriting(ofs))
+        return std::unexpected(
+            std::format("Error appending to file: {}: {}", core::pathToUtf8(path), *failure));
     return {};
 }
 
