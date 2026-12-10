@@ -317,7 +317,9 @@ class CORE_NET_API IocpListener final: public IListener
     /// @param loop The loop whose backend's port completes the accepts (not owned).
     /// @param host The bind address; empty is the wildcard.
     /// @param port The bind port; 0 requests an ephemeral one.
-    /// @param backlog The listen backlog.
+    /// @param backlog The argument `::listen` is given, as it is: already spelled for this platform.
+    ///        @c core::net::listen spells it from @c ListenOptions (listenArgumentOf()), the default
+    ///        as a depth; a direct caller of this gets exactly what it passes.
     /// @param acceptedBuffers The kernel buffer sizes, asked of the listening socket before it
     ///        listens; every socket it accepts takes them from it.
     /// @return The listener, or why it could not be bound.

@@ -31,7 +31,9 @@ class PosixListener final: public IListener
     /// @param loop The loop whose reactor drives accept readiness (not owned).
     /// @param host The bind address (e.g. "127.0.0.1", "0.0.0.0", "::").
     /// @param port The bind port; 0 asks the OS for an ephemeral port.
-    /// @param backlog The listen backlog.
+    /// @param backlog The argument `::listen` is given, as it is: already spelled for this platform.
+    ///        @c core::net::listen spells it from @c ListenOptions (listenArgumentOf()), the default
+    ///        as a depth; a direct caller of this gets exactly what it passes.
     /// @param sharing Whether other listeners may bind the same port (`SO_REUSEPORT_LB` where it is
     ///        defined, which is FreeBSD's, and `SO_REUSEPORT` elsewhere); see
     ///        @c ListenOptions::sharing for which platforms spread the connections.
