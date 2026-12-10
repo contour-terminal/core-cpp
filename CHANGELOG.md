@@ -9,14 +9,80 @@ workflow refuses one without a section here.
 
 ## [Unreleased]
 
+### Added
+
+- **`core::Sha256` hashes on the CPU's SHA-256 instructions** ([#112](https://github.com/contour-terminal/core-cpp/issues/112)):
+  the x86 SHA extensions (with SSSE3 and SSE4.1) in an x86-64 build, the ARMv8 SHA-256 instructions in an arm64
+  one, and the portable code everywhere else. Nothing changes for a caller: a default hasher uses the process's
+  engine, chosen once from the CPU, and every engine produces the same digest. Outside a constant expression,
+  `update()` now compresses whole blocks straight from the caller's buffer instead of copying every byte through
+  the pending block; in a constant expression the portable code runs as before, so `Sha256` and `hmacSha256()`
+  stay `constexpr`. Measured with `core-cpp-bench-sha256` on an Apple M1 Max (Release, AppleClang): about
+  2.06 GB/s from 4 KiB to 8 MiB and 1.08 GB/s at 64 bytes on `arm-sha2`, against 0.19 and 0.09 GB/s on the
+  portable engine, which is as fast as before.
+  The engines and their selection are public: `core::Sha256Engine`, `sha256EngineName()`, `sha256EngineRunsOn()`,
+  the pure `selectSha256Engine(CpuFeatures)`, `activeSha256Engine()`, and `Sha256::withEngine(engine)`, which
+  returns `std::nullopt` for an engine this build or this CPU cannot run. The engines come from Pace (formerly
+  fastcached) at `9a165df2`.
+- **`core::detectCpuFeatures()`** (`<core/CpuFeatures.hpp>`): the instruction-set extensions this process can
+  execute, as a `core::CpuFeatures` set of `core::CpuFeature` bits. CPUID on x86-64, on every system; on arm64
+  the operating system's report (`sysctlbyname()` on macOS, `getauxval()` on Linux, `elf_aux_info()` on FreeBSD,
+  `IsProcessorFeaturePresent()` on Windows); nothing elsewhere. The architecture is the compiler's, so an
+  x86-64 process under Rosetta reports what Rosetta offers.
+- **`core::tui::cutToDisplayWidth(text, width)`**: the longest prefix of whole grapheme clusters that fits in a
+  number of display columns.
+
 ### Fixed
 
+- **`NativeFileSystem::writeFile` and `appendFile` report bytes that never reached the file**
+  ([#79](https://github.com/contour-terminal/core-cpp/issues/79)). They checked the stream after `write()`, which
+  for a small payload only fills its buffer; the bytes reached the file at the flush on close, in the destructor,
+  where a full disk (ENOSPC), a quota (EDQUOT) or a network file system's refusal was discarded and both returned
+  success. They now close the stream before the check and name the operating system's reason.
+- **`core::readFileAsString` reads files whose size is not known in advance**
+  ([#72](https://github.com/contour-terminal/core-cpp/issues/72), part 1). It read `file_size()` bytes, so the files of
+  `/proc` and `/sys`, FIFOs and character devices, which report a size of 0 and make their bytes when read, came back
+  empty with no sign of it. It now reads to the end, with the size only a hint for the capacity.
+- **`VtParser` decodes the legacy Shift+Tab, `CSI Z`** ([#63](https://github.com/contour-terminal/core-cpp/issues/63)).
+  xterm and most terminals send `ESC [ Z` for Shift+Tab when the Kitty keyboard protocol is not in effect, and it
+  produced no event; it now yields `KeyEvent { Tab, Shift }`, the event the Kitty form yields, plus any modifier its
+  parameter carries.
+- **A focus change survives a blur handler that destroys the new focus**
+  ([#70](https://github.com/contour-terminal/core-cpp/issues/70)). `Screen::setFocus()` ran the old focus's
+  `onBlur()`, then told the new one it gained the focus, on freed memory when the blur had destroyed it (a field
+  that commits on blur, and a view rebuilt from the new state). The new focus is now told only while it still holds
+  the focus; otherwise the focus is left unset.
+- **A component that is no longer drawn takes no clicks** ([#67](https://github.com/contour-terminal/core-cpp/issues/67)).
+  A component whose area, clipped to its parent, is empty kept the screen bounds of the last frame that drew it, so
+  a click on cells that now show something else still reached it. It now has empty bounds until it is drawn again.
+- **Box titles and list labels are measured and cut in display columns** ([#68](https://github.com/contour-terminal/core-cpp/issues/68)).
+  `Canvas::drawBox` cut its title by bytes and centred it by its byte count, so a multi-byte title lost characters,
+  sat off-centre, or vanished; `List::render` shortened a label by bytes and could write a lone UTF-8 lead byte
+  before the ellipsis. Both now cut at grapheme-cluster boundaries in display columns.
+- **`core::tui::displayWidth()` counts display columns, and `truncate()` cuts at grapheme clusters.**
+  `displayWidth()` counted code points, so a wide character (CJK, most emoji) counted one column instead of two;
+  `truncate()` could cut inside a cluster. Code that laid text out with them now gets the columns the terminal
+  draws. `truncateToDisplayWidth()` (`MarkdownTable.hpp`) no longer pops bytes, which could leave a partial UTF-8
+  sequence.
+- **In the inline viewport, an overlay below the main content gets its mouse events**
+  ([#66](https://github.com/contour-terminal/core-cpp/issues/66)). Events below the main content were dropped
+  before hit testing, and the main content's height is measured before overlays are drawn, so the lower rows of an
+  overlay reaching below it took no click, scroll or hover. The tooltip stays excluded.
 - **`AcceptLoopHealth` delivers its changes one at a time, in record order** ([#61](https://github.com/contour-terminal/core-cpp/issues/61)).
   The listener ran outside the lock with nothing serialising it, so a listener that read `snapshot()` and acted on
   it could be overtaken by another loop's report: a recovery's "clear" landed after a degradation's "raise", and the
   consumer read all-serving while a surface was degraded. A delivery lock, apart from the state lock, now holds each
   report from its change until the listener and the forward are told; the listener may still read `snapshot()`, and
   must not `record()` into the same registry.
+
+### Performance
+
+- **Arming a readiness registration no longer walks every registration** ([#76](https://github.com/contour-terminal/core-cpp/issues/76)).
+  `EpollBackend::arm` and `KqueueBackend::arm` looked for a second registration on the same descriptor by scanning
+  all of them, once per accepted connection, so the cost grew with the connections a loop held (in morph's
+  10,000-user benchmark, 37 % of the I/O thread). They now keep an index of the armed descriptors. kqueue on an
+  M1 Max, attach + arm + disarm + detach of one more descriptor (`core-cpp-bench-readiness-arm`): 36.5 µs with
+  10,000 armed before, 0.84 µs after, flat in the count.
 
 ## [0.25.1] - 2026-11-30
 
