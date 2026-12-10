@@ -9,6 +9,15 @@ workflow refuses one without a section here.
 
 ## [Unreleased]
 
+### Fixed
+
+- **`AcceptLoopHealth` delivers its changes one at a time, in record order** ([#61](https://github.com/contour-terminal/core-cpp/issues/61)).
+  The listener ran outside the lock with nothing serialising it, so a listener that read `snapshot()` and acted on
+  it could be overtaken by another loop's report: a recovery's "clear" landed after a degradation's "raise", and the
+  consumer read all-serving while a surface was degraded. A delivery lock, apart from the state lock, now holds each
+  report from its change until the listener and the forward are told; the listener may still read `snapshot()`, and
+  must not `record()` into the same registry.
+
 ## [0.25.1] - 2026-11-30
 
 ### Fixed

@@ -30,6 +30,11 @@ void AcceptLoopHealth::record(AcceptLoopEvent const& event)
 {
     if (event.kind == AcceptLoopEventKind::Warning)
         return;
+    // Deliveries are serialised in record order (core-cpp#61): held from the change until the listener and
+    // the forward have been told, so that a listener which reads the snapshot and acts on it is never
+    // overtaken by another loop's report in between. A lock of its own, apart from `_mutex`, so that the
+    // listener may still read snapshot().
+    auto const delivering = std::scoped_lock { _delivery };
     auto listener = Listener {};
     AcceptLoopHealth* forward = nullptr;
     {
@@ -44,7 +49,7 @@ void AcceptLoopHealth::record(AcceptLoopEvent const& event)
         listener = _listener;
         forward = _forward;
     }
-    // Outside the lock: a listener that takes another registry's lock, or reads this one back,
+    // Outside the state lock: a listener that takes another registry's lock, or reads this one back,
     // must not deadlock on it.
     if (listener)
         listener(event);
