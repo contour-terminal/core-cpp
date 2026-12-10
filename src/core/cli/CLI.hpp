@@ -92,6 +92,28 @@ struct Verbatim
     std::string helpText;
 };
 
+/// Where a command's options may stand relative to its operands, its verbatim input (core-cpp#106).
+enum class OptionPlacement : uint8_t
+{
+    /// Options come first: the first operand starts the verbatim input, and every token after it is
+    /// verbatim, an option's name included.
+    BeforeOperands,
+    /// Options and operands mix until a `--`: a known option is read wherever it stands, an unknown one
+    /// is refused, and every other token is an operand (`compile in.wat -o out.wasm`). After a `--`,
+    /// every token is an operand. Only for a command with a @c Verbatim section.
+    Anywhere,
+};
+
+/// How the options of a command are named on its command line (core-cpp#106).
+enum class OptionNameSpelling : uint8_t
+{
+    /// `NAME`, `-NAME` or `--NAME`: a bare word equal to an option's name, long or short, is that option.
+    PrefixOptional,
+    /// Only `-NAME` or `--NAME`: a bare word equal to an option's name is an operand, so
+    /// `disassemble o -o -` reads `o` as the input.
+    PrefixRequired,
+};
+
 struct Command
 {
     using CommandList = std::vector<Command>;
@@ -102,6 +124,10 @@ struct Command
     CommandList children = {};
     CommandSelect select = CommandSelect::Explicit;
     std::optional<cli::Verbatim> verbatim = {}; // Only allowed if no sub commands were specified.
+    /// Where this command's options may stand relative to its operands; only its own options.
+    OptionPlacement optionPlacement = OptionPlacement::BeforeOperands;
+    /// How this command's options are named; only its own options.
+    OptionNameSpelling optionNames = OptionNameSpelling::PrefixOptional;
 };
 
 using CommandList = Command::CommandList;

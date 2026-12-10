@@ -9,6 +9,14 @@ workflow refuses one without a section here.
 
 ## [Unreleased]
 
+### Added
+
+- **`core::cli`: options among the operands, and option names with their prefix only, per command**
+  ([#106](https://github.com/contour-terminal/core-cpp/issues/106)). `Command::optionPlacement =
+  OptionPlacement::Anywhere` reads a known option wherever it stands until a `--` (`compile in.wat -o out.wasm`);
+  `Command::optionNames = OptionNameSpelling::PrefixRequired` takes an option only as `-NAME` or `--NAME`, so a
+  bare word equal to an option's name is an operand. The defaults are the behaviour so far.
+
 ## [0.25.1] - 2026-11-30
 
 ### Fixed
