@@ -93,6 +93,7 @@ core_cpp_add_module(base KIND STATIC
         ${_coreCppBaseCpuFeatureReport}
         Environment.cpp
         Random.cpp
+        Sha256.cpp
         SystemRandomSource.hpp
         UserInfo.cpp
         Utf8Path.cpp

@@ -1,21 +1,33 @@
 // SPDX-License-Identifier: Apache-2.0
+#include <core/CpuFeatures.hpp>
+#include <core/Ranges.hpp>
 #include <core/Sha256.hpp>
 #include <core/Utils.hpp>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <catch2/generators/catch_generators_range.hpp>
 
 #include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <ranges>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
 #include <vector>
 
+using core::CpuFeature;
+using core::CpuFeatures;
 using core::hmacSha256;
+using core::selectSha256Engine;
 using core::Sha256;
+using core::Sha256Engine;
+using core::sha256EngineName;
+using core::sha256EngineRunsOn;
 using core::toLowerHexString;
 
 namespace
@@ -91,6 +103,77 @@ struct KnownTag
 constexpr auto Message130Digest =
     std::string_view { "d35b74124cb85cfac62bfeaf3a9771efab3e0ef88fc43702c35a6efe09467cc1" };
 
+/// Every engine, in enumerator order, whether or not this build or this CPU can run it.
+/// @return The engines.
+[[nodiscard]] std::vector<Sha256Engine> allEngines()
+{
+    auto engines = std::vector<Sha256Engine> {};
+    for (auto const index: std::views::iota(std::size_t { 0 }, static_cast<std::size_t>(Sha256Engine::Last)))
+        engines.push_back(static_cast<Sha256Engine>(index));
+    return engines;
+}
+
+/// The engines this test host runs: `Portable` always, and a hardware engine where this build
+/// carries it and the CPU has its instructions. Every known-answer and chunking case runs on each,
+/// because every engine must produce the same digest: a hasher on one machine and a verifier on
+/// another may well run different ones.
+/// @return The engines to exercise.
+[[nodiscard]] std::vector<Sha256Engine> enginesThisCpuRuns()
+{
+    auto const features = core::detectCpuFeatures();
+    auto engines = allEngines();
+    std::erase_if(engines,
+                  [&features](Sha256Engine engine) { return !sha256EngineRunsOn(engine, features); });
+    return engines;
+}
+
+/// A hasher on @p engine, which the caller has checked this CPU runs.
+/// @param engine The engine.
+/// @return The hasher.
+[[nodiscard]] Sha256 hasherOn(Sha256Engine engine)
+{
+    auto hasher = Sha256::withEngine(engine);
+    REQUIRE(hasher.has_value());
+    return *hasher;
+}
+
+/// @p input's digest on @p engine, which the caller has checked this CPU runs.
+/// @param input The whole message.
+/// @param engine The engine.
+/// @return The digest.
+[[nodiscard]] Sha256::Digest hashOn(std::span<std::byte const> input, Sha256Engine engine)
+{
+    auto hasher = hasherOn(engine);
+    hasher.update(input);
+    return hasher.finish();
+}
+
+/// A deterministic stream of bytes that does not repeat with the block size: SplitMix64's output,
+/// byte by byte. A message of one repeated byte is the input an engine that mishandles its message
+/// schedule could still digest correctly.
+/// @param size How many bytes.
+/// @param seed Where the stream starts.
+/// @return The bytes.
+[[nodiscard]] std::vector<std::byte> pseudoRandomBytes(std::size_t size, std::uint64_t seed)
+{
+    auto bytes = std::vector<std::byte>(size);
+    auto state = seed;
+    auto word = std::uint64_t { 0 };
+    for (auto const index: std::views::iota(std::size_t { 0 }, size))
+    {
+        if (index % 8 == 0)
+        {
+            state += 0x9e3779b97f4a7c15U;
+            word = state;
+            word = (word ^ (word >> 30U)) * 0xbf58476d1ce4e5b9U;
+            word = (word ^ (word >> 27U)) * 0x94d049bb133111ebU;
+            word ^= word >> 31U;
+        }
+        bytes[index] = static_cast<std::byte>((word >> ((index % 8) * 8)) & 0xFFU);
+    }
+    return bytes;
+}
+
 } // namespace
 
 TEST_CASE("Sha256 matches the FIPS 180-4 vectors", "[base][sha256]")
@@ -119,11 +202,13 @@ TEST_CASE("Sha256 matches the FIPS 180-4 vectors", "[base][sha256]")
                       .digest = "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0" },
     };
 
+    auto const engine = GENERATE(from_range(enginesThisCpuRuns()));
     for (auto const& [what, message, digest]: vectors)
     {
-        INFO(what << ", " << message.size() << " bytes");
+        INFO("engine " << sha256EngineName(engine) << ", " << what << ", " << message.size() << " bytes");
         CHECK(toLowerHexString(Sha256::hash(message)) == digest);
         CHECK(toLowerHexString(Sha256::hash(bytesOf(message))) == digest);
+        CHECK(toLowerHexString(hashOn(bytesOf(message), engine)) == digest);
     }
 }
 
@@ -160,10 +245,12 @@ TEST_CASE("Sha256 pads correctly on either side of a block boundary", "[base][sh
                       .digest = "6836cf13bac400e9105071cd6af47084dfacad4e5e302c94bfed24e013afb73e" },
     };
 
+    auto const engine = GENERATE(from_range(enginesThisCpuRuns()));
     for (auto const& [what, message, digest]: vectors)
     {
-        INFO(what);
+        INFO("engine " << sha256EngineName(engine) << ", " << what);
         CHECK(toLowerHexString(Sha256::hash(message)) == digest);
+        CHECK(toLowerHexString(hashOn(bytesOf(message), engine)) == digest);
     }
 }
 
@@ -177,12 +264,15 @@ TEST_CASE("Sha256 digests a message the same wherever update() splits it", "[bas
     auto const oneShot = Sha256::hash(whole);
     REQUIRE(toLowerHexString(oneShot) == Message130Digest);
 
+    auto const engine = GENERATE(from_range(enginesThisCpuRuns()));
+    INFO("engine " << sha256EngineName(engine));
+
     SECTION("in two pieces, split at every offset")
     {
         for (auto const split: std::views::iota(std::size_t { 0 }, whole.size() + 1))
         {
             INFO("split at " << split);
-            auto hasher = Sha256 {};
+            auto hasher = hasherOn(engine);
             hasher.update(whole.first(split));
             hasher.update(whole.subspan(split));
             CHECK(hasher.finish() == oneShot);
@@ -196,7 +286,7 @@ TEST_CASE("Sha256 digests a message the same wherever update() splits it", "[bas
             for (auto const second: std::views::iota(first, whole.size() + 1))
             {
                 INFO("split at " << first << " and " << second);
-                auto hasher = Sha256 {};
+                auto hasher = hasherOn(engine);
                 hasher.update(whole.first(first));
                 hasher.update(whole.subspan(first, second - first));
                 hasher.update(whole.subspan(second));
@@ -207,7 +297,7 @@ TEST_CASE("Sha256 digests a message the same wherever update() splits it", "[bas
 
     SECTION("one byte at a time")
     {
-        auto hasher = Sha256 {};
+        auto hasher = hasherOn(engine);
         for (auto const& byte: message)
             hasher.update(std::span { &byte, 1 });
         CHECK(hasher.finish() == oneShot);
@@ -321,4 +411,155 @@ TEST_CASE("Sha256 and hmacSha256 are usable in a constant expression", "[base][s
                  == digestOf("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"));
     STATIC_CHECK(hmacSha256("Jefe", "what do ya want for nothing?")
                  == digestOf("5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"));
+}
+
+TEST_CASE("Every hardware Sha256 engine agrees with the portable one byte for byte", "[base][sha256][engine]")
+{
+    // The vectors above pin a handful of inputs; this pins the rest: every length from nothing to
+    // sixteen blocks and a byte, so every padding position on either side of every block boundary,
+    // then inputs of many blocks, which a hardware engine compresses in one call, keeping its state
+    // in its own form between blocks. Each is fed whole and in uneven pieces, and must digest to
+    // what the portable engine computes in one piece.
+    auto hardware = enginesThisCpuRuns();
+    std::erase(hardware, Sha256Engine::Portable);
+    if (hardware.empty())
+        SKIP("this CPU runs no engine but the portable one, so there is nothing to compare it with");
+
+    auto const buffer = pseudoRandomBytes((std::size_t { 1 } << 20U) + 3, 112);
+    auto lengths = std::vector<std::size_t> {};
+    for (auto const length: std::views::iota(std::size_t { 0 }, std::size_t { 1026 }))
+        lengths.push_back(length);
+    lengths.insert(lengths.end(), { std::size_t { 4097 }, std::size_t { 65'537 }, buffer.size() });
+
+    // The pieces' sizes come from a stream of their own, so a failure names a length and a stream
+    // anybody can replay.
+    auto const pieceSizes = pseudoRandomBytes(buffer.size(), 4231);
+    for (auto const length: lengths)
+    {
+        auto const input = std::span<std::byte const> { buffer }.first(length);
+        auto const reference = hashOn(input, Sha256Engine::Portable);
+
+        for (auto const engine: hardware)
+        {
+            INFO("engine " << sha256EngineName(engine) << ", length " << length);
+            CHECK(hashOn(input, engine) == reference);
+
+            auto chunked = hasherOn(engine);
+            auto remaining = input;
+            auto piece = std::size_t { 0 };
+            while (!remaining.empty())
+            {
+                // 1 to 256 bytes: below, at and above the block size.
+                auto const take =
+                    std::min(remaining.size(), std::to_integer<std::size_t>(pieceSizes[piece++]) + 1);
+                chunked.update(remaining.first(take));
+                remaining = remaining.subspan(take);
+            }
+            CHECK(chunked.finish() == reference);
+        }
+    }
+}
+
+TEST_CASE("selectSha256Engine picks the portable engine for a CPU that offers nothing",
+          "[base][sha256][engine]")
+{
+    CHECK(selectSha256Engine(CpuFeatures {}) == Sha256Engine::Portable);
+    CHECK(sha256EngineRunsOn(Sha256Engine::Portable, CpuFeatures {}));
+}
+
+TEST_CASE("selectSha256Engine picks the hardware engine this build carries when the CPU offers it",
+          "[base][sha256][engine]")
+{
+    // The features are injected, so this runs on every machine whatever its CPU. A selection that
+    // always answered Portable fails here on every build that carries a hardware engine.
+    auto const everything =
+        CpuFeatures { CpuFeature::X86Sha, CpuFeature::X86Ssse3, CpuFeature::X86Sse41, CpuFeature::ArmSha2 };
+    auto const engines = allEngines();
+    auto const* const carried = core::findIfOrNull(engines, [&everything](Sha256Engine engine) {
+        return engine != Sha256Engine::Portable && sha256EngineRunsOn(engine, everything);
+    });
+    CHECK(selectSha256Engine(everything) == (carried != nullptr ? *carried : Sha256Engine::Portable));
+}
+
+TEST_CASE("The SHA-NI engine needs SSSE3 and SSE4.1 as well as the SHA extensions", "[base][sha256][engine]")
+{
+    // The rounds use `pshufb` (SSSE3) and `pblendw` (SSE4.1), so a CPU reporting the SHA extensions
+    // without either must not be handed the engine, whatever this build carries.
+    CHECK_FALSE(sha256EngineRunsOn(Sha256Engine::X86ShaNi, { CpuFeature::X86Sha, CpuFeature::X86Ssse3 }));
+    CHECK_FALSE(sha256EngineRunsOn(Sha256Engine::X86ShaNi, { CpuFeature::X86Sha, CpuFeature::X86Sse41 }));
+    CHECK_FALSE(sha256EngineRunsOn(Sha256Engine::X86ShaNi, { CpuFeature::X86Ssse3, CpuFeature::X86Sse41 }));
+    CHECK(selectSha256Engine({ CpuFeature::X86Sha, CpuFeature::X86Ssse3 }) == Sha256Engine::Portable);
+}
+
+TEST_CASE("A hardware engine is selected only by a build for its architecture", "[base][sha256][engine]")
+{
+    // The one question here that is about the build rather than the CPU: which engine's code this
+    // build carries is decided by the architecture it was compiled for, so an x86-64 build must never
+    // hand out the ARM engine, however a CPU's features read, nor an arm64 build the x86 one.
+    auto const x86 = CpuFeatures { CpuFeature::X86Sha, CpuFeature::X86Ssse3, CpuFeature::X86Sse41 };
+    auto const arm = CpuFeatures { CpuFeature::ArmSha2 };
+#if defined(_M_X64) || defined(__x86_64__)
+    CHECK(selectSha256Engine(x86) == Sha256Engine::X86ShaNi);
+    CHECK(selectSha256Engine(arm) == Sha256Engine::Portable);
+#elif defined(__aarch64__) || defined(_M_ARM64)
+    CHECK(selectSha256Engine(x86) == Sha256Engine::Portable);
+    CHECK(selectSha256Engine(arm) == Sha256Engine::ArmSha2);
+#else
+    CHECK(selectSha256Engine(x86) == Sha256Engine::Portable);
+    CHECK(selectSha256Engine(arm) == Sha256Engine::Portable);
+#endif
+}
+
+TEST_CASE("A CPU with SHA-256 instructions gets a hardware engine by default", "[base][sha256][engine]")
+{
+    // The runtime fact that keeps the selection cases honest: they read what the build carries from
+    // the same table the selection reads, so a build that carried nothing would expect Portable and
+    // pass. This one decides from the CPU alone.
+    auto const features = core::detectCpuFeatures();
+    auto const offersX86 =
+        features.contains({ CpuFeature::X86Sha, CpuFeature::X86Ssse3, CpuFeature::X86Sse41 });
+    if (!offersX86 && !features.test(CpuFeature::ArmSha2))
+        SKIP("this CPU offers no SHA-256 instructions, so the portable engine is the right default here");
+
+    CHECK(selectSha256Engine(features) != Sha256Engine::Portable);
+    CHECK(core::activeSha256Engine() != Sha256Engine::Portable);
+}
+
+TEST_CASE("The default Sha256 engine is the one selected for this CPU", "[base][sha256][engine]")
+{
+    CHECK(core::activeSha256Engine() == selectSha256Engine(core::detectCpuFeatures()));
+    CHECK(Sha256 {}.engine() == core::activeSha256Engine());
+}
+
+TEST_CASE("Sha256::withEngine hands out exactly the engines this CPU runs", "[base][sha256][engine]")
+{
+    // What stands between a caller choosing an engine and a jump to a null pointer or into an
+    // instruction the CPU lacks. A build carries at most one hardware engine, so at least one engine
+    // is always refused.
+    auto const features = core::detectCpuFeatures();
+    auto refused = std::size_t { 0 };
+    for (auto const engine: allEngines())
+    {
+        INFO("engine " << sha256EngineName(engine));
+        auto const hasher = Sha256::withEngine(engine);
+        CHECK(hasher.has_value() == sha256EngineRunsOn(engine, features));
+        if (hasher.has_value())
+            CHECK(hasher->engine() == engine);
+        else
+            ++refused;
+    }
+    CHECK(refused >= 1);
+    CHECK(Sha256::withEngine(Sha256Engine::Portable).has_value());
+}
+
+TEST_CASE("Every Sha256 engine has a name of its own", "[base][sha256][engine]")
+{
+    auto names = std::set<std::string_view> {};
+    for (auto const engine: allEngines())
+    {
+        auto const name = sha256EngineName(engine);
+        CHECK_FALSE(name.empty());
+        CHECK(names.insert(name).second);
+    }
+    CHECK(sha256EngineName(Sha256Engine::Portable) == "portable");
 }
