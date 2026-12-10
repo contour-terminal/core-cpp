@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
+/// @file
+/// The FileSystem backend over the operating system's own filesystem, and the rename primitive it
+/// is built over.
+
 #include <core/platform/FileSystem.hpp>
 #include <core/platform/PlatformExport.hpp>
 
@@ -15,7 +19,8 @@ namespace core::platform
 using RenameFunction = std::function<void(
     std::filesystem::path const& from, std::filesystem::path const& to, std::error_code& ec)>;
 
-/// @return The rename primitive @ref NativeFileSystem uses unless it is given another:
+/// @return The rename primitive @ref core::platform::NativeFileSystem "NativeFileSystem" uses unless it is
+/// given another:
 ///         `std::filesystem::rename`.
 [[nodiscard]] CORE_PLATFORM_API RenameFunction nativeRename();
 
@@ -37,6 +42,8 @@ class CORE_PLATFORM_API NativeFileSystem final: public FileSystem
     ///               every existing caller and @ref instance() are unaffected.
     explicit NativeFileSystem(RenameFunction rename = nativeRename());
 
+    /// @return The process-wide backend over the native rename, for code that holds no injected
+    ///         FileSystem of its own.
     [[nodiscard]] static NativeFileSystem& instance();
 
     [[nodiscard]] bool exists(std::filesystem::path const& path) const override;

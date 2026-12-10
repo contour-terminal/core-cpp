@@ -48,9 +48,21 @@ class CORE_PLATFORM_API FileSystem
     virtual ~FileSystem() = default;
 
     // Path queries
+    /// Tests whether anything exists at @p path, following symlinks.
+    /// @param path The path to test.
+    /// @return True if @p path resolves to an existing entry; false otherwise, including on error.
     [[nodiscard]] virtual bool exists(std::filesystem::path const& path) const = 0;
+    /// Tests whether @p path is a directory, following symlinks.
+    /// @param path The path to test.
+    /// @return True if @p path resolves to a directory.
     [[nodiscard]] virtual bool isDirectory(std::filesystem::path const& path) const = 0;
+    /// Tests whether @p path is a regular file, following symlinks.
+    /// @param path The path to test.
+    /// @return True if @p path resolves to a regular file.
     [[nodiscard]] virtual bool isRegularFile(std::filesystem::path const& path) const = 0;
+    /// Tests whether @p path itself is a symbolic link, without following it.
+    /// @param path The path to test.
+    /// @return True if @p path is a symlink, dangling or not.
     [[nodiscard]] virtual bool isSymlink(std::filesystem::path const& path) const = 0;
 
     /// Tests whether @p path names a file a process can execute.
@@ -66,14 +78,29 @@ class CORE_PLATFORM_API FileSystem
     /// @param path The path to test.
     /// @return True if @p path is a runnable executable file, false otherwise.
     [[nodiscard]] virtual bool isExecutableFile(std::filesystem::path const& path) const = 0;
+    /// Resolves @p path to an absolute, normalized form whose existing prefix has its symlinks resolved.
+    /// @param path The path to resolve.
+    /// @return The resolved path, or @p path unchanged if it cannot be resolved.
     [[nodiscard]] virtual std::filesystem::path weaklyCanonical(std::filesystem::path const& path) const = 0;
+    /// @return The process's current working directory.
     [[nodiscard]] virtual std::filesystem::path currentPath() const = 0;
 
     // File I/O
+    /// Reads the whole of a file, as bytes.
+    /// @param path The file to read.
+    /// @return The file's content, or why it could not be read.
     [[nodiscard]] virtual std::expected<std::string, std::string> readFile(
         std::filesystem::path const& path) const = 0;
+    /// Writes @p content to a file, creating it or replacing what it held.
+    /// @param path The file to write.
+    /// @param content The bytes to write.
+    /// @return Nothing, or why it could not be written.
     [[nodiscard]] virtual std::expected<void, std::string> writeFile(std::filesystem::path const& path,
                                                                      std::string_view content) const = 0;
+    /// Appends @p content to a file, creating it if absent.
+    /// @param path The file to append to.
+    /// @param content The bytes to append.
+    /// @return Nothing, or why it could not be written.
     [[nodiscard]] virtual std::expected<void, std::string> appendFile(std::filesystem::path const& path,
                                                                       std::string_view content) const = 0;
     /// @brief Opens a file for reading.
@@ -116,8 +143,14 @@ class CORE_PLATFORM_API FileSystem
     /// Creates a directory and all missing parent directories.
     [[nodiscard]] virtual std::expected<void, std::string> createDirectories(
         std::filesystem::path const& path) const = 0;
+    /// Removes a file or an empty directory.
+    /// @param path The entry to remove.
+    /// @return Whether anything was there to remove, or why it could not be removed.
     [[nodiscard]] virtual std::expected<bool, std::string> remove(
         std::filesystem::path const& path) const = 0;
+    /// Removes @p path and, if it is a directory, everything beneath it.
+    /// @param path The entry to remove.
+    /// @return The number of entries removed, or why the removal failed.
     [[nodiscard]] virtual std::expected<std::uintmax_t, std::string> removeAll(
         std::filesystem::path const& path) const = 0;
     /// Copies @p from onto @p to, creating it.
@@ -129,21 +162,33 @@ class CORE_PLATFORM_API FileSystem
         std::filesystem::path const& from,
         std::filesystem::path const& to,
         OverwritePolicy policy = OverwritePolicy::Refuse) const = 0;
+    /// Moves or renames @p from to @p to, replacing a file at @p to.
+    ///
+    /// A rename that changes only the lettercase of the last component succeeds on a
+    /// case-insensitive volume too, which may take it in two steps through a temporary name.
+    ///
+    /// @param from The entry to move.
+    /// @param to Its new path.
+    /// @return Nothing, or why it could not be moved.
     [[nodiscard]] virtual std::expected<void, std::string> rename(std::filesystem::path const& from,
                                                                   std::filesystem::path const& to) const = 0;
 
     // Directory listing
+    /// One entry of a directory listing or walk.
     struct DirectoryEntry
     {
-        std::filesystem::path path;
-        bool isDirectory = false;
-        bool isRegularFile = false;
-        bool isSymlink = false;
+        std::filesystem::path path; ///< The entry's full path, the listed directory joined with its name.
+        bool isDirectory = false;   ///< Whether the entry is a directory.
+        bool isRegularFile = false; ///< Whether the entry is a regular file.
+        bool isSymlink = false;     ///< Whether the entry itself is a symbolic link.
         /// Depth below the walk root: 1 for a direct child, 2 for a grandchild, etc.
         /// 0 for entries that are not the product of a recursive walk (e.g. listDirectory).
         int depth = 0;
     };
 
+    /// Lists the direct children of a directory, in no particular order.
+    /// @param path The directory to list.
+    /// @return Its entries, with a depth of 0, or why it could not be listed.
     [[nodiscard]] virtual std::expected<std::vector<DirectoryEntry>, std::string> listDirectory(
         std::filesystem::path const& path) const = 0;
 
@@ -197,16 +242,29 @@ class CORE_PLATFORM_API FileSystem
         std::filesystem::path path, std::error_code* outError = nullptr) const = 0;
 
     // Metadata
+    /// @param path The file to measure.
+    /// @return The file's size in bytes, or why it could not be read.
     [[nodiscard]] virtual std::expected<std::uintmax_t, std::string> fileSize(
         std::filesystem::path const& path) const = 0;
+    /// @param path The entry to query.
+    /// @return When the entry was last modified, or why that could not be read.
     [[nodiscard]] virtual std::expected<std::filesystem::file_time_type, std::string> lastWriteTime(
         std::filesystem::path const& path) const = 0;
+    /// @param path The entry to query.
+    /// @return The entry's permission bits, or why they could not be read.
     [[nodiscard]] virtual std::expected<std::filesystem::perms, std::string> permissions(
         std::filesystem::path const& path) const = 0;
+    /// Replaces the permission bits of an entry.
+    /// @param path The entry to change.
+    /// @param perms The permission bits it is to have.
+    /// @return Nothing, or why they could not be set.
     [[nodiscard]] virtual std::expected<void, std::string> setPermissions(
         std::filesystem::path const& path, std::filesystem::perms perms) const = 0;
 
     // Temp files
+    /// Creates a new, empty file with a unique name in the system's temporary directory.
+    /// @param prefix The start of the file's name, in UTF-8; a unique suffix follows it.
+    /// @return The created file's path, or why it could not be created.
     [[nodiscard]] virtual std::expected<std::filesystem::path, std::string> createTempFile(
         std::string_view prefix) const = 0;
 

@@ -855,6 +855,10 @@ class ScriptedTlsSession final: public net::ITlsSession
 class ScriptedTlsSocket final: public net::ISocket
 {
   public:
+    /// @param inner The transport it forwards to, owned from now on.
+    /// @param loop The loop a parked handshake waits on.
+    /// @param script How its handshake and reads end.
+    /// @param record Where it counts what it saw; must outlive the socket.
     ScriptedTlsSocket(std::unique_ptr<net::ISocket> inner,
                       net::EventLoop& loop,
                       TlsScript script,

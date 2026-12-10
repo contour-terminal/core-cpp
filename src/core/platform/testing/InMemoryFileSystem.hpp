@@ -17,8 +17,9 @@ namespace core::platform::testing
 /// Describes a single filesystem entry for InMemoryFileSystem initialization.
 struct FileEntry
 {
-    std::filesystem::path path {};
-    std::string content {};
+    std::filesystem::path path {}; ///< Where the entry goes in the model.
+    std::string content {};        ///< The file's bytes, or the symlink's target.
+    /// The entry's permission bits.
     std::filesystem::perms perms = std::filesystem::perms::owner_read | std::filesystem::perms::owner_write;
     bool isExecutable = false; ///< Shorthand for adding owner_exec to perms.
     bool isDirectory = false;  ///< If true, creates a directory instead of a file.

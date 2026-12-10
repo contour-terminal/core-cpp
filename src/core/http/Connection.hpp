@@ -122,7 +122,10 @@ class CORE_HTTP_API Connection
     ~Connection();
     Connection(Connection const&) = delete;
     Connection& operator=(Connection const&) = delete;
+    /// Moves the connection, its socket and buffered bytes with it; the moved-from one holds no state
+    /// and may only be destroyed or assigned to.
     Connection(Connection&&) noexcept;
+    /// @copydoc Connection(Connection&&)
     Connection& operator=(Connection&&) noexcept;
 
     /// Reads the next request head. Requires the request role, and that the previous body has been
