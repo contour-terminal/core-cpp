@@ -174,7 +174,9 @@ class [[nodiscard]] Task
         }
     };
 
+    /// The promise type under the name the standard looks up.
     using promise_type = PromiseType;
+    /// The handle to this task's coroutine frame.
     using HandleType = std::coroutine_handle<PromiseType>;
 
     /// Awaiter produced by `co_await`-ing a task; owns the child, starts it and yields its result.
@@ -191,6 +193,7 @@ class [[nodiscard]] Task
         /// answer: see @c await_ready for why neither of the other two places will do.
         explicit Awaiter(HandleType child) noexcept: _child(child), _ready(!child || child.done()) {}
 
+        /// Takes over the other awaiter's child, leaving it empty.
         Awaiter(Awaiter&&) noexcept = default;
         Awaiter(Awaiter const&) = delete;
         Awaiter& operator=(Awaiter const&) = delete;
@@ -252,9 +255,14 @@ class [[nodiscard]] Task
 
     Task() noexcept = default;
 
+    /// Takes ownership of a coroutine frame; called by the promise's get_return_object().
+    /// @param handle The frame to own.
     explicit Task(HandleType handle) noexcept: _handle(handle) {}
 
+    /// Takes over the other task's frame, leaving it empty.
     Task(Task&&) noexcept = default;
+    /// Destroys the frame owned so far and takes over the other task's, leaving it empty.
+    /// @return This task.
     Task& operator=(Task&&) noexcept = default;
     Task(Task const&) = delete;
     Task& operator=(Task const&) = delete;
@@ -316,10 +324,13 @@ class [[nodiscard]] Task<void>
             return Task { std::coroutine_handle<PromiseType>::from_promise(*this) };
         }
 
+        /// Accepts the body's `co_return;`: there is no value to store.
         void return_void() const noexcept {}
     };
 
+    /// The promise type under the name the standard looks up.
     using promise_type = PromiseType;
+    /// The handle to this task's coroutine frame.
     using HandleType = std::coroutine_handle<PromiseType>;
 
     /// Awaiter produced by `co_await`-ing a `Task<void>`; owns the child for the suspension.
@@ -329,6 +340,7 @@ class [[nodiscard]] Task<void>
         /// @param child The frame this awaiter takes over; may be empty.
         explicit Awaiter(HandleType child) noexcept: _child(child), _ready(!child || child.done()) {}
 
+        /// Takes over the other awaiter's child, leaving it empty.
         Awaiter(Awaiter&&) noexcept = default;
         Awaiter(Awaiter const&) = delete;
         Awaiter& operator=(Awaiter const&) = delete;
@@ -371,9 +383,14 @@ class [[nodiscard]] Task<void>
 
     Task() noexcept = default;
 
+    /// Takes ownership of a coroutine frame; called by the promise's get_return_object().
+    /// @param handle The frame to own.
     explicit Task(HandleType handle) noexcept: _handle(handle) {}
 
+    /// Takes over the other task's frame, leaving it empty.
     Task(Task&&) noexcept = default;
+    /// Destroys the frame owned so far and takes over the other task's, leaving it empty.
+    /// @return This task.
     Task& operator=(Task&&) noexcept = default;
     Task(Task const&) = delete;
     Task& operator=(Task const&) = delete;
@@ -383,12 +400,14 @@ class [[nodiscard]] Task<void>
     /// end of the `co_await` expression. This value is empty afterwards.
     [[nodiscard]] Awaiter operator co_await() && noexcept { return Awaiter { _handle.release() }; }
 
+    /// @return The underlying coroutine handle, for the runtime to start and inspect a root task.
     [[nodiscard]] HandleType handle() const noexcept { return _handle.get(); }
 
     /// Gives the frame up, so the caller owns it: this task is empty afterwards.
     /// @return The handle that was owned, or an empty one.
     [[nodiscard]] HandleType release() noexcept { return _handle.release(); }
 
+    /// @return True once the coroutine has run to completion, or when no frame is owned.
     [[nodiscard]] bool done() const noexcept { return !_handle || _handle.get().done(); }
 
     /// Rethrows any exception escaping a completed root task's body.
