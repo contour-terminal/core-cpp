@@ -22,8 +22,8 @@
 #include <charconv>
 #include <chrono>
 #include <cstddef>
-#include <cstdio>
 #include <optional>
+#include <print>
 #include <ranges>
 #include <span>
 #include <string_view>
@@ -126,10 +126,8 @@ int main(int argc, char const* argv[])
     auto const cycles = argument(arguments, 1, 20'000);
     auto const repetitions = std::max<std::size_t>(1, argument(arguments, 2, 5));
     auto const descriptors = raiseDescriptorLimit();
-    std::printf("readiness arm: %zu cycles x %zu repetitions, descriptor limit %zu\n",
-                cycles,
-                repetitions,
-                descriptors);
+    std::println(
+        "readiness arm: {} cycles x {} repetitions, descriptor limit {}", cycles, repetitions, descriptors);
     for (auto const& measured: Backends)
     {
         auto backend = core::net::makeBackend(measured.kind);
@@ -137,13 +135,12 @@ int main(int argc, char const* argv[])
             continue;
         for (auto const resident: ResidentCounts)
         {
-            if (2 * resident + 64 > descriptors)
+            if ((2 * resident) + 64 > descriptors)
             {
-                std::printf("  %-7.*s N=%6zu  skipped: needs %zu descriptors\n",
-                            static_cast<int>(measured.name.size()),
-                            measured.name.data(),
-                            resident,
-                            2 * resident + 64);
+                std::println("  {:<7} N={:>6}  skipped: needs {} descriptors",
+                             measured.name,
+                             resident,
+                             (2 * resident) + 64);
                 continue;
             }
             auto pipes = std::vector<Pipe> {};
@@ -167,19 +164,15 @@ int main(int argc, char const* argv[])
                 backend->detach(handler);
             if (samples.empty())
             {
-                std::printf("  %-7.*s N=%6zu  failed\n",
-                            static_cast<int>(measured.name.size()),
-                            measured.name.data(),
-                            resident);
+                std::println("  {:<7} N={:>6}  failed", measured.name, resident);
                 continue;
             }
             std::ranges::sort(samples);
-            std::printf("  %-7.*s N=%6zu  median %9.1f ns  best %9.1f ns per cycle\n",
-                        static_cast<int>(measured.name.size()),
-                        measured.name.data(),
-                        resident,
-                        samples[samples.size() / 2],
-                        samples.front());
+            std::println("  {:<7} N={:>6}  median {:9.1f} ns  best {:9.1f} ns per cycle",
+                         measured.name,
+                         resident,
+                         samples[samples.size() / 2],
+                         samples.front());
         }
     }
     return 0;
