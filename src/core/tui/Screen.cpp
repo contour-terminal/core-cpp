@@ -1169,7 +1169,7 @@ void Screen::hideTooltip()
     }
 }
 
-void Screen::updateFocus(Component* oldFocus, Component* newFocus)
+void Screen::updateFocus(Component* oldFocus, Component* newFocus) const
 {
     if (oldFocus)
         oldFocus->setFocused(false);

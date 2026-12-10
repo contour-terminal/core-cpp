@@ -584,7 +584,7 @@ class CORE_TUI_CORE_API Screen
     void componentDestroyed(Component& component) noexcept;
 
     // Focus helpers
-    void updateFocus(Component* oldFocus, Component* newFocus);
+    void updateFocus(Component* oldFocus, Component* newFocus) const;
     [[nodiscard]] std::vector<Component*> collectFocusableComponents(FocusGroupId const& group) const;
     void collectFocusableRecursive(Component& component,
                                    FocusGroupId const& group,
