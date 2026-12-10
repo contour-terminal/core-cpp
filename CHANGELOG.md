@@ -112,12 +112,14 @@ workflow refuses one without a section here.
 - **A typed character reaches `InputField` whatever its code point** ([#69](https://github.com/contour-terminal/core-cpp/issues/69)).
   `KeyCode` numbered its special keys inside the code point space (Enter at U+10000, Kitty's keys from U+20000), so
   `isPrintable()` rejected every character past the BMP (emoji, CJK Extension B) and the Private Use Area (Nerd
-  Font and powerline glyphs), and `InputField`, `Dialog` and `List` dropped them; worse, a typed U+10000 to U+10003
+  Font and powerline glyphs), and `InputField` and `InputDialog` dropped them; worse, a typed U+10000 to U+10003
   *was* Enter, Tab, Backspace and Delete. The special keys now lie past U+10FFFF, so `keyCodeFromCodepoint()` never
   yields one, and `isPrintable()` accepts every scalar value that is not a control, a surrogate or a noncharacter.
   In the Kitty keyboard protocol a key code in U+E000..U+F8FF is still a functional key or nothing, as the protocol
   reserves that range; a code past the BMP is now text, and a shifted key or a Win32-input-mode character that is no
-  printable character is ignored rather than read as a key. The enumerators' **values** change (see **Breaking**).
+  printable character is ignored rather than read as a key, a numpad key's included. `InputDialog` now moves and
+  deletes by character rather than by byte, so deleting a multi-byte character no longer leaves part of it behind.
+  The enumerators' **values** change (see **Breaking**).
 - **A focus change survives a blur handler that destroys the new focus**
   ([#70](https://github.com/contour-terminal/core-cpp/issues/70)). `Screen::setFocus()` ran the old focus's
   `onBlur()`, then told the new one it gained the focus, on freed memory when the blur had destroyed it (a field

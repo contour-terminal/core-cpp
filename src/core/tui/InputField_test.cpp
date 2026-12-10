@@ -16,6 +16,7 @@
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <utility>
 
 using core::ManualClock;
 using core::tui::test::requireCell;
@@ -80,6 +81,22 @@ TEST_CASE("InputField.typed_characters_past_the_BMP_and_in_the_PUA_are_text")
         (void) field.processEvent(event);
 
     CHECK(field.text() == typed);
+}
+
+TEST_CASE("InputField.a_typed_control_or_noncharacter_is_not_inserted")
+{
+    // U+0085 (NEL, a C1 control) and U+FFFE (a noncharacter), as UTF-8 through VtParser: neither is
+    // text, so the field keeps only what is around them.
+    auto const [typed, expected] =
+        GENERATE(std::pair { std::string_view { "x\xC2\x85y" }, std::string_view { "xy" } },
+                 std::pair { std::string_view { "x\xEF\xBF\xBEy" }, std::string_view { "xy" } });
+    CAPTURE(typed);
+    auto parser = VtParser {};
+    InputField field;
+    for (auto const& event: parser.feed(typed))
+        (void) field.processEvent(event);
+
+    CHECK(field.text() == expected);
 }
 
 TEST_CASE("InputField.typed_codepoints_that_used_to_be_special_keys_are_text")

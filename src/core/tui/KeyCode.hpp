@@ -164,30 +164,35 @@ enum class KeyCode : std::uint32_t
            || (key >= KeyCode::LeftShift && key <= KeyCode::IsoLevel5Shift); // Modifier keys
 }
 
-/// @brief The last Unicode code point; KeyCode numbers its non-character keys past it.
-constexpr auto MaxCodepoint = char32_t { 0x10FFFF };
+namespace detail
+{
+
+    /// @brief The last Unicode code point; KeyCode numbers its non-character keys past it.
+    constexpr auto MaxCodepoint = char32_t { 0x10FFFF };
+
+    /// @brief A run of code points, inclusive, that a user cannot type as text.
+    struct CodepointRange
+    {
+        char32_t first; ///< The first code point of the run.
+        char32_t last;  ///< The last code point of the run, inclusive.
+    };
+
+    /// @brief The code points below U+10FFFF that are not printable characters: the C0 controls, DEL
+    /// and the C1 controls, the UTF-16 surrogates, and the noncharacters of the Arabic Presentation
+    /// Forms-A block. The two noncharacters that end every plane (U+xxFFFE, U+xxFFFF) are a rule, not
+    /// a run, and isPrintable() tests them by their low bits.
+    constexpr auto NonPrintableCodepoints = std::array {
+        CodepointRange { .first = 0x0000, .last = 0x001F },
+        CodepointRange { .first = 0x007F, .last = 0x009F },
+        CodepointRange { .first = 0xD800, .last = 0xDFFF },
+        CodepointRange { .first = 0xFDD0, .last = 0xFDEF },
+    };
+
+} // namespace detail
 
 // Each range of non-character keys starts past the code point space, and past the range before it.
-static_assert(static_cast<char32_t>(KeyCode::Enter) > MaxCodepoint);
+static_assert(static_cast<char32_t>(KeyCode::Enter) > detail::MaxCodepoint);
 static_assert(KeyCode::CapsLock > KeyCode::F12);
-
-/// @brief A run of code points, inclusive, that a user cannot type as text.
-struct CodepointRange
-{
-    char32_t first; ///< The first code point of the run.
-    char32_t last;  ///< The last code point of the run, inclusive.
-};
-
-/// @brief The code points below U+10FFFF that are not printable characters: the C0 controls, DEL
-/// and the C1 controls, the UTF-16 surrogates, and the noncharacters of the Arabic Presentation
-/// Forms-A block. The two noncharacters that end every plane (U+xxFFFE, U+xxFFFF) are a rule, not
-/// a run, and isPrintable() tests them by their low bits.
-constexpr auto NonPrintableCodepoints = std::array {
-    CodepointRange { .first = 0x0000, .last = 0x001F },
-    CodepointRange { .first = 0x007F, .last = 0x009F },
-    CodepointRange { .first = 0xD800, .last = 0xDFFF },
-    CodepointRange { .first = 0xFDD0, .last = 0xFDEF },
-};
 
 /// @brief Checks whether a key code represents a printable Unicode character.
 /// @param key The key code to test.
@@ -198,9 +203,9 @@ constexpr auto NonPrintableCodepoints = std::array {
 [[nodiscard]] constexpr auto isPrintable(KeyCode key) noexcept -> bool
 {
     auto const value = static_cast<char32_t>(key);
-    if (value > MaxCodepoint || (value & 0xFFFE) == 0xFFFE)
+    if (value > detail::MaxCodepoint || (value & 0xFFFE) == 0xFFFE)
         return false;
-    for (auto const& range: NonPrintableCodepoints)
+    for (auto const& range: detail::NonPrintableCodepoints)
         if (value >= range.first && value <= range.last)
             return false;
     return true;

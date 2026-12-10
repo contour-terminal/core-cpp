@@ -1440,7 +1440,9 @@ TEST_CASE("VtParser.CSIu.a_codepoint_past_the_BMP_is_text_not_a_special_key", "[
 {
     // Kitty reports a text key by its code point, which may lie past the BMP. U+10000 and U+10001
     // used to be KeyCode::Enter and KeyCode::Tab (core-cpp#69).
-    auto const cp = GENERATE(char32_t { 0x10000 }, char32_t { 0x10001 }, char32_t { 0x1F600 });
+    // U+F0000 is supplementary private use: only the BMP's private-use area is Kitty's.
+    auto const cp =
+        GENERATE(char32_t { 0x10000 }, char32_t { 0x10001 }, char32_t { 0x1F600 }, char32_t { 0xF0000 });
     CAPTURE(static_cast<std::uint32_t>(cp));
     auto const key = parseOne<KeyEvent>(std::format("\033[{}u", static_cast<std::uint32_t>(cp)));
     CHECK(key.codepoint == cp);
