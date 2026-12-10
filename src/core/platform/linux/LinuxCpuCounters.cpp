@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <core/platform/CpuCounters.hpp>
 #include <core/platform/NativeFileSystem.hpp>
+#include <core/platform/UniqueFd.hpp>
 #include <core/platform/detail/LinuxPerfPlan.hpp>
 #include <core/platform/detail/UnavailableCpuCounterSource.hpp>
 
@@ -46,39 +47,6 @@ namespace
     constexpr auto HardwareEvents = std::array {
         MeasureEvent { CpuCounter::Instructions, PERF_COUNT_HW_INSTRUCTIONS },
         MeasureEvent { CpuCounter::Cycles, PERF_COUNT_HW_CPU_CYCLES },
-    };
-
-    /// Owns a file descriptor.
-    class UniqueFd
-    {
-      public:
-        UniqueFd() noexcept = default;
-        explicit UniqueFd(int fd) noexcept: _fd { fd } {}
-        UniqueFd(UniqueFd const&) = delete;
-        UniqueFd& operator=(UniqueFd const&) = delete;
-        UniqueFd(UniqueFd&& other) noexcept: _fd { std::exchange(other._fd, -1) } {}
-        UniqueFd& operator=(UniqueFd&& other) noexcept
-        {
-            if (this != &other)
-            {
-                reset();
-                _fd = std::exchange(other._fd, -1);
-            }
-            return *this;
-        }
-        ~UniqueFd() { reset(); }
-
-        [[nodiscard]] int get() const noexcept { return _fd; }
-
-      private:
-        void reset() noexcept
-        {
-            if (_fd >= 0)
-                ::close(_fd);
-            _fd = -1;
-        }
-
-        int _fd = -1;
     };
 
     /// What read() returns for an event opened with PERF_FORMAT_TOTAL_TIME_ENABLED | RUNNING.
