@@ -27,6 +27,28 @@ if(WIN32)
     list(APPEND _coreCppBaseWindowsLibs bcrypt)
 endif()
 
+# The CPU's features as the operating system reports them, behind core::detectCpuFeatures() on arm64
+# (x86-64 asks CPUID, which needs no operating system, in CpuFeatures.cpp): one source per system, and
+# the test that compares it with a second reader where the system has one. A system without a row
+# reports nothing, so the portable SHA-256 engine runs there.
+#
+#   "<CMAKE_SYSTEM_NAME>|<source>|<test, or empty>"
+set(_coreCppBaseCpuFeatureReports
+    "Darwin|DarwinCpuFeatures.cpp|DarwinCpuFeatures_test.cpp"
+    "FreeBSD|FreeBsdCpuFeatures.cpp|"
+    "Linux|LinuxCpuFeatures.cpp|LinuxCpuFeatures_test.cpp"
+    "Windows|WindowsCpuFeatures.cpp|")
+set(_coreCppBaseCpuFeatureReport NoCpuFeatureReport.cpp)
+set(_coreCppBaseCpuFeatureReportTest "")
+foreach(_coreCppBaseRow IN LISTS _coreCppBaseCpuFeatureReports)
+    string(REPLACE "|" ";" _coreCppBaseRow "${_coreCppBaseRow}")
+    list(GET _coreCppBaseRow 0 _coreCppBaseSystem)
+    if(CMAKE_SYSTEM_NAME STREQUAL _coreCppBaseSystem)
+        list(GET _coreCppBaseRow 1 _coreCppBaseCpuFeatureReport)
+        list(GET _coreCppBaseRow 2 _coreCppBaseCpuFeatureReportTest)
+    endif()
+endforeach()
+
 # The value and memory barriers behind core::constantTimeEquals and core::secureZero, one per
 # compiler front end: GNU inline assembly where the front end has it (GCC, Clang, Emscripten, WASI),
 # a volatile object under MSVC's (cl, clang-cl), which has no inline assembly on x64 or arm64.
@@ -42,6 +64,7 @@ core_cpp_add_module(base KIND STATIC
         Base64.hpp
         Clock.hpp
         ConstantTime.hpp
+        CpuFeatures.hpp
         Deferred.hpp
         Defines.hpp
         Environment.hpp
@@ -65,8 +88,12 @@ core_cpp_add_module(base KIND STATIC
         Assert.cpp
         Clock.cpp
         ConstantTime.cpp
+        CpuFeatures.cpp
+        CpuFeatureReport.hpp
+        ${_coreCppBaseCpuFeatureReport}
         Environment.cpp
         Random.cpp
+        Sha256.cpp
         SystemRandomSource.hpp
         UserInfo.cpp
         Utf8Path.cpp
@@ -102,6 +129,8 @@ core_cpp_add_test(base
         Base64_test.cpp
         Clock_test.cpp
         ConstantTime_test.cpp
+        CpuFeatures_test.cpp
+        ${_coreCppBaseCpuFeatureReportTest}
         Environment_test.cpp
         Escape_test.cpp
         Flags_test.cpp

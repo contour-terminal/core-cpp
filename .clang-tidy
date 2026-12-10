@@ -62,6 +62,11 @@
 #     `[[nodiscard]]`, where the attribute then appertains to the return type.
 #   * `readability-redundant-member-init` -- its fix drops a load-bearing `T member {};`
 #     from aggregates built with designated initializers that omit fields.
+#   * `portability-simd-intrinsics` -- the one alternative it offers, `std::experimental::simd`,
+#     is in neither C++23 nor MSVC's library, and the intrinsics it reports are in the SHA-256
+#     hardware engines (src/core/Sha256.cpp), which exist to issue those instructions and run only
+#     where sha256EngineRunsOn() found them. It reports x86 intrinsics only, so it was silent until
+#     an x86-64 build analysed them.
 #   * `performance-trivially-destructible` -- its fix makes a type trivially destructible, and
 #     `core::async::DetachedTask`'s out-of-line defaulted destructor exists to stop exactly that:
 #     a trivial empty return object is one clang-cl at -O0 reloads from a coroutine frame that
@@ -143,6 +148,7 @@ Checks: >-
   performance-*,
   portability-*,
   -portability-avoid-pragma-once,
+  -portability-simd-intrinsics,
   -performance-no-int-to-ptr,
   -performance-trivially-destructible,
   readability-*,
