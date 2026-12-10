@@ -668,7 +668,9 @@ jobs:
             "https://github.com/ccache/ccache/releases/download/v$version/ccache-$version-windows-$arch.zip"
           "$(cygpath -S)/tar.exe" -xf "$(cygpath -w "$dir/ccache.zip")" -C "$(cygpath -w "$dir")"
           bin="$dir/ccache-$version-windows-$arch"
-          actual=$(sha256sum "$bin/ccache.exe" | cut -d' ' -f1)
+          # From stdin: given a file name with a backslash ($RUNNER_TEMP is D:\a\_temp), GNU sha256sum escapes its
+          # line, and the hash then starts with one.
+          actual=$(sha256sum < "$bin/ccache.exe" | cut -d' ' -f1)
           if [ "$actual" != "$sha256" ]; then
             echo "::error::ccache.exe has SHA-256 $actual, not the pinned $sha256"
             exit 1
