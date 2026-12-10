@@ -487,6 +487,17 @@ finish on another thread, and `CMakeLists.txt` compiles it only where `CORE_CPP_
   rule above is the default, and this is the exception with the reason it is safe.
   `CompletionClaim_test.cpp` asserts the count, the arm and the absence of a reference while a
   completion is queued, the free at teardown and the take-back.
+- **A callable reaches an executor as a frame, through `core::async::post`, and its claim shares the
+  frame's allocation.** `post` carries the callable in a minimal coroutine whose `ParkedWork` claim
+  names that frame, so an executor that abandons work frees it uncalled. The claim's `AbandonState`
+  sits in a header in front of the frame, in one `std::shared_ptr` block; the frame holds one
+  reference and every claim an aliasing one, because either can go last -- a claim released after
+  the frame freed itself at its end (`Parked::resume` releases after the resume), or a frame that
+  threw, left to the thread's reaper after its claim is gone. A frame that dropped its reference
+  while a claim still named the state was the use-after-free this shape exists to prevent. A
+  `submit` that throws is a refusal: the poster frees the frame where the executor handed it back
+  disarmed, and nowhere else. `Post_test.cpp` and `EventLoopPost_test.cpp` hold each path, and
+  `async-alloc` the one allocation (core-cpp#56).
 - **Both `IExecutor::submit` overloads are pure virtual, which is what actually closes the hiding
   hazard.** A derived class that re-declares one overload of a name hides every other overload of
   it — so an executor declaring only `submit(handle)` hides `submit(ParkedWork)`, fails to override
@@ -717,7 +728,8 @@ finish on another thread, and `CMakeLists.txt` compiles it only where `CORE_CPP_
   strand queued there.
 - **A throw out of `resume()` kills the pump, and the pump's frame must outlive that `resume()`.**
   The replacement pump takes the queue over before the exception leaves; the dead frame is freed on
-  the thread it threw on, at that thread's next pump death or exit (`detail::DeadPumpReaper`),
+  the thread it threw on, at that thread's next dead frame -- a pump's, or a `post`ed callable's -- or exit
+  (`detail::DeadFrameReaper`),
   because another thread freeing it races the compiler's own write to the frame on the way out.
 
 ## Sockets
