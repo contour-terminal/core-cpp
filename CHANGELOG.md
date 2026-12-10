@@ -9,6 +9,17 @@ workflow refuses one without a section here.
 
 ## [Unreleased]
 
+### Added
+
+- **`core::fs` states its thread-safety guarantee** ([#108](https://github.com/contour-terminal/core-cpp/issues/108)).
+  `IDescriptor` and `IDescriptorFileSystem` now document that one descriptor and one file system may be called
+  from any number of threads at once, every operation included, with their tasks in flight together; that one
+  `IDirectoryStream` takes one call at a time while each `readDirectory()` has a position of its own; that nothing
+  is ordered between concurrent calls beyond the system call each makes (the in-memory model orders them by its
+  lock); and that destroying a descriptor or file system during a call on it stays the caller's to prevent. The
+  native POSIX and Windows file systems and the in-memory model already behaved so; a `[threading]` case per
+  implementation now holds them to it under ThreadSanitizer. No code changed.
+
 ## [0.25.1] - 2026-11-30
 
 ### Fixed
