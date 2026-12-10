@@ -1229,3 +1229,24 @@ TEST_CASE("the durability calls say why they cannot, in the model and on the rea
     auto const dir = core::testing::ScopedTempDir { "core_durable_errors" };
     check(core::platform::NativeFileSystem::instance(), dir.path());
 }
+
+TEST_CASE("writeFile and appendFile report a write that fails when the file is flushed", "[FileSystem]")
+{
+    // A small payload only fills the stream's buffer; the bytes reach the file at the flush on close,
+    // which is where a full disk, a quota or a network file system refuses them (core-cpp#79).
+    // /dev/full accepts the open and refuses every write with ENOSPC, so it fails exactly there.
+    auto const full = std::filesystem::path { "/dev/full" };
+    auto ec = std::error_code {};
+    if (!std::filesystem::exists(full, ec))
+        SKIP("this system has no /dev/full");
+    auto const& backend = core::platform::NativeFileSystem::instance();
+    auto const reason = std::error_code { ENOSPC, std::generic_category() }.message();
+
+    auto const written = backend.writeFile(full, "x");
+    REQUIRE_FALSE(written.has_value());
+    CHECK(written.error().find(reason) != std::string::npos);
+
+    auto const appended = backend.appendFile(full, "x");
+    REQUIRE_FALSE(appended.has_value());
+    CHECK(appended.error().find(reason) != std::string::npos);
+}
