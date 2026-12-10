@@ -24,6 +24,10 @@ workflow refuses one without a section here.
 
 ### Added
 
+- **Every sanitizer a build runs proves it is live** ([#146](https://github.com/contour-terminal/core-cpp/issues/146)):
+  `core-cpp.sanitizer-canary.<sanitizer>` does one thing each of AddressSanitizer, UndefinedBehaviorSanitizer and
+  ThreadSanitizer must stop, for every sanitizer `CORE_CPP_SANITIZERS` names, and passes only on that sanitizer's
+  report. A sanitizer leg whose flag went missing now fails instead of passing while checking nothing.
 - **`ListenOptions::queueDepth` asks for an accept queue that deep on every platform**
   ([#74](https://github.com/contour-terminal/core-cpp/issues/74)): `ListenOptions { .queueDepth = 4096 }` passes
   `4096` to `::listen` on POSIX, where the kernel lowers it to `somaxconn`, and `SOMAXCONN_HINT(4096)` (`-4096`)

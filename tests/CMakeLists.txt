@@ -910,6 +910,43 @@ if(WIN32 AND CORE_CPP_MSVC_DRIVER AND CMAKE_BUILD_TYPE STREQUAL "Debug")
         LABELS "core-cpp;canary")
 endif()
 
+# Each sanitizer a build runs is live (core-cpp#146): tests/SanitizerCanary.cpp does one thing per sanitizer
+# that it must stop, and the case passes only on that sanitizer's own report. Registered for every sanitizer
+# CORE_CPP_SANITIZERS names, and judged by the diagnostic, never by an exit code: the line the program prints
+# when the operation RETURNED is the failure. A leg that lost its flag goes red here instead of green
+# everywhere. One row per sanitizer: its name, the canary's mode, the report that must appear, and its options:
+# halt at the report, and EXIT rather than abort, since ctest scores a process a signal ended as failed whatever
+# its output says (macOS's sanitizers abort by default).
+set(_coreCppSanitizerCanaries
+    "address|heap-buffer-overflow|AddressSanitizer: heap-buffer-overflow|ASAN_OPTIONS=abort_on_error=0"
+    "undefined|signed-overflow|runtime error: signed integer overflow|UBSAN_OPTIONS=halt_on_error=1:abort_on_error=0"
+    "thread|data-race|ThreadSanitizer: data race|TSAN_OPTIONS=halt_on_error=1:abort_on_error=0")
+if(CORE_CPP_SANITIZERS)
+    add_executable(core-cpp-sanitizer-canary SanitizerCanary.cpp)
+    core_cpp_apply_toolchain(core-cpp-sanitizer-canary)
+    if(WIN32)
+        target_link_libraries(core-cpp-sanitizer-canary PRIVATE core::testing_dialogs)
+    endif()
+    foreach(_coreCppRow IN LISTS _coreCppSanitizerCanaries)
+        string(REPLACE "|" ";" _coreCppFields "${_coreCppRow}")
+        list(GET _coreCppFields 0 _coreCppSanitizer)
+        list(GET _coreCppFields 1 _coreCppMode)
+        list(GET _coreCppFields 2 _coreCppReport)
+        list(GET _coreCppFields 3 _coreCppOptions)
+        if(NOT _coreCppSanitizer IN_LIST CORE_CPP_SANITIZERS)
+            continue()
+        endif()
+        add_test(NAME core-cpp.sanitizer-canary.${_coreCppSanitizer}
+                 COMMAND core-cpp-sanitizer-canary ${_coreCppMode})
+        set_tests_properties(core-cpp.sanitizer-canary.${_coreCppSanitizer} PROPERTIES
+            PASS_REGULAR_EXPRESSION "${_coreCppReport}"
+            FAIL_REGULAR_EXPRESSION "no sanitizer stopped it"
+            ENVIRONMENT "${_coreCppOptions}"
+            TIMEOUT 60
+            LABELS "core-cpp;canary")
+    endforeach()
+endif()
+
 # The benchmark behind the 0.4.0 CHANGELOG's numbers for the current-executor context
 # (bench/ExecutorContextBench.cpp, which says how to run it). Built so it cannot rot, and registered
 # with nothing: a benchmark reports, it asserts nothing ctest could judge. POSIX only, because it
