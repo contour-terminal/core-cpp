@@ -494,7 +494,13 @@ void Screen::renderComponent(Component& component, Rect parentBounds)
     // Clip to parent bounds
     screenBounds = screenBounds.intersect(parentBounds);
     if (screenBounds.empty())
+    {
+        // Not drawn this frame: it keeps no bounds from the last frame that drew it, or hit testing would
+        // send it the clicks on cells that now show something else (core-cpp#67). Its children are not
+        // reached through it.
+        component.setScreenBounds(Rect {});
         return;
+    }
 
     component.setScreenBounds(screenBounds);
 

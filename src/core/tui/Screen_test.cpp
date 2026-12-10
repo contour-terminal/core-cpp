@@ -2824,3 +2824,23 @@ TEST_CASE("Screen.setFocus_survivesABlurThatDestroysTheNewFocus")
     CHECK(screen.focusedComponent() == nullptr);
     CHECK_FALSE(first.focused());
 }
+
+TEST_CASE("Screen.componentNoLongerDrawn_takesNoClicks")
+{
+    // A component whose area, clipped to its parent, is empty is not drawn; it kept the screen bounds of the
+    // last frame that drew it, so a click on those cells still reached it (core-cpp#67).
+    auto surface = MockScreenSurface(std::make_unique<MockTerminalOutput>(80, 24));
+    auto screen = Screen(surface);
+    auto button = MouseRecorder {};
+    screen.root().addChild(button, LayoutParams { .area = { .x = 0, .y = 0, .width = 10, .height = 1 } });
+    screen.draw();
+    REQUIRE(screen.componentAt(0, 2) == &button);
+
+    button.setArea(Rect { .x = 100, .y = 0, .width = 10, .height = 1 }); // moved out of its parent
+    screen.draw();
+
+    CHECK(button.screenBounds().empty());
+    CHECK(screen.componentAt(0, 2) == nullptr);
+    std::ignore = screen.dispatchEvent(mouseAt(MouseEvent::Type::Press, 3, 1));
+    CHECK(button.received.empty());
+}

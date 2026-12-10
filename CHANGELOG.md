@@ -16,6 +16,9 @@ workflow refuses one without a section here.
   `onBlur()`, then told the new one it gained the focus, on freed memory when the blur had destroyed it (a field
   that commits on blur, and a view rebuilt from the new state). The new focus is now told only while it still holds
   the focus; otherwise the focus is left unset.
+- **A component that is no longer drawn takes no clicks** ([#67](https://github.com/contour-terminal/core-cpp/issues/67)).
+  A component whose area, clipped to its parent, is empty kept the screen bounds of the last frame that drew it, so
+  a click on cells that now show something else still reached it. It now has empty bounds until it is drawn again.
 
 ## [0.25.1] - 2026-11-30
 
