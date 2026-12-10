@@ -5,8 +5,10 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <ranges>
 #include <string_view>
 #include <utility>
@@ -25,8 +27,9 @@ namespace
 
 constexpr std::uint64_t Iterations = 20'000'000;
 
-/// How many small/large pairs are measured. Odd, so the median is one pair's own ratio.
-constexpr auto Pairs = 3;
+/// How many blocks are measured: each a small/large pair and then a large/small one. Odd, so the median is
+/// one block's own ratio.
+constexpr auto Blocks = 3;
 
 /// Runs a loop whose every iteration writes a volatile, so no compiler can remove or fold it.
 void spin(std::uint64_t iterations)
@@ -36,8 +39,16 @@ void spin(std::uint64_t iterations)
         sink = sink + index;
 }
 
-/// How much a measure grew when the work doubled: the median, over several pairs, of the large run's count
-/// over the small run's, each pair measured back to back.
+/// Which run of a pair comes first.
+enum class PairOrder : std::uint8_t
+{
+    SmallFirst, ///< The work, then twice it.
+    LargeFirst, ///< Twice the work, then the work.
+};
+
+/// How much a measure grew when the work doubled: the median, over several blocks, of a block's ratio, which
+/// is the geometric mean of its two pairs' ratios of the large run's count over the small run's: one pair
+/// measured small then large, the other large then small, each back to back.
 ///
 /// **Back to back, and compared within the pair.** A count of constant-rate ticks (Windows'
 /// QueryProcessCycleTime) and a count of core cycles both measure how long the work took, not how much there
@@ -45,35 +56,53 @@ void spin(std::uint64_t iterations)
 /// frequency step, a hypervisor taking the vCPU away. On a shared CI runner, with ctest running other test
 /// binaries alongside, such a condition can last as long as all the small runs together. Taking the least of
 /// all the small runs and then the least of all the large runs therefore compared two different stretches of
-/// time: when the whole small stretch was slowed, every small run was inflated and the least of them too, and
-/// the ratio fell below the bound although the counter was fine. Measured that way on `windows
-/// (cl-release-tls)`, reference cycles: 26485464 for the small work against 33259823 for twice it, a ratio
-/// of 1.26. A pair is two adjacent runs, so both see the same conditions unless a change falls between them,
-/// and the median discards a pair a change did split.
+/// time: measured that way on `windows (cl-release-tls)`, reference cycles: a ratio of 1.26. A pair is two
+/// adjacent runs, so both see the same conditions unless a change falls between them, and the median
+/// discards a block a change did split.
 ///
-/// A pair in which the measure is absent (Linux drops one the kernel multiplexed away meanwhile) does not
-/// take part; when no pair reports it, the source broke its promise and the case fails here.
+/// **Both orders, in each block.** A load that changes steadily over the whole measurement -- falling while
+/// ctest finishes other binaries -- slows every pair's first run against its second, so pairs all measured
+/// small then large all read low together, and no median of them helps (core-cpp#145: 1.28 on `windows
+/// (cl-release)`). The same trend makes a large-then-small pair read high by the same factor, so the
+/// geometric mean of the two cancels it.
+///
+/// A pair in which the measure is absent (Linux drops one the kernel multiplexed away meanwhile) makes its
+/// block not take part; when no block reports it, the source broke its promise and the case fails here.
 /// @param source The source under test.
 /// @param counter The measure.
 /// @param work Performs the given number of iterations of work.
-/// @return The median ratio.
+/// @return The median block ratio.
 double scalingOf(ICpuCounterSource& source,
                  CpuCounter counter,
                  std::function<void(std::uint64_t)> const& work)
 {
-    auto ratios = std::vector<double> {};
-    for ([[maybe_unused]] auto const pair: std::views::iota(0, Pairs))
-    {
-        auto const small = measure(source, [&] { work(Iterations); }).get(counter);
-        auto const large = measure(source, [&] { work(2 * Iterations); }).get(counter);
+    // One pair's ratio, large over small, measured in the order asked: std::nullopt where a run lacks it.
+    auto const pairRatio = [&](PairOrder order) -> std::optional<double> {
+        auto const run = [&](std::uint64_t iterations) {
+            return measure(source, [&] { work(iterations); }).get(counter);
+        };
+        auto const smallFirst = order == PairOrder::SmallFirst;
+        auto const first = run(smallFirst ? Iterations : 2 * Iterations);
+        auto const second = run(smallFirst ? 2 * Iterations : Iterations);
+        auto const small = smallFirst ? first : second;
+        auto const large = smallFirst ? second : first;
         if (!small || !large)
-            continue;
+            return std::nullopt;
         CAPTURE(toString(counter), *small, *large);
         REQUIRE(*small > 0);
         REQUIRE(*large > 0);
-        ratios.push_back(static_cast<double>(*large) / static_cast<double>(*small));
+        return static_cast<double>(*large) / static_cast<double>(*small);
+    };
+    auto ratios = std::vector<double> {};
+    for ([[maybe_unused]] auto const block: std::views::iota(0, Blocks))
+    {
+        auto const forward = pairRatio(PairOrder::SmallFirst);
+        auto const backward = pairRatio(PairOrder::LargeFirst);
+        if (!forward || !backward)
+            continue;
+        ratios.push_back(std::sqrt(*forward * *backward));
     }
-    INFO(toString(counter) << " is supported, yet none of " << Pairs << " pairs reported it");
+    INFO(toString(counter) << " is supported, yet none of " << Blocks << " blocks reported it");
     REQUIRE_FALSE(ratios.empty());
     std::ranges::sort(ratios);
     return ratios[ratios.size() / 2];
@@ -161,6 +190,21 @@ TEST_CASE("the scaling check survives a slowed stretch of runs, not a counter th
         } };
         CHECK(scalingOf(source, CpuCounter::ReferenceCycles, [&](std::uint64_t n) { source.work(n); })
               == 2.0);
+    }
+    // A load falling throughout (core-cpp#145): each run costs 0.625 of the one before, so a pair measured
+    // small then large reads 2 * 0.625 = 1.25 -- every one of them, a failure for any median of such pairs.
+    // Its large-then-small partner reads 2 / 0.625 = 3.2, and the block's geometric mean is the true 2.
+    SECTION("a load falling throughout")
+    {
+        auto source = SimulatedSource { [](std::uint64_t iterations, int run) {
+            auto const ticks =
+                1'000'000.0 * static_cast<double>(iterations) / static_cast<double>(Iterations);
+            return static_cast<std::uint64_t>(std::llround(ticks * std::pow(0.625, run)));
+        } };
+        auto const ratio =
+            scalingOf(source, CpuCounter::ReferenceCycles, [&](std::uint64_t n) { source.work(n); });
+        CHECK(ratio >= requiredRatio(CpuCounter::ReferenceCycles));
+        CHECK(std::abs(ratio - 2.0) < 0.01);
     }
     // A counter that reports the same however much work it is given must still fail.
     SECTION("a counter that does not scale")
