@@ -9,6 +9,14 @@ workflow refuses one without a section here.
 
 ## [Unreleased]
 
+### Added
+
+- **`core::detectCpuFeatures()`** (`<core/CpuFeatures.hpp>`): the instruction-set extensions this process can
+  execute, as a `core::CpuFeatures` set of `core::CpuFeature` bits. CPUID on x86-64, on every system; on arm64
+  the operating system's report (`sysctlbyname()` on macOS, `getauxval()` on Linux, `elf_aux_info()` on FreeBSD,
+  `IsProcessorFeaturePresent()` on Windows); nothing elsewhere. The architecture is the compiler's, so an
+  x86-64 process under Rosetta reports what Rosetta offers.
+
 ## [0.25.1] - 2026-11-30
 
 ### Fixed
