@@ -67,6 +67,37 @@ function(core_cpp_dependency_present name outVar)
     set(${outVar} ${present} PARENT_SCOPE)
 endfunction()
 
+## @brief Compiles every library a fetched dependency defined in @p directory, and in the directories
+## below it, with core-cpp's sanitizer flags (CORE_CPP_SANITIZERS).
+##
+## A sanitized build instruments everything it links, not only core-cpp's own code: MSVC refuses to
+## link objects whose container annotations differ (LNK2038 `annotate_string`, `annotate_vector`,
+## between an /fsanitize=address test and a Catch2 or libunicode built without it, core-cpp#38), and
+## elsewhere an uninstrumented library is a blind spot in what the sanitizer checks. Only what core-cpp
+## fetched is touched: what the parent provides or find_package() finds was built by someone else.
+## CORE_CPP_SANITIZERS is refused outside a top-level build, so a parent's targets never get here.
+function(core_cpp_instrument_fetched directory)
+    if(NOT CORE_CPP_SANITIZER_FLAGS)
+        return()
+    endif()
+    get_property(targets DIRECTORY "${directory}" PROPERTY BUILDSYSTEM_TARGETS)
+    foreach(target IN LISTS targets)
+        get_target_property(type ${target} TYPE)
+        if(NOT type MATCHES "^(STATIC|SHARED|MODULE|OBJECT)_LIBRARY$")
+            continue()
+        endif()
+        # As core_cpp_apply_toolchain() instruments core-cpp's own targets.
+        target_compile_options(${target} PRIVATE $<$<COMPILE_LANGUAGE:CXX>:${CORE_CPP_SANITIZER_FLAGS}>)
+        if(NOT CORE_CPP_MSVC_DRIVER AND type MATCHES "^(SHARED|MODULE)_LIBRARY$")
+            target_link_options(${target} PRIVATE ${CORE_CPP_SANITIZER_FLAGS})
+        endif()
+    endforeach()
+    get_property(subdirectories DIRECTORY "${directory}" PROPERTY SUBDIRECTORIES)
+    foreach(subdirectory IN LISTS subdirectories)
+        core_cpp_instrument_fetched("${subdirectory}")
+    endforeach()
+endfunction()
+
 ## @brief Resolves dependency @p name, or stops the configure saying why it cannot.
 ##
 ## A function rather than inline code, so that what find_package() and CPM leave
@@ -121,6 +152,10 @@ function(core_cpp_resolve_dependency name)
         include("${CORE_CPP_SOURCE_DIR}/cmake/CPM.cmake")
     endif()
     CPMAddPackage(${CORE_CPP_DEPENDENCY_${name}_CPM})
+    # A DOWNLOAD_ONLY package (stb) adds no directory, and so builds nothing to instrument.
+    if(NOT "DOWNLOAD_ONLY" IN_LIST CORE_CPP_DEPENDENCY_${name}_CPM)
+        core_cpp_instrument_fetched("${${CPM_LAST_PACKAGE_NAME}_SOURCE_DIR}")
+    endif()
     if(wrap)
         cmake_language(CALL ${wrap} ${name})
     endif()

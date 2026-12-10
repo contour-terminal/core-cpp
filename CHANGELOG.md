@@ -125,6 +125,10 @@ workflow refuses one without a section here.
 
 ### Fixed
 
+- **A sanitized build instruments the dependencies it fetches** ([#38](https://github.com/contour-terminal/core-cpp/issues/38)):
+  under `CORE_CPP_SANITIZERS`, every library CPM builds from source (Catch2, libunicode, Tracy) gets the same
+  sanitizer flags as core-cpp's own code. MSVC refused to link the `cl-debug-asan` tests against uninstrumented ones
+  (LNK2038, `annotate_string`).
 - **The POSIX socket-option table builds where a keepalive option is not defined**
   ([#96](https://github.com/contour-terminal/core-cpp/issues/96)): Mac OS X before 10.8 (a MacPorts build of contour)
   has no `TCP_KEEPINTVL` or `TCP_KEEPCNT`, and stopped there. Each such option's rows (and the idle time's, on a
