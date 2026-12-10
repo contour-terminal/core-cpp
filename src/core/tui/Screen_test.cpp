@@ -2782,6 +2782,72 @@ TEST_CASE("Screen.aTemporaryClockIsRefused")
 namespace
 {
 
+/// @brief A focusable component that runs @c blurred when it loses the focus.
+struct BlurCallback: Component
+{
+    std::function<void()> blurred; ///< Called from onBlur(); may destroy other components.
+    int focuses = 0;               ///< How often it gained the focus.
+
+    void render(Canvas& /*canvas*/) override {}
+    [[nodiscard]] bool focusable() const override { return true; }
+    void onFocus() override { ++focuses; }
+    void onBlur() override
+    {
+        if (blurred)
+            blurred();
+    }
+};
+
+} // namespace
+
+TEST_CASE("Screen.setFocus_survivesABlurThatDestroysTheNewFocus")
+{
+    // Leaving a field commits its edit, the application's state changes, and the view is rebuilt: the blur
+    // handler destroys the component the focus moves to (core-cpp#70). The new focus must not be called
+    // after it is gone, and the focus is left unset.
+    auto surface = MockScreenSurface(std::make_unique<MockTerminalOutput>(80, 24));
+    auto screen = Screen(surface);
+    auto first = BlurCallback {};
+    auto second = std::make_unique<BlurCallback>();
+    screen.root().addChild(first, LayoutParams { .area = { .x = 0, .y = 0, .width = 10, .height = 1 } });
+    screen.root().addChild(*second, LayoutParams { .area = { .x = 0, .y = 1, .width = 10, .height = 1 } });
+    screen.setFocus(&first);
+    REQUIRE(screen.focusedComponent() == &first);
+
+    auto* const target = second.get();
+    first.blurred = [&second] {
+        second.reset();
+    };
+    screen.setFocus(target);
+
+    CHECK(second == nullptr);
+    CHECK(screen.focusedComponent() == nullptr);
+    CHECK_FALSE(first.focused());
+}
+
+TEST_CASE("Screen.componentNoLongerDrawn_takesNoClicks")
+{
+    // A component whose area, clipped to its parent, is empty is not drawn; it kept the screen bounds of the
+    // last frame that drew it, so a click on those cells still reached it (core-cpp#67).
+    auto surface = MockScreenSurface(std::make_unique<MockTerminalOutput>(80, 24));
+    auto screen = Screen(surface);
+    auto button = MouseRecorder {};
+    screen.root().addChild(button, LayoutParams { .area = { .x = 0, .y = 0, .width = 10, .height = 1 } });
+    screen.draw();
+    REQUIRE(screen.componentAt(0, 2) == &button);
+
+    button.setArea(Rect { .x = 100, .y = 0, .width = 10, .height = 1 }); // moved out of its parent
+    screen.draw();
+
+    CHECK(button.screenBounds().empty());
+    CHECK(screen.componentAt(0, 2) == nullptr);
+    std::ignore = screen.dispatchEvent(mouseAt(MouseEvent::Type::Press, 3, 1));
+    CHECK(button.received.empty());
+}
+
+namespace
+{
+
 /// @brief A MouseRecorder that paints every one of its rows, so that an inline frame includes them.
 struct PaintedMouseRecorder: MouseRecorder
 {

@@ -647,6 +647,36 @@ jobs:
           key: cpm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('cmake/CoreCppDependencies.cmake') }}
           restore-keys: cpm-${{ runner.os }}-${{ runner.arch }}-
 
+      # hendrikmuhs/ccache-action installs ccache on Windows by unpacking its release with `unzip`, which
+      # the windows-11-arm image's Git Bash lacks ("unzip: command not found", exit 127, on every PR's
+      # cl-release-arm64 leg). Installed here first, the action finds it on PATH (`install: detect`) and
+      # installs nothing. Unpacked by Windows' own tar.exe (bsdtar, which reads zip), named by the system
+      # directory rather than found on Git Bash's PATH, where GNU tar comes first and reads no zip. The
+      # binary is checked against the SHA-256 the action itself pins for it (its dist/restore/metadata.json).
+      - name: Install ccache
+        shell: bash
+        run: |
+          version=4.13.6
+          case "$RUNNER_ARCH" in
+            X64)   arch=x86_64;  sha256=1f285645553e61463b000c6c440301724894b4ba0174dbef6b4818d54b54b68d ;;
+            ARM64) arch=aarch64; sha256=01fd8dc542a97d71ba886a861ca26ba0343bd92356fde3c72db73da3e91840a6 ;;
+            *) echo "::error::no ccache row for runner architecture $RUNNER_ARCH"; exit 1 ;;
+          esac
+          dir="$RUNNER_TEMP/ccache"
+          mkdir -p "$dir"
+          scripts/ci-retry.sh curl --fail --location --silent --show-error -o "$dir/ccache.zip" \
+            "https://github.com/ccache/ccache/releases/download/v$version/ccache-$version-windows-$arch.zip"
+          "$(cygpath -S)/tar.exe" -xf "$(cygpath -w "$dir/ccache.zip")" -C "$(cygpath -w "$dir")"
+          bin="$dir/ccache-$version-windows-$arch"
+          # From stdin: given a file name with a backslash ($RUNNER_TEMP is D:\a\_temp), GNU sha256sum escapes its
+          # line, and the hash then starts with one.
+          actual=$(sha256sum < "$bin/ccache.exe" | cut -d' ' -f1)
+          if [ "$actual" != "$sha256" ]; then
+            echo "::error::ccache.exe has SHA-256 $actual, not the pinned $sha256"
+            exit 1
+          fi
+          cygpath -w "$bin" >> "$GITHUB_PATH"
+
       - name: ccache
         uses: hendrikmuhs/ccache-action@v1.2
         with:
