@@ -168,7 +168,9 @@ barrier, so the stores survive even when the buffer is never read again.
   buffer over, so a coroutine or an offloaded job that takes it by value wipes it wherever it ends.
   `core::fs::IDescriptor::writeSecret()` and `appendSecret()` take one
   ([#107](https://github.com/contour-terminal/core-cpp/issues/107)). Its constructor takes the wipe
-  as a function pointer, `secureZero` by default, so a test can watch it.
+  as a function pointer, `secureZero` by default and never null, so a test can watch it. The buffer
+  is neither `mlock`ed nor kept out of core dumps: wiping shortens the time the secret is in memory,
+  nothing more.
 
 ## Paths and UTF-8
 

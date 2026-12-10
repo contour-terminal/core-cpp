@@ -128,6 +128,37 @@ TEST_CASE("SecretBytes wipes the buffer a move assignment replaces", "[base][sec
     CHECK(target.size() == 2);
 }
 
+TEST_CASE("SecretBytes moved onto itself keeps its buffer and wipes nothing", "[base][secret-bytes]")
+{
+    // Through a second name, as a self-move happens in practice: an element moved onto itself.
+    wipes().clear();
+    auto const holder = std::make_unique<SecretBytes>(Key, &recordingWipe);
+    auto* const same = holder.get();
+    auto const* address = holder->data();
+
+    *same = std::move(*holder);
+    CHECK(holder->data() == address);
+    CHECK(std::ranges::equal(*holder, Key));
+    CHECK(wipes().empty());
+}
+
+TEST_CASE("SecretBytes moved into a moved-from one wipes nothing until it goes", "[base][secret-bytes]")
+{
+    wipes().clear();
+    auto first = std::make_unique<SecretBytes>(Key, &recordingWipe);
+    auto second = SecretBytes { std::move(*first) };
+    auto const* address = second.data();
+
+    *first = std::move(second); // into the moved-from one: nothing held there to wipe
+    CHECK(wipes().empty());
+    CHECK(first->data() == address);
+
+    first.reset();
+    REQUIRE(wipes().size() == 1);
+    CHECK(wipes().front().address == address);
+    CHECK(allZero(wipes().front().after));
+}
+
 TEST_CASE("SecretBytes of nothing owns nothing and wipes nothing", "[base][secret-bytes]")
 {
     wipes().clear();

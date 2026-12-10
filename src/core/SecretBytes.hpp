@@ -5,6 +5,7 @@
 /// `SecretBytes`: a copy of a secret -- a key, a MAC key, a password -- in a buffer it owns and wipes
 /// with `secureZero` before it lets it go.
 
+#include <core/Assert.hpp>
 #include <core/ConstantTime.hpp>
 
 #include <algorithm>
@@ -25,7 +26,9 @@ namespace core
 /// wipe follows the buffer wherever it is destroyed, on every path that frees it.
 ///
 /// **What is out of its reach:** the caller's own copy of the bytes it was built from, and the
-/// copies a reader of @c data() makes. Its size is not secret.
+/// copies a reader of @c data() makes. Its size is not secret. The buffer is neither locked into
+/// memory (`mlock`) nor excluded from core dumps, so it may be swapped out or dumped while it is
+/// held; wiping shortens that window, nothing more.
 class SecretBytes
 {
   public:
@@ -35,13 +38,14 @@ class SecretBytes
 
     /// Copies @p bytes into a buffer of its own.
     /// @param bytes The secret. The caller's copy stays the caller's to wipe.
-    /// @param wipe What clears the buffer before it is freed.
+    /// @param wipe What clears the buffer before it is freed; never null.
     /// @throws std::bad_alloc Where the buffer cannot be allocated.
     explicit SecretBytes(std::span<std::byte const> bytes, Wipe wipe = &secureZero):
         _bytes { bytes.empty() ? nullptr : std::make_unique_for_overwrite<std::byte[]>(bytes.size()) },
         _size { bytes.size() },
         _wipe { wipe }
     {
+        Require(wipe != nullptr);
         std::ranges::copy(bytes, _bytes.get());
     }
 
