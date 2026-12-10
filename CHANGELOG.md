@@ -118,12 +118,23 @@ workflow refuses one without a section here.
   `SOMAXCONN_HINT(200)`, instead of the plain 128 a 300-connect burst overflowed (#74). The positional
   `listen(loop, host, port)` gets it too. Any other backlog is still passed as it is;
   one set to exactly 128 is read as the depth too, deeper on Windows, never shallower. `listenUnix` is unchanged.
+- **`core::tui`'s renderers and parsers are under the root's complexity threshold**
+  ([#22](https://github.com/contour-terminal/core-cpp/issues/22)): `InputField::render`, `StyledText::fromMarkdown`,
+  `Screen::flushInline`, `VtParser::dispatchCsi`, `MarkdownRenderer::renderInline` and `renderTableCompact`,
+  `CompletionPopup::render`, `MarkdownTable::stripInlineMarkdown` and `QuestionComponent::processInput` went from 53
+  to 110 down to 10 or below, behaviour unchanged and pinned by characterization tests. `src/core/tui/.clang-tidy`'s
+  threshold drops from 210 to 140, the largest of the nine syntax-highlighter lexers still over 50 (127) with room
+  for LLVM releases to measure it differently.
 - **`ITcpSocket::listen(depth)` spells its depth per platform**, as `ListenOptions::queueDepth` does
   ([#74](https://github.com/contour-terminal/core-cpp/issues/74)): on Windows it now asks with `SOMAXCONN_HINT`, so
   any depth holds at least 200 there, and on every platform a depth of 0 now asks for 1.
 
 ### Fixed
 
+- **A sanitized build instruments the dependencies it fetches** ([#38](https://github.com/contour-terminal/core-cpp/issues/38)):
+  under `CORE_CPP_SANITIZERS`, every library CPM builds from source (Catch2, libunicode, Tracy) gets the same
+  sanitizer flags as core-cpp's own code. MSVC refused to link the `cl-debug-asan` tests against uninstrumented ones
+  (LNK2038, `annotate_string`).
 - **The POSIX socket-option table builds where a keepalive option is not defined**
   ([#96](https://github.com/contour-terminal/core-cpp/issues/96)): Mac OS X before 10.8 (a MacPorts build of contour)
   has no `TCP_KEEPINTVL` or `TCP_KEEPCNT`, and stopped there. Each such option's rows (and the idle time's, on a

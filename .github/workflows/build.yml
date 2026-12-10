@@ -629,7 +629,14 @@ jobs:
         # cl-release-shared builds core-cpp as DLLs (CORE_CPP_BUILD_SHARED): the platform where an
         # unexported symbol is a link error by default, and where a DLL and its executable each get
         # their own copy of any state a header defines inline.
-        preset: [cl-release, clangcl-release, cl-debug, clangcl-debug, cl-release-tls, cl-release-shared]
+        #
+        # cl-debug-asan runs the suite under MSVC's AddressSanitizer: the only job that runs a
+        # sanitiser over the windows/ sources and the _WIN32 arms of the shared headers
+        # (core-cpp#38). MSVC's, not clang-cl's: clang-cl's needs its runtime named to the linker,
+        # which core_cpp_apply_toolchain does not do on the MSVC driver, where cl embeds what the
+        # linker needs. Debug with /RTC1 removed, which /fsanitize=address refuses; the Debug CRT
+        # and its iterator checks stay, which MSVC's ASan supports.
+        preset: [cl-release, clangcl-release, cl-debug, cl-debug-asan, clangcl-debug, cl-release-tls, cl-release-shared]
         # cl-release-arm64 is here because it is the only place one miscompile can be seen
         # (fastcached#1546): MSVC 19.44's ARM64 code generator drops the enclosing `try` of a
         # `co_await` on a temporary awaiter whose `await_ready` makes a call, so an

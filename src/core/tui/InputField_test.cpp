@@ -2614,3 +2614,296 @@ TEST_CASE("InputField.a_temporary_clock_is_refused")
     STATIC_CHECK(std::is_constructible_v<InputField, ManualClock&>);
     STATIC_CHECK_FALSE(std::is_constructible_v<InputField, ManualClock>);
 }
+
+// ============================================================================
+// Render characterization: the layout cases of InputField::render
+// ============================================================================
+
+namespace
+{
+
+/// @brief Renders the field into a fresh (rows x cols) buffer and returns it.
+Buffer renderInto(InputField& field, int rows, int cols)
+{
+    Buffer buffer(rows, cols);
+    auto const theme = darkTheme();
+    Canvas canvas(buffer, Rect { .x = 0, .y = 0, .width = cols, .height = rows }, theme);
+    field.render(canvas);
+    return buffer;
+}
+
+/// @brief Returns the graphemes of one buffer row, a blank cell read as a space.
+std::string rowTextAt(Buffer const& buffer, int row)
+{
+    std::string out;
+    for (auto const c: std::views::iota(0, std::max(0, buffer.cols())))
+    {
+        auto const& cell = requireCell(buffer, { .x = c, .y = row });
+        out += cell.grapheme.empty() ? std::string(" ") : cell.grapheme;
+    }
+    return out;
+}
+
+/// @brief A decorator that underlines one grapheme and paints every column one colour.
+struct UnderlineAndBackgroundDecorator: TextDecorator
+{
+    std::size_t underlinedGrapheme = 0;
+    RgbColor bg { .r = 9, .g = 8, .b = 7 };
+
+    [[nodiscard]] auto underline(TextPosition pos) const -> std::optional<UnderlineDecoration> override
+    {
+        if (pos.graphemeIndex == underlinedGrapheme)
+            return UnderlineDecoration { .style = UnderlineStyle::Dashed,
+                                         .color = RgbColor { .r = 1, .g = 0, .b = 0 } };
+        return {};
+    }
+
+    [[nodiscard]] auto background(int displayCol) const -> std::optional<RgbColor> override
+    {
+        (void) displayCol;
+        return bg;
+    }
+};
+
+[[nodiscard]] bool hasRgbBackground(Buffer const& buffer, Point at, RgbColor expected)
+{
+    auto const& style = requireCell(buffer, at).style;
+    if (!std::holds_alternative<RgbColor>(style.bg))
+        return false;
+    auto const& bg = std::get<RgbColor>(style.bg);
+    return bg.r == expected.r && bg.g == expected.g && bg.b == expected.b;
+}
+
+} // namespace
+
+TEST_CASE("InputField.render_empty_canvas_draws_nothing")
+{
+    InputField field;
+    field.setText("abc");
+
+    Buffer buffer(1, 4);
+    auto const theme = darkTheme();
+    Canvas canvas(buffer, Rect { .x = 0, .y = 0, .width = 0, .height = 1 }, theme);
+    field.render(canvas);
+
+    CHECK(rowTextAt(buffer, 0) == "    ");
+}
+
+TEST_CASE("InputField.render_single_line_selection_is_inverse_by_default")
+{
+    InputField field;
+    field.setText("hello");
+    field.setCursor(1);
+    field.setCursorFromClick(0, 3, true); // selects bytes [1, 3): "el"
+
+    auto const buffer = renderInto(field, 1, 8);
+
+    CHECK(rowTextAt(buffer, 0) == "hello   ");
+    CHECK_FALSE(requireCell(buffer, { .x = 0, .y = 0 }).style.inverse);
+    CHECK(requireCell(buffer, { .x = 1, .y = 0 }).style.inverse);
+    CHECK(requireCell(buffer, { .x = 2, .y = 0 }).style.inverse);
+    CHECK_FALSE(requireCell(buffer, { .x = 3, .y = 0 }).style.inverse);
+    CHECK(buffer.cursor().x == 3);
+}
+
+TEST_CASE("InputField.render_single_line_custom_selection_style_replaces_inverse")
+{
+    InputField field;
+    auto styles = InputFieldStyles {};
+    auto selection = Style {};
+    selection.bold = true;
+    styles.selection = selection;
+    field.setStyles(styles);
+    field.setText("hello");
+    field.setCursor(1);
+    field.setCursorFromClick(0, 3, true);
+
+    auto const buffer = renderInto(field, 1, 8);
+
+    auto const& selected = requireCell(buffer, { .x = 1, .y = 0 }).style;
+    CHECK(selected.bold);
+    CHECK_FALSE(selected.inverse);
+    CHECK_FALSE(requireCell(buffer, { .x = 0, .y = 0 }).style.bold);
+}
+
+TEST_CASE("InputField.render_masked_shows_one_star_per_grapheme_and_no_ghost")
+{
+    InputField field;
+    field.setMasked(true);
+    field.setText("h\xC3\xA9llo"); // "héllo": five graphemes, six bytes
+    field.setGhostText("xyz");
+
+    auto const buffer = renderInto(field, 1, 10);
+
+    CHECK(rowTextAt(buffer, 0) == "*****     ");
+    CHECK(buffer.cursor().x == 5);
+}
+
+TEST_CASE("InputField.render_background_style_fills_the_whole_area")
+{
+    InputField field;
+    auto const fill = RgbColor { .r = 1, .g = 2, .b = 3 };
+    auto styles = InputFieldStyles {};
+    auto background = Style {};
+    background.bg = fill;
+    styles.background = background;
+    field.setStyles(styles);
+    field.setText("ab");
+
+    auto const buffer = renderInto(field, 2, 6);
+
+    CHECK(hasRgbBackground(buffer, { .x = 5, .y = 0 }, fill));
+    CHECK(hasRgbBackground(buffer, { .x = 5, .y = 1 }, fill));
+}
+
+TEST_CASE("InputField.render_single_line_decorator_underline_and_prompt_background")
+{
+    InputField field;
+    field.setPrompt("> ");
+    field.setText("abc");
+    UnderlineAndBackgroundDecorator decorator;
+    decorator.underlinedGrapheme = 1;
+    field.setTextDecorator(&decorator);
+
+    auto const buffer = renderInto(field, 1, 8);
+
+    CHECK(rowTextAt(buffer, 0) == "> abc   ");
+    CHECK(hasRgbBackground(buffer, { .x = 0, .y = 0 }, decorator.bg)); // prompt
+    CHECK(hasRgbBackground(buffer, { .x = 2, .y = 0 }, decorator.bg)); // text
+    CHECK(hasRgbBackground(buffer, { .x = 7, .y = 0 }, decorator.bg)); // padding
+    CHECK(requireCell(buffer, { .x = 2, .y = 0 }).style.underlineStyle == UnderlineStyle::None);
+    CHECK(requireCell(buffer, { .x = 3, .y = 0 }).style.underlineStyle == UnderlineStyle::Dashed);
+    CHECK(buffer.cursor().x == 5);
+}
+
+TEST_CASE("InputField.render_single_line_wide_cluster_straddling_left_edge")
+{
+    InputField field;
+    field.setText("a\xE4\xB8\xAD"
+                  "bcdefgh"); // "a中bcdefgh": 中 spans text columns 1-2
+    field.setCursor(7);       // before 'e' (text column 6) => scroll offset 2
+
+    auto const buffer = renderInto(field, 1, 5);
+
+    // 中 is half off the left edge: its visible cell is blanked, then the left
+    // continuation indicator overlays it.
+    CHECK(rowTextAt(buffer, 0)
+          == "\xE2\x80\xB9"
+             "bcde");
+    CHECK(buffer.cursor().x == 4);
+}
+
+TEST_CASE("InputField.render_single_line_ghost_text_after_prompt")
+{
+    InputField field;
+    field.setPrompt("$ ");
+    field.setText("ab");
+    field.setGhostText("cd");
+
+    auto const buffer = renderInto(field, 1, 8);
+
+    CHECK(rowTextAt(buffer, 0) == "$ abcd  ");
+    CHECK(buffer.cursor().x == 4);
+}
+
+TEST_CASE("InputField.render_multiline_scrolls_to_keep_cursor_line_visible")
+{
+    InputField field;
+    field.setMultiline(true);
+    field.setText("l0\nl1\nl2\nl3\nl4"); // cursor at the end of l4
+
+    auto buffer = renderInto(field, 2, 4);
+    CHECK(rowTextAt(buffer, 0) == "l3  ");
+    CHECK(rowTextAt(buffer, 1) == "l4  ");
+    CHECK(buffer.cursor().y == 1);
+    CHECK(buffer.cursor().x == 2);
+
+    field.setCursor(0);
+    buffer = renderInto(field, 2, 4);
+    CHECK(rowTextAt(buffer, 0) == "l0  ");
+    CHECK(rowTextAt(buffer, 1) == "l1  ");
+    CHECK(buffer.cursor().y == 0);
+    CHECK(buffer.cursor().x == 0);
+}
+
+TEST_CASE("InputField.render_multiline_selection_spans_lines")
+{
+    InputField field;
+    field.setMultiline(true);
+    field.setText("abc\ndef");
+    field.setCursor(1);
+    field.setCursorFromClick(1, 1, true); // selects bytes [1, 5): "bc\nd"
+
+    auto const buffer = renderInto(field, 2, 5);
+
+    CHECK_FALSE(requireCell(buffer, { .x = 0, .y = 0 }).style.inverse);
+    CHECK(requireCell(buffer, { .x = 1, .y = 0 }).style.inverse);
+    CHECK(requireCell(buffer, { .x = 2, .y = 0 }).style.inverse);
+    CHECK(requireCell(buffer, { .x = 0, .y = 1 }).style.inverse);
+    CHECK_FALSE(requireCell(buffer, { .x = 1, .y = 1 }).style.inverse);
+    CHECK(buffer.cursor().y == 1);
+    CHECK(buffer.cursor().x == 1);
+}
+
+TEST_CASE("InputField.render_multiline_cursor_column_counts_prompt_and_wide_clusters")
+{
+    InputField field;
+    field.setMultiline(true);
+    field.setPrompt("> ");
+    field.setText("ab\n\xE4\xB8\xAD"
+                  "x"); // second line "中x", cursor at its end
+
+    auto const buffer = renderInto(field, 2, 8);
+
+    CHECK(rowTextAt(buffer, 0) == "> ab    ");
+    CHECK(buffer.cursor().y == 1);
+    CHECK(buffer.cursor().x == 5); // auto-continuation (2) + 中 (2) + x (1)
+}
+
+TEST_CASE("InputField.render_multiline_long_line_is_clipped_at_width")
+{
+    InputField field;
+    field.setMultiline(true);
+    field.setText("abcdefgh\nxy");
+    field.setGhostText("zz");
+
+    auto const buffer = renderInto(field, 2, 4);
+
+    CHECK(rowTextAt(buffer, 0) == "abcd");
+    CHECK(rowTextAt(buffer, 1) == "xyzz");
+}
+
+TEST_CASE("InputField.render_multiline_decorator_underline_and_background")
+{
+    InputField field;
+    field.setMultiline(true);
+    field.setText("ab\ncd");
+    UnderlineAndBackgroundDecorator decorator;
+    decorator.underlinedGrapheme = 3; // 'c' (a, b, newline, c)
+    field.setTextDecorator(&decorator);
+
+    auto const buffer = renderInto(field, 2, 4);
+
+    CHECK(requireCell(buffer, { .x = 0, .y = 1 }).style.underlineStyle == UnderlineStyle::Dashed);
+    CHECK(requireCell(buffer, { .x = 1, .y = 1 }).style.underlineStyle == UnderlineStyle::None);
+    CHECK(hasRgbBackground(buffer, { .x = 0, .y = 0 }, decorator.bg));
+    CHECK(hasRgbBackground(buffer, { .x = 3, .y = 1 }, decorator.bg));
+}
+
+TEST_CASE("InputField.render_multiline_decorator_index_counts_only_drawn_graphemes_of_a_clipped_line")
+{
+    // A line wider than the field is clipped, and the decorator's grapheme index advances only over
+    // the graphemes drawn: "abcdefgh" shows a, b, c, d (0 to 3), the newline is 4, and the second
+    // line's 'c' is 5 -- not 9, its index in the buffer.
+    InputField field;
+    field.setMultiline(true);
+    field.setText("abcdefgh\ncd");
+    UnderlineAndBackgroundDecorator decorator;
+    decorator.underlinedGrapheme = 5;
+    field.setTextDecorator(&decorator);
+
+    auto const buffer = renderInto(field, 2, 4);
+
+    CHECK(requireCell(buffer, { .x = 0, .y = 1 }).style.underlineStyle == UnderlineStyle::Dashed);
+    CHECK(requireCell(buffer, { .x = 1, .y = 1 }).style.underlineStyle == UnderlineStyle::None);
+}

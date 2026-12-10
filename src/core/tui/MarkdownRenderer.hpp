@@ -26,6 +26,13 @@ enum class TableRenderStyle : std::uint8_t
     Plain,    ///< No borders or emphasis — plain text only.
 };
 
+/// @brief Whether a compact table emphasizes its header row and underlines it.
+enum class CompactHeader : std::uint8_t
+{
+    Plain,      ///< The header renders like a data row, with no underline.
+    Emphasized, ///< The header renders in the header style, underlined.
+};
+
 /// @brief Optional callback for per-cell styling in table rendering.
 ///
 /// Returns a custom Style for the cell at (row, col), or nullopt for the default.
@@ -244,8 +251,8 @@ class CORE_TUI_CORE_API MarkdownRenderer
 
     /// @brief Renders a table in compact style (bold header + underline, no vertical borders).
     /// @param table The parsed table to render.
-    /// @param showHeader Whether to bold the header and render an underline separator.
-    void renderTableCompact(struct ParsedTable const& table, bool showHeader);
+    /// @param header Whether to emphasize the header and render an underline separator.
+    void renderTableCompact(struct ParsedTable const& table, CompactHeader header);
 
     /// @brief Renders a heading line.
     /// @param level The heading level (1-6).

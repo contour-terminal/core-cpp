@@ -5,6 +5,13 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
+#include <cstdint>
+#include <ranges>
+#include <string>
+#include <utility>
+#include <vector>
+
 using namespace core::tui;
 using namespace core::tui::completer;
 using namespace core::tui::test;
@@ -529,4 +536,202 @@ TEST_CASE("CompletionPopup.detail_content_updates_on_selection_change")
     popup.selectFirst(); // alpha
     auto sizeBack = popup.preferredSize();
     CHECK(sizeBack.width == size1.width);
+}
+
+// ============================================================================
+// render() characterization: the text and the style of every cell
+// ============================================================================
+
+namespace
+{
+
+/// Whether two styles are the same in every attribute.
+bool sameStyle(Style const& a, Style const& b)
+{
+    return a.fg == b.fg && a.bg == b.bg && a.bold == b.bold && a.italic == b.italic
+           && a.underline == b.underline && a.strikethrough == b.strikethrough && a.dim == b.dim
+           && a.inverse == b.inverse && a.underlineStyle == b.underlineStyle
+           && a.underlineColor == b.underlineColor;
+}
+
+/// Renders @p popup into a @p width x @p height buffer and returns its text, a separator line, and one
+/// letter per cell naming the theme style the cell carries: s selected, m match, d description,
+/// i item, b border, u muted, D detail, . unstyled, ? anything else (the first that matches wins).
+std::string renderFrame(CompletionPopup& popup, int width, int height)
+{
+    Buffer buffer(height, width);
+    buffer.clear();
+    auto theme = Theme {};
+    auto const paint = [](Style& style, std::uint8_t color) {
+        style.fg = color;
+    };
+    paint(theme.completionSelected, 1);
+    paint(theme.completionMatch, 2);
+    paint(theme.completionDesc, 3);
+    paint(theme.completionItem, 4);
+    paint(theme.dialogBorder, 5);
+    paint(theme.textMuted, 6);
+    paint(theme.completionDetail, 7);
+    Canvas canvas(buffer, Rect { .x = 0, .y = 0, .width = width, .height = height }, theme);
+    popup.render(canvas);
+
+    auto const legend = std::vector<std::pair<char, Style>> {
+        { 's', theme.completionSelected }, { 'm', theme.completionMatch },
+        { 'd', theme.completionDesc },     { 'i', theme.completionItem },
+        { 'b', theme.dialogBorder },       { 'u', theme.textMuted },
+        { 'D', theme.completionDetail },   { '.', Style {} },
+    };
+    auto result = canvasToString(buffer) + "\n--";
+    for (auto const row: std::views::iota(0, height))
+    {
+        result += '\n';
+        for (auto const col: std::views::iota(0, width))
+        {
+            auto const style = styleAt(buffer, row, col);
+            auto const it =
+                std::ranges::find_if(legend, [&](auto const& e) { return sameStyle(e.second, style); });
+            result += it != legend.end() ? it->first : '?';
+        }
+    }
+    result +=
+        "\nsize " + std::to_string(popup.renderedWidth()) + 'x' + std::to_string(popup.renderedHeight());
+    return result;
+}
+
+/// An item with a description and the grapheme positions a fuzzy match highlighted.
+completer::CompletionItem matchedItem(std::string const& text,
+                                      std::string description,
+                                      std::vector<size_t> positions)
+{
+    return completer::CompletionItem { .text = text,
+                                       .displayText = text,
+                                       .description = std::move(description),
+                                       .detail = {},
+                                       .score = 0,
+                                       .matchPositions = std::move(positions) };
+}
+
+} // namespace
+
+TEST_CASE("CompletionPopup.render_golden_fitsWithHighlightsAndScrollIndicators")
+{
+    CompletionPopup popup;
+    popup.setMaxVisible(2);
+    popup.show({ matchedItem("alpha", "", { 0, 2 }),
+                 matchedItem("beta", "letter", { 0, 3 }),
+                 matchedItem("gamma", "", {}),
+                 matchedItem("delta", "", {}) });
+    popup.selectNext();
+    popup.selectNext();
+
+    CHECK(renderFrame(popup, 30, 5)
+          == "┌─────────────▲┐              \n"
+             "│beta    letter│              \n"
+             "│gamma         │              \n"
+             "└─────────────▼┘              \n"
+             "                              \n"
+             "--\n"
+             "bbbbbbbbbbbbbbub..............\n"
+             "bmiimiiiiddddddb..............\n"
+             "bssssssssssssssb..............\n"
+             "bbbbbbbbbbbbbbub..............\n"
+             "..............................\n"
+             "size 16x4");
+}
+
+TEST_CASE("CompletionPopup.render_golden_truncatesTextAndDescription")
+{
+    CompletionPopup popup;
+    popup.show({ matchedItem("short", "a long description here", { 0 }),
+                 matchedItem("twelvecharsx", "ninechars", { 1 }),
+                 matchedItem("averyveryverylongname", "description text", { 0 }) });
+
+    CHECK(renderFrame(popup, 24, 5)
+          == "┌──────────────────────┐\n"
+             "│short     a long desc…│\n"
+             "│twelvech...  ninechars│\n"
+             "│averyve...     descri…│\n"
+             "└──────────────────────┘\n"
+             "--\n"
+             "bbbbbbbbbbbbbbbbbbbbbbbb\n"
+             "bmsssssssssddddddddddddb\n"
+             "biiiiiiiiiiiiidddddddddb\n"
+             "biiiiiiiiiiiiiiidddddddb\n"
+             "bbbbbbbbbbbbbbbbbbbbbbbb\n"
+             "size 24x5");
+}
+
+TEST_CASE("CompletionPopup.render_golden_narrowDropsTheDescription")
+{
+    CompletionPopup popup;
+    popup.show({ matchedItem("abcdefghijklmnopqrst", "0123456789", {}), matchedItem("ab", "", { 1 }) });
+
+    CHECK(renderFrame(popup, 14, 4)
+          == "┌────────────┐\n"
+             "│abcdefghi...│\n"
+             "│ab          │\n"
+             "└────────────┘\n"
+             "--\n"
+             "bbbbbbbbbbbbbb\n"
+             "bssssssssssssb\n"
+             "bimiiiiiiiiiib\n"
+             "bbbbbbbbbbbbbb\n"
+             "size 14x4");
+}
+
+TEST_CASE("CompletionPopup.render_golden_narrowDescriptionNeedsSixColumns")
+{
+    // Both rows are too narrow for text and description; the text keeps its full width. "abcdefg"
+    // leaves 5 columns, too few for any of the description; "abcdef" leaves 6, enough for an ellipsis.
+    CompletionPopup popup;
+    popup.show({ matchedItem("abcdefg", "0123456789", {}), matchedItem("abcdef", "0123456789", {}) });
+
+    CHECK(renderFrame(popup, 14, 4)
+          == "┌────────────┐\n"
+             "│abcdefg     │\n"
+             "│abcdef     …│\n"
+             "└────────────┘\n"
+             "--\n"
+             "bbbbbbbbbbbbbb\n"
+             "bssssssssssssb\n"
+             "biiiiiiiiiiidb\n"
+             "bbbbbbbbbbbbbb\n"
+             "size 14x4");
+}
+
+TEST_CASE("CompletionPopup.render_golden_detailPanel")
+{
+    CompletionPopup popup;
+    popup.show(makeItemsWithDetail({
+        { "apple", "fruit", "**apple** : `fruit`\n\nA red fruit." },
+        { "kiwi", "fruit", "" },
+    }));
+
+    CHECK(renderFrame(popup, 60, 4)
+          == "┌──────────────┬───────────────────┐                        \n"
+             "│apple    fruit│apple : fruit      │                        \n"
+             "│kiwi     fruit│                   │                        \n"
+             "└──────────────┴───────────────────┘                        \n"
+             "--\n"
+             "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb........................\n"
+             "bsssssssssdddddb?????...?????DDDDD.b........................\n"
+             "biiiiiiiiidddddbDDDDDDDDDDDDDDDDDD.b........................\n"
+             "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb........................\n"
+             "size 36x4");
+}
+
+TEST_CASE("CompletionPopup.render_golden_detailPanelNeedsRoom")
+{
+    CompletionPopup popup;
+    popup.show(makeItemsWithDetail({ { "apple", "fruit", "**apple** detail" } }));
+
+    CHECK(renderFrame(popup, 30, 3)
+          == "┌──────────────┐              \n"
+             "│apple    fruit│              \n"
+             "└──────────────┘              \n"
+             "--\n"
+             "bbbbbbbbbbbbbbbb..............\n"
+             "bsssssssssdddddb..............\n"
+             "bbbbbbbbbbbbbbbb..............\n"
+             "size 16x3");
 }

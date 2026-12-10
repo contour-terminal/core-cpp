@@ -11,13 +11,19 @@
 #include <core/tui/Unicode.hpp>
 
 #include <algorithm>
+#include <array>
+#include <cstdint>
 #include <format>
+#include <iterator>
 #include <limits>
+#include <numeric>
 #include <optional>
 #include <ranges>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 namespace core::tui
 {
@@ -632,160 +638,487 @@ void MarkdownRenderer::renderLine(std::string_view line)
     _output.writeRaw("\n");
 }
 
+namespace
+{
+    /// @brief The styles one inline run renders with.
+    ///
+    /// The emphasis, code and link styles are the theme's, underlined when the base style is, so
+    /// that a heading's or a link's underline is not interrupted by the inline markup inside it.
+    struct InlineStyles
+    {
+        Style const* base;         ///< Style for plain text, or nullptr for unstyled raw output.
+        Style const* boldOverride; ///< The caller's style for bold text, or nullptr for the theme's.
+        Style bold;                ///< `**bold**` and `__bold__`.
+        Style italic;              ///< `*italic*`.
+        Style code;                ///< `` `code` ``.
+        Style link;                ///< Links, autolinks, and the label of an HTML anchor.
+    };
+
+    /// @brief An emphasis delimiter and the style of the text it encloses.
+    struct EmphasisRule
+    {
+        std::string_view delimiter;  ///< Opens and closes the span.
+        Style InlineStyles::* style; ///< Style of the enclosed text.
+    };
+
+    /// @brief The emphasis delimiters, in the order they are tried: `**` before `*`, so that bold
+    ///        is not read as an empty italic. A delimiter left unclosed falls through to the next
+    ///        rule (renderEmphasis() moves on), which is how an unclosed `**` reaches the italic one.
+    constexpr auto EmphasisRules = std::array {
+        EmphasisRule { "**", &InlineStyles::bold },
+        EmphasisRule { "*", &InlineStyles::italic },
+        EmphasisRule { "__", &InlineStyles::bold },
+    };
+
+    /// @brief The characters that may start an inline construct; plain text runs up to the next one.
+    constexpr auto InlineSpecialCharacters = std::string_view { "`*_[!<" };
+
+    /// @brief The closing tag of an inline HTML anchor.
+    constexpr auto AnchorCloseTag = std::string_view { "</a>" };
+
+    /// @brief Renders inline markdown: code spans, emphasis, links, autolinks, inline HTML anchors
+    ///        and images, and the plain text between them.
+    ///
+    /// Each construct is one rule of a table, tried in order at a character that may start it; the
+    /// first that matches renders its span, and text no rule matches is written as plain text.
+    class InlineRenderer
+    {
+      public:
+        /// @brief Constructs a renderer writing to @p output in the styles of @p theme.
+        /// @param output The terminal output to write to; must outlive the renderer.
+        /// @param theme The styling theme; must outlive the renderer.
+        InlineRenderer(TerminalOutput& output, MarkdownTheme const& theme) noexcept:
+            _output(output), _theme(theme)
+        {
+        }
+
+        /// @brief Renders @p text.
+        /// @param text The inline markdown to render.
+        /// @param baseStyle Style for plain text (nullptr = unstyled raw output).
+        /// @param boldStyle Style override for bold text (nullptr = the theme's).
+        void render(std::string_view text, Style const* baseStyle, Style const* boldStyle)
+        {
+            auto const run = Run { .text = text, .styles = stylesFor(baseStyle, boldStyle) };
+            auto pos = std::size_t { 0 };
+            while (pos < text.size())
+                pos = renderAt(run, pos);
+        }
+
+      private:
+        /// @brief The text being rendered and the styles it renders with.
+        struct Run
+        {
+            std::string_view text; ///< The inline markdown.
+            InlineStyles styles;   ///< Its styles.
+        };
+
+        /// @brief Renders the construct at a position, if it is one.
+        /// @return The position after the construct, or std::nullopt when it does not match.
+        using RuleFn = auto (InlineRenderer::*)(Run const&, std::size_t) -> std::optional<std::size_t>;
+
+        /// @brief An inline construct: the characters that may start it, and how it renders.
+        struct Rule
+        {
+            std::string_view triggers; ///< Characters that may start the construct.
+            RuleFn render;             ///< Renders it.
+        };
+
+        /// @brief The styles a run renders with, given the caller's base and bold styles.
+        [[nodiscard]] auto stylesFor(Style const* baseStyle, Style const* boldStyle) const -> InlineStyles
+        {
+            auto styles = InlineStyles {
+                .base = baseStyle,
+                .boldOverride = boldStyle,
+                .bold = boldStyle ? *boldStyle : _theme.bold,
+                .italic = _theme.italic,
+                .code = _theme.codeInline,
+                .link = _theme.link,
+            };
+            if (baseStyle && baseStyle->underline)
+                for (auto* const style:
+                     std::array { &styles.bold, &styles.italic, &styles.code, &styles.link })
+                    style->underline = true;
+            return styles;
+        }
+
+        /// @brief Renders the construct or the plain text starting at @p pos.
+        /// @return The position after what was rendered.
+        auto renderAt(Run const& run, std::size_t pos) -> std::size_t
+        {
+            // The inline constructs, in the order they are tried at one position.
+            static constexpr auto Rules = std::array {
+                Rule { .triggers = "`", .render = &InlineRenderer::renderCodeSpan },
+                Rule { .triggers = "*_", .render = &InlineRenderer::renderEmphasis },
+                Rule { .triggers = "<", .render = &InlineRenderer::renderHtmlTag },
+                Rule { .triggers = "<", .render = &InlineRenderer::renderAutolink },
+                Rule { .triggers = "[!", .render = &InlineRenderer::renderLinkSpan },
+            };
+            for (auto const& rule: Rules)
+            {
+                if (!rule.triggers.contains(run.text[pos]))
+                    continue;
+                if (auto const next = (this->*rule.render)(run, pos))
+                    return *next;
+            }
+            return renderPlainText(run, pos);
+        }
+
+        /// @brief Inline code: `` `...` `` or ``` ``...`` ``` (CommonMark multi-backtick).
+        auto renderCodeSpan(Run const& run, std::size_t pos) -> std::optional<std::size_t>
+        {
+            auto const span = findInlineCodeEnd(run.text, pos);
+            if (!span)
+                return std::nullopt;
+            _output.writeText(span->content, run.styles.code);
+            return span->endPos;
+        }
+
+        /// @brief Bold and italic, by the first rule of EmphasisRules whose delimiter is closed.
+        auto renderEmphasis(Run const& run, std::size_t pos) -> std::optional<std::size_t>
+        {
+            for (auto const& [delimiter, style]: EmphasisRules)
+            {
+                if (!run.text.substr(pos).starts_with(delimiter))
+                    continue;
+                auto const contentStart = pos + delimiter.size();
+                auto const close = run.text.find(delimiter, contentStart);
+                if (close == std::string_view::npos)
+                    continue;
+                _output.writeText(run.text.substr(contentStart, close - contentStart), run.styles.*style);
+                return close + delimiter.size();
+            }
+            return std::nullopt;
+        }
+
+        /// @brief Inline HTML: an `<a href>` anchor, or an `<img>` that degrades to its alt text.
+        ///
+        /// Block placement of an image happens in renderLine()/renderHtmlContent().
+        auto renderHtmlTag(Run const& run, std::size_t pos) -> std::optional<std::size_t>
+        {
+            auto const tag = parseHtmlTag(run.text, pos);
+            if (!tag || tag->isClosing)
+                return std::nullopt;
+            if (tag->name == "a")
+                return renderHtmlAnchor(run, *tag);
+            if (tag->name == "img")
+            {
+                _output.writeText(htmlAttr(tag->attrs, "alt").value_or(std::string_view {}), plainStyle(run));
+                return tag->endPos;
+            }
+            return std::nullopt;
+        }
+
+        /// @brief An `<a href="...">label</a>` anchor whose opening @p tag has been parsed.
+        auto renderHtmlAnchor(Run const& run, HtmlTag const& tag) -> std::optional<std::size_t>
+        {
+            auto const href = htmlAttr(tag.attrs, "href");
+            auto const rest = run.text.substr(tag.endPos);
+            auto const close = findCaseInsensitive(rest, AnchorCloseTag);
+            if (!href || close == std::string_view::npos)
+                return std::nullopt;
+            renderLinkLabel(run, rest.substr(0, close), *href);
+            return tag.endPos + close + AnchorCloseTag.size();
+        }
+
+        /// @brief A CommonMark autolink: `<https://example.com>` or `<user@example.com>`.
+        ///
+        /// The no-whitespace/no-quote rule of isAutolinkTarget() keeps HTML tags out of it.
+        auto renderAutolink(Run const& run, std::size_t pos) -> std::optional<std::size_t>
+        {
+            auto const close = run.text.find('>', pos + 1);
+            if (close == std::string_view::npos)
+                return std::nullopt;
+            auto const inner = run.text.substr(pos + 1, close - pos - 1);
+            if (!isAutolinkTarget(inner))
+                return std::nullopt;
+            auto const url = isAbsoluteUrl(inner) ? std::string(inner) : std::format("mailto:{}", inner);
+            _output.writeHyperlink(inner, url, run.styles.link);
+            return close + 1;
+        }
+
+        /// @brief A link `[text](url)`, or an image `![alt](src)` that degrades to its alt text.
+        ///
+        /// An image sharing a line with other content is its alt text; block placement happens in
+        /// renderLine()/renderHtmlContent().
+        auto renderLinkSpan(Run const& run, std::size_t pos) -> std::optional<std::size_t>
+        {
+            auto const span = findLinkSpan(run.text, pos);
+            if (!span)
+                return std::nullopt;
+            if (span->isImage)
+                _output.writeText(span->label, plainStyle(run));
+            else
+                renderLinkLabel(run, span->label, span->url);
+            return span->endPos;
+        }
+
+        /// @brief Renders a link's label as inline markdown, hyperlinked when @p url is absolute.
+        ///
+        /// Relative paths and fragments would be broken links in a terminal, so they are not
+        /// clickable. Recursing over the label renders the README badge idiom
+        /// `[![alt](badge.svg)](target)` as its alt text, hyperlinked.
+        void renderLinkLabel(Run const& run, std::string_view label, std::string_view url)
+        {
+            auto const clickable = isAbsoluteUrl(url);
+            if (clickable)
+                _output.beginHyperlink(url, {});
+            render(label, &run.styles.link, run.styles.boldOverride);
+            if (clickable)
+                _output.endHyperlink();
+        }
+
+        /// @brief Plain text from @p pos up to the next character that may start a construct.
+        /// @return The position after the text.
+        auto renderPlainText(Run const& run, std::size_t pos) -> std::size_t
+        {
+            auto const end =
+                std::min(run.text.find_first_of(InlineSpecialCharacters, pos + 1), run.text.size());
+            auto const span = run.text.substr(pos, end - pos);
+            if (run.styles.base)
+                _output.writeText(span, *run.styles.base);
+            else
+                _output.writeRaw(span);
+            return end;
+        }
+
+        /// @brief The style of text that degrades to plain text, such as an image's alt text.
+        [[nodiscard]] static auto plainStyle(Run const& run) -> Style
+        {
+            return run.styles.base ? *run.styles.base : Style {};
+        }
+
+        TerminalOutput& _output;
+        MarkdownTheme const& _theme;
+    };
+
+    /// @brief Row index a cell-style callback receives for a table's header row.
+    constexpr auto HeaderRowIndex = std::numeric_limits<std::size_t>::max();
+
+    /// @brief Whether table cells word-wrap to their column width.
+    enum class CellWrapping : std::uint8_t
+    {
+        Off, ///< Each row is one physical line.
+        On,  ///< A cell wider than its column wraps onto further physical lines.
+    };
+
+    /// @brief The space either side of a cell's content.
+    struct CellPadding
+    {
+        int left = 0;  ///< Columns before the content.
+        int right = 0; ///< Columns after the content.
+    };
+
+    /// @brief How @p alignment distributes @p padding columns around a cell's content.
+    [[nodiscard]] auto splitPadding(TableAlignment alignment, int padding) noexcept -> CellPadding
+    {
+        switch (alignment)
+        {
+            case TableAlignment::Left: return { .left = 0, .right = padding };
+            case TableAlignment::Right: return { .left = padding, .right = 0 };
+            case TableAlignment::Center: return { .left = padding / 2, .right = padding - (padding / 2) };
+        }
+        return { .left = 0, .right = padding };
+    }
+
+    /// @brief A cell's text as it fits its column, and its display width.
+    struct FittedCell
+    {
+        std::string text; ///< The text, truncated with an ellipsis if it was wider than the column.
+        int width;        ///< Its display width.
+    };
+
+    /// @brief Fits @p rawText into @p columnWidth, truncating as a last-resort guard.
+    [[nodiscard]] auto fitCellText(std::string_view rawText, int columnWidth) -> FittedCell
+    {
+        auto const renderedWidth = inlineDisplayWidth(rawText);
+        if (renderedWidth <= columnWidth)
+            return { .text = std::string(rawText), .width = renderedWidth };
+        auto text = truncateToDisplayWidth(rawText, columnWidth);
+        auto const width = inlineDisplayWidth(text);
+        return { .text = std::move(text), .width = width };
+    }
+
+    /// @brief The text of cell @p column of a row, or empty when the row is shorter.
+    [[nodiscard]] auto cellAt(std::span<std::string const> cells, std::size_t column) -> std::string_view
+    {
+        return column < cells.size() ? std::string_view { cells[column] } : std::string_view {};
+    }
+
+    /// @brief The alignment of @p column, Left when the separator row did not give one.
+    [[nodiscard]] auto alignmentOf(ParsedTable const& table, std::size_t column) -> TableAlignment
+    {
+        return column < table.alignments.size() ? table.alignments[column] : TableAlignment::Left;
+    }
+
+    /// @brief A run of @p count spaces.
+    [[nodiscard]] auto spaces(int count) -> std::string
+    {
+        // Not `return { count, ' ' }`: braces would pick std::string's initializer-list constructor.
+        auto run = std::string {};
+        run.resize(static_cast<std::size_t>(count), ' ');
+        return run;
+    }
+
+    /// @brief Shrinks the last of a compact table's columns so the table fits @p availableWidth.
+    ///
+    /// Only the last column gives way, and never below three columns; the others keep their width.
+    /// A compact table's overhead is its two-column indent and a two-column gap between columns.
+    /// @param widths The column widths, one per column; the last is modified in place.
+    /// @param availableWidth The width the table may take.
+    void shrinkLastColumnToFit(std::span<int> widths, int availableWidth)
+    {
+        if (widths.size() < 2)
+            return;
+        auto const overhead = 2 + (2 * (static_cast<int>(widths.size()) - 1));
+        auto const fixedTotal = std::accumulate(widths.begin(), std::prev(widths.end()), 0);
+        auto const available = availableWidth - overhead - fixedTotal;
+        if (available >= 3 && available < widths.back())
+            widths.back() = available;
+    }
+
+    /// @brief Word-wraps each cell of a row to its column's width.
+    /// @param cells The row's cells; a missing trailing cell is empty.
+    /// @param widths The column widths, one per column.
+    /// @return The row's physical lines, at least one, each with one text per column.
+    [[nodiscard]] auto wrapRow(std::span<std::string const> cells, std::span<int const> widths)
+        -> std::vector<std::vector<std::string>>
+    {
+        auto wrappedCells = std::vector<std::vector<std::string>> {};
+        wrappedCells.reserve(widths.size());
+        auto lineCount = std::size_t { 1 };
+        for (auto const column: std::views::iota(std::size_t { 0 }, widths.size()))
+        {
+            wrappedCells.push_back(wrapText(cellAt(cells, column), widths[column]));
+            lineCount = std::max(lineCount, wrappedCells.back().size());
+        }
+
+        auto lines =
+            std::vector<std::vector<std::string>>(lineCount, std::vector<std::string>(widths.size()));
+        for (auto const column: std::views::iota(std::size_t { 0 }, wrappedCells.size()))
+            for (auto const line: std::views::iota(std::size_t { 0 }, wrappedCells[column].size()))
+                lines[line][column] = std::move(wrappedCells[column][line]);
+        return lines;
+    }
+
+    /// @brief What a compact table renders with besides the table: the output and its styling.
+    struct CompactTableContext
+    {
+        TerminalOutput& output;       ///< Where the table is written.
+        MarkdownTheme const& theme;   ///< Header, cell and border styles.
+        CellStyleFn const& cellStyle; ///< Per-cell style override, or empty.
+        int indent;                   ///< Left margin of every line, in cells.
+        CellWrapping wrapping;        ///< Whether cells wrap to their column width.
+    };
+
+    /// @brief Renders a table in the compact layout: an indented header, optionally emphasized and
+    ///        underlined, then the rows, with columns separated by a gap and no borders.
+    class CompactTableWriter
+    {
+      public:
+        /// @brief Constructs a writer for @p table with the given column widths.
+        /// @param context The output and styling; its references must outlive the writer.
+        /// @param table The table; must outlive the writer.
+        /// @param widths The column widths, one per column.
+        CompactTableWriter(CompactTableContext context, ParsedTable const& table, std::vector<int> widths):
+            _context(context), _table(table), _widths(std::move(widths))
+        {
+        }
+
+        /// @brief Renders the table.
+        /// @param header Whether the header is emphasized and underlined.
+        void render(CompactHeader header)
+        {
+            if (!_table.headers.empty())
+            {
+                auto const& headerStyle = header == CompactHeader::Emphasized ? _context.theme.tableHeader
+                                                                              : _context.theme.tableCell;
+                renderRow(_table.headers, headerStyle, HeaderRowIndex);
+            }
+            if (header == CompactHeader::Emphasized)
+                renderUnderline();
+            for (auto const rowIndex: std::views::iota(std::size_t { 0 }, _table.rows.size()))
+                renderRow(_table.rows[rowIndex], _context.theme.tableCell, rowIndex);
+        }
+
+      private:
+        /// @brief The indent before every line and between the columns of a row.
+        static constexpr auto Gap = std::string_view { "  " };
+
+        /// @brief Renders one row, as several physical lines when its cells wrap.
+        void renderRow(std::span<std::string const> cells, Style const& rowStyle, std::size_t rowIndex)
+        {
+            if (_context.wrapping == CellWrapping::Off)
+            {
+                renderLine(cells, rowStyle, rowIndex);
+                return;
+            }
+            for (auto const& line: wrapRow(cells, _widths))
+                renderLine(line, rowStyle, rowIndex);
+        }
+
+        /// @brief Renders one physical line of a row.
+        void renderLine(std::span<std::string const> cells, Style const& rowStyle, std::size_t rowIndex)
+        {
+            writeLineStart();
+            for (auto const column: std::views::iota(std::size_t { 0 }, _table.columnCount))
+            {
+                if (column > 0)
+                    _context.output.writeRaw(Gap);
+                renderCell(cellAt(cells, column), column, rowStyle, rowIndex);
+            }
+            _context.output.writeRaw("\n");
+        }
+
+        /// @brief Renders one cell, aligned within its column, in the callback's style if it gives
+        ///        one and in @p rowStyle otherwise.
+        void renderCell(std::string_view rawText,
+                        std::size_t column,
+                        Style const& rowStyle,
+                        std::size_t rowIndex)
+        {
+            auto const fitted = fitCellText(rawText, _widths[column]);
+            auto const padding =
+                splitPadding(alignmentOf(_table, column), std::max(0, _widths[column] - fitted.width));
+            _context.output.writeRaw(spaces(padding.left));
+            auto const customStyle =
+                _context.cellStyle ? _context.cellStyle(rowIndex, column, rawText) : std::nullopt;
+            InlineRenderer { _context.output, _context.theme }.render(
+                fitted.text, customStyle ? &*customStyle : &rowStyle, nullptr);
+            _context.output.writeRaw(spaces(padding.right));
+        }
+
+        /// @brief Renders the dashes under the header, one run per column.
+        void renderUnderline()
+        {
+            writeLineStart();
+            for (auto const column: std::views::iota(std::size_t { 0 }, _table.columnCount))
+            {
+                if (column > 0)
+                    _context.output.writeRaw(Gap);
+                _context.output.writeText(std::string(static_cast<std::size_t>(_widths[column]), '-'),
+                                          _context.theme.tableBorder);
+            }
+            _context.output.writeRaw("\n");
+        }
+
+        /// @brief Writes the renderer's indent, if any, and the table's own.
+        void writeLineStart()
+        {
+            if (_context.indent > 0)
+                _context.output.writeRaw(spaces(_context.indent));
+            _context.output.writeRaw(Gap);
+        }
+
+        CompactTableContext _context;
+        ParsedTable const& _table;
+        std::vector<int> _widths;
+    };
+
+} // namespace
+
 void MarkdownRenderer::renderInline(std::string_view text, Style const* baseStyle, Style const* boldStyle)
 {
-    auto effectiveBold = boldStyle ? *boldStyle : _theme.bold;
-    auto effectiveItalic = _theme.italic;
-    auto effectiveCode = _theme.codeInline;
-    auto effectiveLink = _theme.link;
-
-    // Inherit underline from base style so decorations aren't interrupted by inline emphasis.
-    if (baseStyle && baseStyle->underline)
-    {
-        effectiveBold.underline = true;
-        effectiveItalic.underline = true;
-        effectiveCode.underline = true;
-        effectiveLink.underline = true;
-    }
-
-    auto pos = std::size_t { 0 };
-    while (pos < text.size())
-    {
-        // Inline code: `...` or ``...`` (CommonMark multi-backtick)
-        if (text[pos] == '`')
-        {
-            if (auto const span = findInlineCodeEnd(text, pos))
-            {
-                _output.writeText(span->content, effectiveCode);
-                pos = span->endPos;
-                continue;
-            }
-        }
-
-        // Bold: **...**
-        if (pos + 1 < text.size() && text[pos] == '*' && text[pos + 1] == '*')
-        {
-            auto const endBold = text.find("**", pos + 2);
-            if (endBold != std::string_view::npos)
-            {
-                _output.writeText(text.substr(pos + 2, endBold - pos - 2), effectiveBold);
-                pos = endBold + 2;
-                continue;
-            }
-        }
-
-        // Italic: *...*
-        if (text[pos] == '*')
-        {
-            auto const endItalic = text.find('*', pos + 1);
-            if (endItalic != std::string_view::npos)
-            {
-                _output.writeText(text.substr(pos + 1, endItalic - pos - 1), effectiveItalic);
-                pos = endItalic + 1;
-                continue;
-            }
-        }
-
-        // Bold: __...__
-        if (pos + 1 < text.size() && text[pos] == '_' && text[pos + 1] == '_')
-        {
-            auto const endBold = text.find("__", pos + 2);
-            if (endBold != std::string_view::npos)
-            {
-                _output.writeText(text.substr(pos + 2, endBold - pos - 2), effectiveBold);
-                pos = endBold + 2;
-                continue;
-            }
-        }
-
-        // Inline HTML anchors and images, then CommonMark autolinks.
-        if (text[pos] == '<')
-        {
-            if (auto const tag = parseHtmlTag(text, pos); tag && !tag->isClosing)
-            {
-                if (tag->name == "a")
-                {
-                    auto const href = htmlAttr(tag->attrs, "href");
-                    auto const close = findCaseInsensitive(text.substr(tag->endPos), "</a>");
-                    if (href && close != std::string_view::npos)
-                    {
-                        auto const label = text.substr(tag->endPos, close);
-                        auto const clickable = isAbsoluteUrl(*href);
-                        if (clickable)
-                            _output.beginHyperlink(*href, {});
-                        renderInline(label, &effectiveLink, boldStyle);
-                        if (clickable)
-                            _output.endHyperlink();
-                        pos = tag->endPos + close + 4;
-                        continue;
-                    }
-                }
-                else if (tag->name == "img")
-                {
-                    // Inline images degrade to alt text; block placement happens
-                    // in renderLine()/renderHtmlContent().
-                    _output.writeText(htmlAttr(tag->attrs, "alt").value_or(std::string_view {}),
-                                      baseStyle ? *baseStyle : Style {});
-                    pos = tag->endPos;
-                    continue;
-                }
-            }
-
-            // Autolink: <https://example.com> or <user@example.com>. The
-            // no-whitespace/no-quote rule keeps HTML tags out of this branch.
-            if (auto const close = text.find('>', pos + 1); close != std::string_view::npos)
-            {
-                if (auto const inner = text.substr(pos + 1, close - pos - 1); isAutolinkTarget(inner))
-                {
-                    auto const url =
-                        isAbsoluteUrl(inner) ? std::string(inner) : std::format("mailto:{}", inner);
-                    _output.writeHyperlink(inner, url, effectiveLink);
-                    pos = close + 1;
-                    continue;
-                }
-            }
-        }
-
-        // Link [text](url) or image ![alt](src).
-        if (text[pos] == '[' || text[pos] == '!')
-        {
-            if (auto const span = findLinkSpan(text, pos))
-            {
-                if (span->isImage)
-                {
-                    // An image sharing a line with other content degrades to alt text;
-                    // block placement happens in renderLine()/renderHtmlContent().
-                    _output.writeText(span->label, baseStyle ? *baseStyle : Style {});
-                }
-                else if (isAbsoluteUrl(span->url))
-                {
-                    // Only absolute URIs are clickable; relative paths and
-                    // fragments would produce broken links in a terminal.
-                    // Recursing over the label renders the README badge idiom
-                    // [![alt](badge.svg)](target) as its alt text, hyperlinked.
-                    _output.beginHyperlink(span->url, {});
-                    renderInline(span->label, &effectiveLink, boldStyle);
-                    _output.endHyperlink();
-                }
-                else
-                {
-                    renderInline(span->label, &effectiveLink, boldStyle);
-                }
-                pos = span->endPos;
-                continue;
-            }
-        }
-
-        // Regular character — find the next special character
-        auto const nextSpecial = text.find_first_of("`*_[!<", pos + 1);
-        auto const end = (nextSpecial != std::string_view::npos) ? nextSpecial : text.size();
-        auto const span = text.substr(pos, end - pos);
-        if (baseStyle)
-            _output.writeText(span, *baseStyle);
-        else
-            _output.writeRaw(span);
-        pos = end;
-    }
+    InlineRenderer { _output, _theme }.render(text, baseStyle, boldStyle);
 }
 
 void MarkdownRenderer::processStreamBuffer()
@@ -958,12 +1291,12 @@ void MarkdownRenderer::renderTable(ParsedTable const& table)
 {
     if (_tableRenderStyle == TableRenderStyle::Compact)
     {
-        renderTableCompact(table, /*showHeader=*/true);
+        renderTableCompact(table, CompactHeader::Emphasized);
         return;
     }
     if (_tableRenderStyle == TableRenderStyle::Plain)
     {
-        renderTableCompact(table, /*showHeader=*/false);
+        renderTableCompact(table, CompactHeader::Plain);
         return;
     }
 
@@ -1084,131 +1417,20 @@ void MarkdownRenderer::renderTable(ParsedTable const& table)
     renderHLine(border.bottomLeft, border.bottomT, border.bottomRight);
 }
 
-void MarkdownRenderer::renderTableCompact(ParsedTable const& table, bool showHeader)
+void MarkdownRenderer::renderTableCompact(ParsedTable const& table, CompactHeader header)
 {
     auto widths = computeColumnWidths(table);
+    if (_maxWidth > 0)
+        shrinkLastColumnToFit(widths, effectiveWidth());
 
-    if (_maxWidth > 0 && table.columnCount >= 2)
-    {
-        // Compact overhead: 2 (indent) + 2*(N-1) (gaps).
-        auto const overhead = 2 + (2 * (static_cast<int>(table.columnCount) - 1));
-        auto fixedTotal = 0;
-        for (auto const col: std::views::iota(std::size_t { 0 }, table.columnCount - 1))
-            fixedTotal += widths[col];
-
-        // Shrink only the last column to fit the terminal width; minimum 3 chars.
-        auto const lastCol = static_cast<int>(table.columnCount) - 1;
-        auto const available = effectiveWidth() - overhead - fixedTotal;
-        if (available >= 3 && available < widths[static_cast<std::size_t>(lastCol)])
-            widths[static_cast<std::size_t>(lastCol)] = available;
-    }
-
-    constexpr auto Indent = "  ";
-    constexpr auto Gap = "  ";
-
-    // Helper: render a single physical line of a (possibly wrapped) row.
-    auto renderPhysicalLine = [&](std::vector<std::string> const& cellTexts,
-                                  Style const& cellStyle,
-                                  std::size_t rowIdx) {
-        writeIndent();
-        _output.writeRaw(Indent);
-        for (auto const col: std::views::iota(std::size_t { 0 }, table.columnCount))
-        {
-            auto const& rawText = (col < cellTexts.size()) ? cellTexts[col] : std::string {};
-            auto const alignment =
-                (col < table.alignments.size()) ? table.alignments[col] : TableAlignment::Left;
-            auto const renderedWidth = inlineDisplayWidth(rawText);
-
-            // Truncate as last-resort guard.
-            auto const text =
-                (renderedWidth > widths[col]) ? truncateToDisplayWidth(rawText, widths[col]) : rawText;
-            auto const finalWidth = (renderedWidth > widths[col]) ? inlineDisplayWidth(text) : renderedWidth;
-            auto const padding = std::max(0, widths[col] - finalWidth);
-
-            auto leftPad = 0;
-            auto rightPad = 0;
-            switch (alignment)
-            {
-                case TableAlignment::Left: rightPad = padding; break;
-                case TableAlignment::Right: leftPad = padding; break;
-                case TableAlignment::Center:
-                    leftPad = padding / 2;
-                    rightPad = padding - leftPad;
-                    break;
-            }
-
-            _output.writeRaw(std::string(static_cast<std::size_t>(leftPad), ' '));
-
-            // Determine cell style: callback overrides default.
-            auto const customStyle = _cellStyleFn ? _cellStyleFn(rowIdx, col, rawText) : std::nullopt;
-            auto const& effectiveStyle = customStyle ? *customStyle : cellStyle;
-
-            renderInline(text, &effectiveStyle);
-            _output.writeRaw(std::string(static_cast<std::size_t>(rightPad), ' '));
-            if (col + 1 < table.columnCount)
-                _output.writeRaw(Gap);
-        }
-        _output.writeRaw("\n");
+    auto const context = CompactTableContext {
+        .output = _output,
+        .theme = _theme,
+        .cellStyle = _cellStyleFn,
+        .indent = _indent,
+        .wrapping = _maxWidth > 0 ? CellWrapping::On : CellWrapping::Off,
     };
-
-    // Helper: wrap cells and render potentially multi-line row.
-    auto renderRow = [&](std::vector<std::string> const& cells, Style const& cellStyle, std::size_t rowIdx) {
-        if (_maxWidth <= 0)
-        {
-            renderPhysicalLine(cells, cellStyle, rowIdx);
-            return;
-        }
-
-        // Wrap each cell and find the maximum number of physical lines.
-        auto wrappedCells = std::vector<std::vector<std::string>> {};
-        wrappedCells.reserve(table.columnCount);
-        auto maxLines = std::size_t { 1 };
-
-        for (auto const col: std::views::iota(std::size_t { 0 }, table.columnCount))
-        {
-            auto const& text = (col < cells.size()) ? cells[col] : std::string {};
-            auto wrapped = wrapText(text, widths[col]);
-            maxLines = std::max(maxLines, wrapped.size());
-            wrappedCells.push_back(std::move(wrapped));
-        }
-
-        for (auto const line: std::views::iota(std::size_t { 0 }, maxLines))
-        {
-            auto lineTexts = std::vector<std::string>(table.columnCount);
-            for (auto const col: std::views::iota(std::size_t { 0 }, table.columnCount))
-            {
-                if (col < wrappedCells.size() && line < wrappedCells[col].size())
-                    lineTexts[col] = wrappedCells[col][line];
-            }
-            renderPhysicalLine(lineTexts, cellStyle, rowIdx);
-        }
-    };
-
-    // Header row.
-    if (!table.headers.empty())
-    {
-        auto const headerStyle = showHeader ? _theme.tableHeader : _theme.tableCell;
-        renderRow(table.headers, headerStyle, std::numeric_limits<std::size_t>::max());
-    }
-
-    // Underline separator.
-    if (showHeader)
-    {
-        writeIndent();
-        _output.writeRaw(Indent);
-        for (auto const col: std::views::iota(std::size_t { 0 }, table.columnCount))
-        {
-            auto const underline = std::string(static_cast<std::size_t>(widths[col]), '-');
-            _output.writeText(underline, _theme.tableBorder);
-            if (col + 1 < table.columnCount)
-                _output.writeRaw(Gap);
-        }
-        _output.writeRaw("\n");
-    }
-
-    // Data rows.
-    for (auto const rowIdx: std::views::iota(std::size_t { 0 }, table.rows.size()))
-        renderRow(table.rows[rowIdx], _theme.tableCell, rowIdx);
+    CompactTableWriter { context, table, std::move(widths) }.render(header);
 }
 
 void MarkdownRenderer::renderHeading(int level, std::string_view text)

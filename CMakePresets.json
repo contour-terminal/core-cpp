@@ -187,6 +187,16 @@
       }
     },
     {
+      "name": "cl-debug-asan",
+      "displayName": "MSVC, Debug, AddressSanitizer",
+      "inherits": "cl-debug",
+      "cacheVariables": {
+        "CORE_CPP_SANITIZERS": "address",
+        "CMAKE_CXX_FLAGS_DEBUG": "/Ob0 /Od",
+        "CMAKE_C_FLAGS_DEBUG": "/Ob0 /Od"
+      }
+    },
+    {
       "name": "cl-release",
       "displayName": "MSVC, Release",
       "inherits": "windows",
@@ -359,6 +369,11 @@
       "inherits": "windows"
     },
     {
+      "name": "cl-debug-asan",
+      "configurePreset": "cl-debug-asan",
+      "inherits": "windows"
+    },
+    {
       "name": "cl-release",
       "configurePreset": "cl-release",
       "inherits": "windows"
@@ -509,6 +524,11 @@
     {
       "name": "cl-debug",
       "configurePreset": "cl-debug",
+      "inherits": "windows"
+    },
+    {
+      "name": "cl-debug-asan",
+      "configurePreset": "cl-debug-asan",
       "inherits": "windows"
     },
     {
@@ -785,6 +805,24 @@
         {
           "type": "test",
           "name": "cl-debug"
+        }
+      ]
+    },
+    {
+      "name": "ci-cl-debug-asan",
+      "displayName": "CI: MSVC, Debug, AddressSanitizer",
+      "steps": [
+        {
+          "type": "configure",
+          "name": "cl-debug-asan"
+        },
+        {
+          "type": "build",
+          "name": "cl-debug-asan"
+        },
+        {
+          "type": "test",
+          "name": "cl-debug-asan"
         }
       ]
     },
