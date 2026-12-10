@@ -223,4 +223,7 @@ if(NOT CORE_CPP_SANITIZERS AND NOT WIN32)
     # What a relation holds while it walks, counted the same way.
     core_cpp_add_test(fs NAME fs-relation-memory
         SOURCES RelationMemory_test.cpp DescriptorTestSupport.hpp ../testing/ReplacedGlobalAllocation.cpp)
+    # No block a secret write frees holds the secret: each released block is read for it.
+    core_cpp_add_test(fs NAME fs-secret-memory
+        SOURCES SecretWriteMemory_test.cpp DescriptorTestSupport.hpp ../testing/ReplacedGlobalAllocation.cpp)
 endif()

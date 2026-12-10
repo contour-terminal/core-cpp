@@ -198,7 +198,8 @@ others in notes.
 | `src/core/fs/PathPolicy_test.cpp` | origin: core-cpp | - | - | 0.24.0 (P13): `isRootedLinkTarget` over both policies |
 | `src/core/fs/RelationMemory_test.cpp` | origin: core-cpp | - | - | 0.24.0 (P13): what one relation holds while it walks, counted |
 | `src/core/fs/Relation_test.cpp` | origin: core-cpp | - | - | 0.24.0 (P13): the native relation under a rename race, every OS |
-| `src/core/fs/SecretWrite_test.cpp` | origin: core-cpp | - | - | #107: `writeSecret` and `appendSecret` wipe their copy written, refused, stopped and abandoned, and refuse where not overridden |
+| `src/core/fs/SecretWrite_test.cpp` | origin: core-cpp | - | - | #107: `writeSecret` and `appendSecret` wipe their copy written, refused, stopped before and after the hop, and abandoned; a refusing outside implementation wipes too |
+| `src/core/fs/SecretWriteMemory_test.cpp` | origin: core-cpp | - | - | #107: no heap block freed during a secret write holds the key, with the default wipe; the global allocation functions replaced |
 | `src/core/fs/Rights.cpp` | origin: core-cpp | - | - | 0.24.0 (P13): the rights table and `checkOpenRights`, after wasmtime's descriptor permissions |
 | `src/core/fs/Rights.hpp` | origin: core-cpp | - | - | 0.24.0 (P13) |
 | `src/core/fs/bsd/AccessFacts.cpp` | origin: core-cpp | - | - | 0.24.0 (P13): FreeBSD's access reader, NFSv4 ACLs |
