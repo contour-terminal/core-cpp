@@ -3,6 +3,7 @@
 #include <core/net/Sockets.hpp>
 #include <core/net/detail/SocketEndpoint.hpp>
 #include <core/net/detail/SocketErrors.hpp>
+#include <core/net/detail/TcpSocketPrimitives.hpp>
 #include <core/net/posix/FdUtils.hpp>
 #include <core/net/posix/PosixListener.hpp>
 #include <core/net/posix/PosixSocket.hpp>
@@ -56,7 +57,7 @@ std::expected<std::unique_ptr<IListener>, NetError> listen(EventLoop& loop, List
     return PosixListener::bind(loop,
                                options.host,
                                options.port,
-                               options.backlog.argumentFor(ListenBacklogDialect::Posix),
+                               listenArgumentOf(options, detail::nativeListenBacklogDialect()),
                                options.sharing,
                                options.buffers)
         .transform(
@@ -66,7 +67,7 @@ std::expected<std::unique_ptr<IListener>, NetError> listen(EventLoop& loop, List
 std::expected<std::unique_ptr<IListener>, NetError> listen(EventLoop& loop,
                                                            std::string_view host,
                                                            std::uint16_t port,
-                                                           ListenBacklog backlog)
+                                                           int backlog)
 {
     return listen(loop, ListenOptions { .host = host, .port = port, .backlog = backlog });
 }

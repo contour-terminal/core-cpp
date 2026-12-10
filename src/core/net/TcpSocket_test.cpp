@@ -279,9 +279,9 @@ struct PendingTarget
     std::optional<ResolvedEndpoint> endpoint;   ///< Where a connect stays outstanding; unset if nowhere.
 };
 
-/// Fills a backlog-1 listener with bounded dials until one runs out of time, which is the proof the
-/// next connect to it stays outstanding. Bounded per dial, so the arrangement cannot become the hang
-/// it is arranging; a stack that over-accepts leaves @c PendingTarget::endpoint unset.
+/// Fills a listener asked for a queue of one with bounded dials until one runs out of time, which is the
+/// proof the next connect to it stays outstanding. Bounded per dial, so the arrangement cannot become the
+/// hang it is arranging; a stack that over-accepts leaves @c PendingTarget::endpoint unset.
 Task<void> arrangePendingTarget(EventLoop* loop, PendingTarget* out)
 {
     auto socket = core::net::openTcpSocket(*loop, AddressFamily::Ipv4);
@@ -293,7 +293,10 @@ Task<void> arrangePendingTarget(EventLoop* loop, PendingTarget* out)
     out->listener = std::move(*listener);
     auto const port = out->listener->boundPort();
 
-    constexpr auto Fill = 32;
+    // Past Windows' 200: `ITcpSocket::listen` spells a depth as `SOMAXCONN_HINT` there, and Windows
+    // raises any hint to 200, so a listener asked for one still holds 200. Each dial the queue has
+    // room for completes at once; only the one that finds it full waits out its bound.
+    constexpr auto Fill = 256;
     auto resolver = core::net::InlineAddressResolver {};
     for ([[maybe_unused]] auto const attempt: std::views::iota(0, Fill))
     {

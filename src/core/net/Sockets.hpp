@@ -24,6 +24,7 @@
 #include <cstdint>
 #include <expected>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -47,10 +48,9 @@ struct ListenOptions
     /// @c IListener::boundPort then reports.
     std::uint16_t port = 0;
 
-    /// The `::listen` backlog: @c ListenBacklog::depth for a queue that many connections deep on
-    /// every platform (`SOMAXCONN_HINT` on Windows), or an `int` passed to `::listen` as it is.
-    /// The default is 128 passed as it is, as it was when this field was an `int`.
-    ListenBacklog backlog = ListenBacklog::verbatim(128);
+    /// The `::listen` backlog, passed as it is on every platform -- unless @c queueDepth is set,
+    /// which then decides the argument and this is ignored.
+    int backlog = 128;
 
     /// Whether other listeners may bind the same address and port at the same time.
     ///
@@ -75,7 +75,33 @@ struct ListenOptions
     /// the kernel's value. They are asked of the listening socket before it listens, and what it
     /// accepts inherits them. See @c SocketBufferSizes for what a size does and does not promise.
     SocketBufferSizes buffers {};
+
+    /// The accept queue's depth, asked of every platform in its own spelling; unset passes
+    /// @c backlog as it is, as before this field existed.
+    ///
+    /// Set, it is spelled by @c listenArgumentForDepth: the plain value on POSIX, where the kernel
+    /// lowers it to `somaxconn`, and `SOMAXCONN_HINT(depth)` on Windows, which clamps it to
+    /// [200, 65535]. A plain backlog on Windows is not a depth Windows promises: fastcached
+    /// measured a 300-connect loopback burst overflowing a backlog of 128 (the slowest connect
+    /// took 1,036 ms, its SYN retransmitted), and `SOMAXCONN` still overflowing, where
+    /// `SOMAXCONN_HINT(4096)` held 600 at once under 25 ms (core-cpp#74). An `int`, as a
+    /// configured depth usually is; zero or less asks for the platform's lowest.
+    ///
+    /// A separate field rather than a new type for @c backlog, so that every consumer that reads
+    /// or compares @c backlog as the `int` it always was compiles unchanged.
+    std::optional<int> queueDepth {};
 };
+
+/// @param options What a listen asks for.
+/// @param dialect How the platform's `::listen` reads its argument.
+/// @return The argument to pass `::listen`: @c ListenOptions::queueDepth spelled for @p dialect
+///         when it is set, and @c ListenOptions::backlog as it is when it is not.
+[[nodiscard]] constexpr int listenArgumentOf(ListenOptions const& options,
+                                             ListenBacklogDialect dialect) noexcept
+{
+    return options.queueDepth.has_value() ? listenArgumentForDepth(*options.queueDepth, dialect)
+                                          : options.backlog;
+}
 
 /// Binds a TCP listener as @p options asks, driven by @p loop's backend.
 /// @param loop The loop whose backend drives accept readiness (not owned).
@@ -91,13 +117,12 @@ struct ListenOptions
 /// @param loop The loop whose backend drives accept readiness (not owned).
 /// @param host The bind address ("127.0.0.1", "0.0.0.0", "::").
 /// @param port The bind port; 0 requests an OS-assigned ephemeral port.
-/// @param backlog The listen backlog, as @c ListenOptions::backlog takes it.
+/// @param backlog The listen backlog.
 /// @return The bound listener, or a @c NetError on failure.
-[[nodiscard]] CORE_NET_API std::expected<std::unique_ptr<IListener>, NetError> listen(
-    EventLoop& loop,
-    std::string_view host,
-    std::uint16_t port,
-    ListenBacklog backlog = ListenBacklog::verbatim(128));
+[[nodiscard]] CORE_NET_API std::expected<std::unique_ptr<IListener>, NetError> listen(EventLoop& loop,
+                                                                                      std::string_view host,
+                                                                                      std::uint16_t port,
+                                                                                      int backlog = 128);
 
 /// Adopts an already-bound, already-listening handle as an @c IListener driven by @p loop.
 ///
@@ -179,7 +204,9 @@ struct ListenOptions
 /// @param loop The loop whose reactor drives accept readiness (not owned).
 /// @param path The socket file path, in UTF-8: Windows' AF_UNIX reads `sun_path` as UTF-8, so the
 ///        listener names its file and its parent directory that way too.
-/// @param backlog The listen backlog.
+/// @param backlog The listen backlog, passed as it is on every platform. Never spelled as a
+///        depth: `SOMAXCONN_HINT` is documented for Winsock's TCP provider, and nothing says
+///        Windows' AF_UNIX provider reads a negative backlog as a hint rather than refusing it.
 /// On Windows the listener is an @c IocpListener handing out @c IocpSocket, as @c listen's is,
 /// and a loop whose backend lends no completion port is refused with
 /// @c NetErrorCode::Unsupported (since 0.5.0).

@@ -5,7 +5,9 @@
 #include <core/net/IConnector.hpp>
 #include <core/net/IListener.hpp>
 #include <core/net/ISocket.hpp>
+#include <core/net/ITcpSocket.hpp>
 #include <core/net/IoBackend.hpp>
+#include <core/net/IpSocketAddress.hpp>
 #include <core/net/ListenBacklog.hpp>
 #include <core/net/Sockets.hpp>
 #include <core/net/testing/RawSockets.hpp>
@@ -14,32 +16,34 @@
 
 #include <algorithm>
 #include <chrono>
-#include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <memory>
 #include <optional>
 #include <ranges>
+#include <utility>
 #include <vector>
 
 using core::async::Task;
 using core::net::EventLoop;
 using core::net::listenArgumentForDepth;
-using core::net::ListenBacklog;
+using core::net::listenArgumentOf;
 using core::net::ListenBacklogDialect;
+using core::net::ListenOptions;
 
 namespace
 {
 
 constexpr auto IntMax = std::numeric_limits<int>::max();
+constexpr auto IntMin = std::numeric_limits<int>::min();
 
 // The mapping is pure and constexpr, so the rows are held at compile time as well as run time.
 static_assert(listenArgumentForDepth(4096, ListenBacklogDialect::Posix) == 4096);
 static_assert(listenArgumentForDepth(4096, ListenBacklogDialect::Windows) == -4096);
-static_assert(ListenBacklog::depth(4096).argumentFor(ListenBacklogDialect::Windows) == -4096);
+static_assert(listenArgumentOf(ListenOptions { .queueDepth = 4096 }, ListenBacklogDialect::Windows) == -4096);
 
 /// The burst core-cpp#74 measured: 300 connects to one loopback listener at once.
-constexpr auto MeasuredBurst = std::uint32_t { 300 };
+constexpr auto MeasuredBurst = 300;
 
 /// What a burst of dials left behind: the sockets that connected, kept open so their entries stay
 /// in the queue, and the first dial that did not.
@@ -52,10 +56,10 @@ struct Burst
 /// Dials @p port @p count times and accepts nothing, so every completed dial is an entry in the
 /// listener's accept queue. Each dial is bounded: one the queue has no room for retransmits its SYN
 /// for a second or more, and a bound of half that ends the burst as a failure rather than a hang.
-Task<void> dialBurst(EventLoop* loop, std::uint16_t port, std::uint32_t count, Burst* out)
+Task<void> dialBurst(EventLoop* loop, std::uint16_t port, int count, Burst* out)
 {
     auto resolver = core::net::InlineAddressResolver {};
-    for ([[maybe_unused]] auto const attempt: std::views::iota(std::uint32_t { 0 }, count))
+    for ([[maybe_unused]] auto const attempt: std::views::iota(0, count))
     {
         auto dialled = co_await core::net::connect(
             loop,
@@ -73,9 +77,9 @@ Task<void> dialBurst(EventLoop* loop, std::uint16_t port, std::uint32_t count, B
 }
 
 /// Accepts @p count connections from @p listener, counting them into @p accepted.
-Task<void> acceptAll(core::net::IListener* listener, std::uint32_t count, std::uint32_t* accepted)
+Task<void> acceptAll(core::net::IListener* listener, int count, int* accepted)
 {
-    for ([[maybe_unused]] auto const attempt: std::views::iota(std::uint32_t { 0 }, count))
+    for ([[maybe_unused]] auto const attempt: std::views::iota(0, count))
     {
         auto socket = co_await listener->accept();
         if (!socket.has_value())
@@ -86,62 +90,78 @@ Task<void> acceptAll(core::net::IListener* listener, std::uint32_t count, std::u
 
 } // namespace
 
-TEST_CASE("ListenBacklog::depth is the plain value on POSIX and SOMAXCONN_HINT on Windows",
+TEST_CASE("listenArgumentForDepth is the plain value on POSIX and SOMAXCONN_HINT on Windows",
           "[net][listen-backlog]")
 {
-    for (auto const depth:
-         { std::uint32_t { 1 }, std::uint32_t { 128 }, std::uint32_t { 300 }, std::uint32_t { 4096 } })
+    for (auto const depth: { 200, 300, 4096, 65535 })
     {
         INFO("depth " << depth);
-        auto const backlog = ListenBacklog::depth(depth);
-        CHECK(backlog.argumentFor(ListenBacklogDialect::Posix) == static_cast<int>(depth));
+        CHECK(listenArgumentForDepth(depth, ListenBacklogDialect::Posix) == depth);
         // SOMAXCONN_HINT(b) is -(b): the spelling fastcached wrote by hand as -4096.
-        CHECK(backlog.argumentFor(ListenBacklogDialect::Windows) == -static_cast<int>(depth));
+        CHECK(listenArgumentForDepth(depth, ListenBacklogDialect::Windows) == -depth);
     }
 }
 
-TEST_CASE("ListenBacklog::depth is bounded into each dialect's argument", "[net][listen-backlog]")
+TEST_CASE("listenArgumentForDepth bounds a depth to what each platform gives", "[net][listen-backlog]")
 {
-    // A queue asked to be empty is a mistake, not a request; it asks for one connection.
-    CHECK(listenArgumentForDepth(0, ListenBacklogDialect::Posix) == 1);
-    CHECK(listenArgumentForDepth(0, ListenBacklogDialect::Windows) == -1);
+    // Zero or less asks for the platform's lowest: one on POSIX, 200 on Windows, which raises any
+    // smaller hint to it.
+    for (auto const depth: { IntMin, -4096, -1, 0 })
+    {
+        INFO("depth " << depth);
+        CHECK(listenArgumentForDepth(depth, ListenBacklogDialect::Posix) == 1);
+        CHECK(listenArgumentForDepth(depth, ListenBacklogDialect::Windows) == -200);
+    }
+    CHECK(listenArgumentForDepth(1, ListenBacklogDialect::Posix) == 1);
+    CHECK(listenArgumentForDepth(1, ListenBacklogDialect::Windows) == -200);
+    CHECK(listenArgumentForDepth(199, ListenBacklogDialect::Windows) == -200);
 
-    // The hint's own ceiling on Windows, which Windows would lower a deeper one to anyway.
-    CHECK(listenArgumentForDepth(65535, ListenBacklogDialect::Windows) == -65535);
+    // The hint's own ceiling on Windows; POSIX passes anything an int holds, which the kernel
+    // lowers to somaxconn.
     CHECK(listenArgumentForDepth(65536, ListenBacklogDialect::Windows) == -65535);
-    CHECK(listenArgumentForDepth(std::numeric_limits<std::uint32_t>::max(), ListenBacklogDialect::Windows)
-          == -65535);
-
-    // POSIX passes anything an int holds; the kernel lowers it to somaxconn.
+    CHECK(listenArgumentForDepth(IntMax, ListenBacklogDialect::Windows) == -65535);
     CHECK(listenArgumentForDepth(65536, ListenBacklogDialect::Posix) == 65536);
-    CHECK(listenArgumentForDepth(static_cast<std::uint32_t>(IntMax), ListenBacklogDialect::Posix) == IntMax);
-    CHECK(listenArgumentForDepth(std::numeric_limits<std::uint32_t>::max(), ListenBacklogDialect::Posix)
-          == IntMax);
+    CHECK(listenArgumentForDepth(IntMax, ListenBacklogDialect::Posix) == IntMax);
 }
 
-TEST_CASE("A ListenBacklog made from an int is passed as it is on every platform", "[net][listen-backlog]")
+TEST_CASE("ListenOptions passes the backlog as it is unless a queue depth is set", "[net][listen-backlog]")
 {
     for (auto const dialect: { ListenBacklogDialect::Posix, ListenBacklogDialect::Windows })
     {
-        // fastcached's hand-spelled SOMAXCONN_HINT(4096) keeps working, unchanged.
-        CHECK(ListenBacklog { -4096 }.argumentFor(dialect) == -4096);
-        CHECK(ListenBacklog::verbatim(128).argumentFor(dialect) == 128);
-        CHECK(ListenBacklog { 0 }.argumentFor(dialect) == 0);
+        // Unset, nothing changes: the default 128, a backlog of 1, and fastcached's hand-spelled
+        // SOMAXCONN_HINT(4096) reach `::listen` exactly as before.
+        CHECK(listenArgumentOf(ListenOptions {}, dialect) == 128);
+        CHECK(listenArgumentOf(ListenOptions { .backlog = 1 }, dialect) == 1);
+        CHECK(listenArgumentOf(ListenOptions { .backlog = -4096 }, dialect) == -4096);
+
+        // Set, it decides, and the backlog is ignored.
+        CHECK(listenArgumentOf(ListenOptions { .backlog = 1, .queueDepth = 4096 }, dialect)
+              == listenArgumentForDepth(4096, dialect));
     }
-    // The default is what every release before this one passed: 128, as it is.
-    CHECK(core::net::ListenOptions {}.backlog == ListenBacklog::verbatim(128));
-    CHECK(core::net::ListenOptions { .backlog = 1 }.backlog == ListenBacklog::verbatim(1));
-    CHECK(ListenBacklog::verbatim(4096) != ListenBacklog::depth(4096));
+    CHECK_FALSE(ListenOptions {}.queueDepth.has_value());
 }
 
-TEST_CASE("ListenBacklogSpellings has a row for every dialect, in enumerator order", "[net][listen-backlog]")
+TEST_CASE("The depth a listener asks for is the limit the kernel records", "[net][listen-backlog][loopback]")
 {
-    auto const& rows = core::net::ListenBacklogSpellings;
-    for (auto const index: std::views::iota(std::size_t { 0 }, rows.size()))
+    // Deterministic where the kernel can be asked (Linux, through TCP_INFO): no burst, no timing.
+    auto const ceiling = core::net::testing::listenQueueCeiling();
+    auto backend = core::net::makeDefaultBackend();
+    auto loop = EventLoop { *backend };
+    auto bound = core::net::listen(loop, ListenOptions { .host = "127.0.0.1", .queueDepth = MeasuredBurst });
+    REQUIRE(bound.has_value());
+    auto const limit = core::net::testing::listenQueueLimit(**bound);
+    if (!limit.has_value() || !ceiling.has_value())
+        SKIP("this platform cannot report a listening socket's queue limit");
+    INFO("kernel ceiling " << *ceiling);
+    CHECK(*limit == std::min(MeasuredBurst, *ceiling));
+
+    SECTION("ITcpSocket::listen spells its depth through the same rows")
     {
-        CHECK(static_cast<std::size_t>(rows.at(index).dialect) == index);
-        CHECK(rows.at(index).fewest >= 1);
-        CHECK(rows.at(index).most <= static_cast<std::uint32_t>(IntMax));
+        auto socket = core::net::openTcpSocket(loop, core::net::AddressFamily::Ipv4);
+        REQUIRE(socket.has_value());
+        auto listener = (*socket)->listen(MeasuredBurst);
+        REQUIRE(listener.has_value());
+        CHECK(core::net::testing::listenQueueLimit(**listener) == std::min(MeasuredBurst, *ceiling));
     }
 }
 
@@ -151,16 +171,19 @@ TEST_CASE("A listener asked for a deep queue holds a burst nobody accepts", "[ne
     if (!ceiling.has_value())
         SKIP("this platform does not say how deep the kernel lets a listen queue be, so a burst "
              "that overflows could be the machine's configuration rather than the request");
-    // Sized by the kernel's ceiling, which no request goes past: macOS ships kern.ipc.somaxconn at
-    // 128, Linux net.core.somaxconn at 4096, and Windows has none below the hint's 65535.
+    // At or below the default, a listener that asked for depth and one that asked for nothing get
+    // the same queue, and the case could not tell them apart. Stock macOS (kern.ipc.somaxconn 128)
+    // is such a machine; Linux (4096) and Windows (no ceiling below the hint's 65535) are not.
+    if (*ceiling <= ListenOptions {}.backlog)
+        SKIP("the kernel lowers every listen queue to "
+             << *ceiling << ", which cannot tell a deep queue from the default");
     auto const burst = std::min(MeasuredBurst, *ceiling);
     INFO("kernel ceiling " << *ceiling << ", burst " << burst);
 
     auto backend = core::net::makeDefaultBackend();
     auto loop = EventLoop { *backend };
-    auto bound = core::net::listen(
-        loop,
-        core::net::ListenOptions { .host = "127.0.0.1", .backlog = ListenBacklog::depth(MeasuredBurst) });
+    // Twice the burst, so no platform's own rounding of the queue puts the burst at its edge.
+    auto bound = core::net::listen(loop, ListenOptions { .host = "127.0.0.1", .queueDepth = 2 * burst });
     REQUIRE(bound.has_value());
     auto listener = std::move(*bound);
 
@@ -169,10 +192,10 @@ TEST_CASE("A listener asked for a deep queue holds a burst nobody accepts", "[ne
     if (dialled.failure.has_value())
         FAIL("dial " << dialled.connected.size() + 1 << " of " << burst
                      << " found no room in the queue: " << dialled.failure->toString());
-    CHECK(dialled.connected.size() == burst);
+    CHECK(std::cmp_equal(dialled.connected.size(), burst));
 
     // Every one of them is a connection the listener then hands out.
-    auto accepted = std::uint32_t { 0 };
+    auto accepted = 0;
     loop.blockOn(acceptAll(listener.get(), burst, &accepted));
     CHECK(accepted == burst);
 }

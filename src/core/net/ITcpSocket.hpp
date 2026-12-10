@@ -79,7 +79,10 @@ class ITcpSocket
     /// An unbound socket is bound to its family's wildcard address and an ephemeral port first, on
     /// every platform. The options set on the socket carry over to the listener, and the
     /// connections it accepts inherit the kernel's share of them (buffer sizes, keepalive).
-    /// @param backlog The listen backlog; the kernel caps it at its own maximum.
+    /// @param backlog The accept queue's depth, spelled for the platform by
+    ///        @c listenArgumentForDepth: the plain value on POSIX, where the kernel caps it at its
+    ///        own maximum, and `SOMAXCONN_HINT` on Windows, which raises it to at least 200 and
+    ///        caps it at 65535. Zero asks for the platform's lowest.
     /// @return The listener; @c NetErrorCode::BadHandle once consumed; otherwise the classified OS
     ///         error. A failed bind or `listen` leaves the socket as it was; a failure after the
     ///         socket is listening (adopting it on the loop) consumes it, because it can no longer

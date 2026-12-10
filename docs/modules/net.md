@@ -46,7 +46,7 @@ directory `src/core/net/`. Three targets:
 | `<core/net/IoAwaitable.hpp>` | `ResultAwaitable<R>` and its byte-count alias `IoAwaitable`: what a socket operation resolves through, and why it allocates nothing. `core::async::asTask` is the escape hatch for a caller that must store one |
 | `<core/net/SocketContract.hpp>` | `core::net::contract` — the socket contract's tripwires: `claimReadSlot` and `claimWriteSlot`, which end the process in every build, and the Debug assertions `requireReadBuffer` and `assertTeardownIsSerialisedWithDispatch`; public so a transport outside this library gets them too |
 | `<core/net/Sockets.hpp>` | `listen()`, `connect()`, `listenUnix()`, `connectUnix()`, `adoptFd()`, `appendReadChunk()` |
-| `<core/net/ListenBacklog.hpp>` | `ListenBacklog`, what `ListenOptions::backlog` holds: `ListenBacklog::depth(n)`, a queue `n` connections deep spelled per platform, or an `int` passed to `::listen` as it is; `ListenBacklogDialect`, `ListenBacklogSpellings` (one row per dialect) and the pure `listenArgumentForDepth()`. See [Listen backlog](#listen-backlog) |
+| `<core/net/ListenBacklog.hpp>` | `ListenBacklogDialect`, `ListenBacklogSpellings` (one row per dialect) and the pure `listenArgumentForDepth()`: how a depth is spelled for each platform's `::listen`. `ListenOptions::queueDepth` and `listenArgumentOf()` in `<core/net/Sockets.hpp>` use them. See [Listen backlog](#listen-backlog) |
 | `<core/net/SocketAddress.hpp>` | `ResolvedEndpoint`, the platform's own socket address bytes; `IAddressResolver` with `resolve()` (a failure in words) and `resolveClassified()` (a `NetError`; its default classifies every failure as `AddressError`), `SystemAddressResolver` (`getaddrinfo`, classified through `resolverErrorTable()`: a name that does not exist is `NameNotFound`, a resolver that cannot answer now `ResolverTemporaryFailure`), `defaultAddressResolver()`, `formatPeerAddress()` |
 | `<core/net/IAsyncAddressResolver.hpp>` | `IAsyncAddressResolver` (a coroutine `resolve(host, port, loop)` answering a `ResolveResult`) and `InlineAddressResolver`, which calls the blocking resolver inline and never suspends |
 | `<core/net/ThreadedAddressResolver.hpp>` | `ThreadedAddressResolver`, which resolves on a pool of its own (`ThreadedResolverOptions`), and `defaultAsyncResolver()` |
@@ -173,8 +173,8 @@ helpers.
 
 ## Listen backlog
 
-**Ask for a depth, and the platform spells it.** `ListenOptions { .backlog = ListenBacklog::depth(4096) }`
-asks every platform for an accept queue 4096 connections deep:
+**Ask for a depth, and the platform spells it.** `ListenOptions { .queueDepth = 4096 }` asks every
+platform for an accept queue 4096 connections deep:
 
 | Platform | `::listen` is given | What the kernel does with it |
 |---|---|---|
@@ -185,16 +185,21 @@ asks every platform for an accept queue 4096 connections deep:
 A plain backlog on Windows is not a depth Windows promises: fastcached measured a 300-connect
 loopback burst overflowing a backlog of 128 (the slowest connect took 1,036 ms, its SYN
 retransmitted) and still overflowing `SOMAXCONN`, where `SOMAXCONN_HINT(4096)` held 600 at once
-under 25 ms ([core-cpp#74](https://github.com/contour-terminal/core-cpp/issues/74)). A depth is
-bounded before it is spelled -- zero asks for one, and Windows' depth stops at the hint's 65535 --
-and the rows that do it are `ListenBacklogSpellings`, which the tests hold on every host, Windows'
-included.
+under 25 ms ([core-cpp#74](https://github.com/contour-terminal/core-cpp/issues/74)). A depth is an
+`int`, and is bounded before it is spelled: zero or less asks for the platform's lowest (1 on POSIX,
+200 on Windows), and Windows' stops at 65535. The rows that do it are `ListenBacklogSpellings`,
+which the tests hold on every host, Windows' included.
 
-**An `int` is passed as it is**, on every platform, as it was when the field was an `int`: the
-default stays 128, `.backlog = 1` still asks for 1, and a caller that spelled the hint by hand
-(`-4096` on Windows) keeps exactly the argument it had -- which `ListenBacklog::depth(4096)` now
-gives it without the platform check. The positional `listen(loop, host, port, backlog)` takes a
-`ListenBacklog` the same way. `ITcpSocket::listen` and `listenUnix()` still take a plain length.
+**Unset, `backlog` is passed as it is**, on every platform, as it always was: the default stays
+128, `.backlog = 1` still asks for 1, and a caller that spelled the hint by hand (`-4096` on
+Windows) keeps exactly the argument it had -- which `.queueDepth = 4096` now gives it without the
+platform check. When `queueDepth` is set, `backlog` is ignored. `listenArgumentOf(options, dialect)`
+is the argument a listener passes.
+
+`ITcpSocket::listen(depth)` takes a depth and spells it the same way, so on Windows it asks with
+`SOMAXCONN_HINT` and gets at least 200. `listenUnix()` passes its backlog as it is: `SOMAXCONN_HINT`
+is documented for Winsock's TCP provider, and nothing says Windows' AF_UNIX provider reads a negative
+backlog as a hint rather than refusing it.
 
 ## Accept loops
 
