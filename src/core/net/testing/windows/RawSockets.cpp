@@ -94,4 +94,17 @@ platform::NativeHandle nativeHandleOf(IListener const& listener) noexcept
     return platform::InvalidHandle;
 }
 
+std::optional<int> listenQueueCeiling()
+{
+    // SOMAXCONN_HINT's own range tops out here; Windows has no system setting that lowers it.
+    return 65535;
+}
+
+std::optional<int> listenQueueLimit(IListener const& listener)
+{
+    // Winsock has no way to read back what a listening socket's queue was given.
+    static_cast<void>(listener);
+    return std::nullopt;
+}
+
 } // namespace core::net::testing

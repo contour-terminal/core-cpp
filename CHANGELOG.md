@@ -24,6 +24,17 @@ workflow refuses one without a section here.
 
 ### Added
 
+- **`ListenOptions::queueDepth` asks for an accept queue that deep on every platform**
+  ([#74](https://github.com/contour-terminal/core-cpp/issues/74)): `ListenOptions { .queueDepth = 4096 }` passes
+  `4096` to `::listen` on POSIX, where the kernel lowers it to `somaxconn`, and `SOMAXCONN_HINT(4096)` (`-4096`)
+  on Windows, which clamps it to [200, 65535]. fastcached measured a plain backlog of 128 overflowing under a
+  300-connect loopback burst on Windows, and `SOMAXCONN` still overflowing, where the hint held 600 at once. A
+  depth of zero or less asks for the platform's lowest (1 on POSIX, 200 on Windows). Unset, the default,
+  `backlog` is passed as it is, so nothing changes for a caller that does not set it, fastcached's hand-spelled
+  `-4096` included. The spelling is data -- `ListenBacklogSpellings` (`<core/net/ListenBacklog.hpp>`), one row
+  per `ListenBacklogDialect` -- and `listenArgumentForDepth(depth, dialect)` and `listenArgumentOf(options,
+  dialect)` are the pure mappings, tested for every dialect on every host. `listenUnix()` still passes its
+  backlog as it is: nothing documents `SOMAXCONN_HINT` for Windows' AF_UNIX.
 - **The API reference documents every public declaration, and a Doxygen warning fails the Docs workflow**
   ([#10](https://github.com/contour-terminal/core-cpp/issues/10)): the 415 declarations and comments Doxygen
   reported are documented or corrected (comments only, no code), `CORE_LIFETIMEBOUND` is predefined empty so a
@@ -112,12 +123,21 @@ workflow refuses one without a section here.
   to 110 down to 10 or below, behaviour unchanged and pinned by characterization tests. `src/core/tui/.clang-tidy`'s
   threshold drops from 210 to 140, the largest of the nine syntax-highlighter lexers still over 50 (127) with room
   for LLVM releases to measure it differently.
+- **`ITcpSocket::listen(depth)` spells its depth per platform**, as `ListenOptions::queueDepth` does
+  ([#74](https://github.com/contour-terminal/core-cpp/issues/74)): on Windows it now asks with `SOMAXCONN_HINT`, so
+  any depth holds at least 200 there, and on every platform a depth of 0 now asks for 1.
 
 ### Fixed
 
 - **A Win32 high surrogate typed before a bracketed paste no longer pairs with a low one typed after it**
   ([#142](https://github.com/contour-terminal/core-cpp/issues/142)): `VtParser` dropped a lone half when another Win32
   key came, but held it across a paste, so the two halves made a character nobody typed. A paste's start now drops it.
+- **The POSIX socket-option table builds where a keepalive option is not defined**
+  ([#96](https://github.com/contour-terminal/core-cpp/issues/96)): Mac OS X before 10.8 (a MacPorts build of contour)
+  has no `TCP_KEEPINTVL` or `TCP_KEEPCNT`, and stopped there. Each such option's rows (and the idle time's, on a
+  system with neither `TCP_KEEPIDLE` nor `TCP_KEEPALIVE`) are now left out, so the option reads as `Unsupported`.
+  `armKeepAlive` then answers `Unsupported` before setting the flag, never arming a socket on intervals it did not ask
+  for, and a dial's `KeepAlive::Yes` leaves the connection without keepalive there.
 - **`NativeFileSystem::writeFile` and `appendFile` report bytes that never reached the file**
   ([#79](https://github.com/contour-terminal/core-cpp/issues/79)). They checked the stream after `write()`, which
   for a small payload only fills its buffer; the bytes reached the file at the flush on close, in the destructor,

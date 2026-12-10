@@ -12,6 +12,7 @@
 #include <core/net/SocketAddress.hpp>
 #include <core/net/Sockets.hpp>
 #include <core/net/detail/SocketEndpoint.hpp>
+#include <core/net/detail/TcpSocketPrimitives.hpp>
 #include <core/net/windows/InvalidSocket.hpp>
 #include <core/net/windows/IocpSocket.hpp>
 #include <core/net/windows/UnixSocketPath.hpp>
@@ -61,7 +62,11 @@ std::expected<std::unique_ptr<IListener>, NetError> listen(EventLoop& loop, List
     platform::ensureWinsockInitialized();
     if (loop.completionPort() == nullptr)
         return std::unexpected(needsCompletionPort("listen"));
-    return IocpListener::bind(loop, options.host, options.port, options.backlog, options.buffers)
+    return IocpListener::bind(loop,
+                              options.host,
+                              options.port,
+                              listenArgumentOf(options, detail::nativeListenBacklogDialect()),
+                              options.buffers)
         .transform(
             [](std::unique_ptr<IocpListener> listener) -> std::unique_ptr<IListener> { return listener; });
 }
