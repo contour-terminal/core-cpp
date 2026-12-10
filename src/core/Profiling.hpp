@@ -46,14 +46,33 @@
 
 #else
 
+    /// Scoped zone covering the enclosing C++ scope; nothing while the profiler is disabled.
     #define CORE_ZONE_SCOPED            (void) 0
+    /// Scoped zone with an explicit name; nothing while the profiler is disabled.
+    /// @param name String literal naming the zone.
     #define CORE_ZONE_SCOPED_N(name)    (void) 0
+    /// Attaches a dynamic name to the current zone; nothing while the profiler is disabled.
+    /// @param txt Char pointer to the name.
+    /// @param size Length of the name.
     #define CORE_ZONE_NAME(txt, size)   (void) 0
+    /// Attaches a text annotation to the current zone; nothing while the profiler is disabled.
+    /// @param txt Char pointer to the text.
+    /// @param size Length of the text.
     #define CORE_ZONE_TEXT(txt, size)   (void) 0
+    /// Attaches a numeric value to the current zone; nothing while the profiler is disabled.
+    /// @param value Integral value.
     #define CORE_ZONE_VALUE(value)      (void) 0
+    /// Marks the end of one frame on the default timeline; nothing while the profiler is disabled.
     #define CORE_FRAME_MARK             (void) 0
+    /// Marks the end of one frame on a named timeline; nothing while the profiler is disabled.
+    /// @param name String literal naming the timeline.
     #define CORE_FRAME_MARK_NAMED(name) (void) 0
+    /// Names the calling OS thread in the timeline; nothing while the profiler is disabled.
+    /// @param name Char pointer to the name.
     #define CORE_THREAD_NAME(name)      (void) 0
+    /// Plots a named scalar value over time; nothing while the profiler is disabled.
+    /// @param name String literal naming the plot.
+    /// @param value Numeric value.
     #define CORE_PLOT(name, value)      (void) 0
 
 #endif
