@@ -112,6 +112,13 @@ workflow refuses one without a section here.
 
 ### Changed
 
+- **`core::tui`'s renderers and parsers are under the root's complexity threshold**
+  ([#22](https://github.com/contour-terminal/core-cpp/issues/22)): `InputField::render`, `StyledText::fromMarkdown`,
+  `Screen::flushInline`, `VtParser::dispatchCsi`, `MarkdownRenderer::renderInline` and `renderTableCompact`,
+  `CompletionPopup::render`, `MarkdownTable::stripInlineMarkdown` and `QuestionComponent::processInput` went from 53
+  to 110 down to 10 or below, behaviour unchanged and pinned by characterization tests. `src/core/tui/.clang-tidy`'s
+  threshold drops from 210 to 140, the largest of the nine syntax-highlighter lexers still over 50 (127) with room
+  for LLVM releases to measure it differently.
 - **`ITcpSocket::listen(depth)` spells its depth per platform**, as `ListenOptions::queueDepth` does
   ([#74](https://github.com/contour-terminal/core-cpp/issues/74)): on Windows it now asks with `SOMAXCONN_HINT`, so
   any depth holds at least 200 there, and on every platform a depth of 0 now asks for 1.

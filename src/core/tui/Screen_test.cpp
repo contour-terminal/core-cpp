@@ -2881,3 +2881,196 @@ TEST_CASE("Screen.inlineViewport_anOverlayBelowTheContentGetsItsMouseEvents")
     CHECK(content.received.size() == 1);
     CHECK(overlay.received.size() == 3);
 }
+
+// ============================================================================
+// flushInline characterization: every cursor operation of each inline frame
+// ============================================================================
+
+namespace
+{
+
+/// A mock that also writes down, in order, every operation an inline frame is made of.
+class RecordingTerminalOutput final: public MockTerminalOutput
+{
+  public:
+    using MockTerminalOutput::MockTerminalOutput;
+
+    /// The operations recorded since the last take, which it clears.
+    [[nodiscard]] std::string take() { return std::exchange(_log, {}); }
+
+    /// Consecutive text writes are recorded as one run: T'...'.
+    void writeText(std::string_view text, Style const& style) override
+    {
+        if (_log.ends_with(TextEnd))
+            _log.insert(_log.size() - TextEnd.size(), text);
+        else
+            _log += "T'" + std::string(text) + std::string(TextEnd);
+        MockTerminalOutput::writeText(text, style);
+    }
+    void writeRaw(std::string_view text) override
+    {
+        _log += "R" + std::to_string(text.size()) + ' ';
+        MockTerminalOutput::writeRaw(text);
+    }
+    void moveUp(int n) override
+    {
+        note("U", n);
+        MockTerminalOutput::moveUp(n);
+    }
+    void moveDown(int n) override
+    {
+        note("D", n);
+        MockTerminalOutput::moveDown(n);
+    }
+    void moveRight(int n) override
+    {
+        note("RT", n);
+        MockTerminalOutput::moveRight(n);
+    }
+    void moveTo(int row, int col) override
+    {
+        _log += "M" + std::to_string(row) + ',' + std::to_string(col) + ' ';
+        MockTerminalOutput::moveTo(row, col);
+    }
+    void carriageReturn() override
+    {
+        note("CR");
+        MockTerminalOutput::carriageReturn();
+    }
+    void linefeed() override
+    {
+        note("LF");
+        MockTerminalOutput::linefeed();
+    }
+    void clearToEndOfLine() override
+    {
+        note("EL");
+        MockTerminalOutput::clearToEndOfLine();
+    }
+    void hideCursor() override
+    {
+        note("HIDE");
+        MockTerminalOutput::hideCursor();
+    }
+    void showCursor() override
+    {
+        note("SHOW");
+        MockTerminalOutput::showCursor();
+    }
+    void restoreCursor() override
+    {
+        note("RC");
+        MockTerminalOutput::restoreCursor();
+    }
+
+  private:
+    static constexpr auto TextEnd = std::string_view { "' " }; ///< How a recorded text run ends.
+    std::string _log;
+
+    /// Writes down an operation that takes a count.
+    void note(std::string_view name, int n) { _log += std::string(name) + std::to_string(n) + ' '; }
+
+    /// Writes down an operation that takes nothing.
+    void note(std::string_view name) { _log += std::string(name) + ' '; }
+};
+
+/// Paints @c height rows and, while @c cursorShown, places the cursor; any press inside is handled.
+struct InlineProbe: Component
+{
+    int height = 1;
+    Point cursor {};
+    bool cursorShown = true;
+
+    void render(Canvas& canvas) override
+    {
+        for (auto const row: std::views::iota(0, std::max(0, height)))
+            canvas.putString(row, 0, "row" + std::to_string(row), {});
+        if (cursorShown)
+            canvas.setCursor(cursor.y, cursor.x);
+    }
+
+    [[nodiscard]] bool focusable() const override { return true; }
+
+    [[nodiscard]] EventResult onEvent(InputEvent const& event) override
+    {
+        return std::holds_alternative<MouseEvent>(event) ? EventResult::Handled : EventResult::Ignored;
+    }
+};
+
+/// The terminal row (0-based) a press first lands on the inline content, or -1 when none does.
+int inlineStartRow(Screen& screen, int terminalRows)
+{
+    for (auto const row: std::views::iota(0, terminalRows))
+    {
+        auto const press = MouseEvent { .type = MouseEvent::Type::Press, .button = 0, .x = 1, .y = row + 1 };
+        if (screen.dispatchEvent(press) == EventResult::Handled)
+            return row;
+    }
+    return -1;
+}
+
+} // namespace
+
+TEST_CASE("Screen.flushInline_golden_reserveGrowShrinkAndPlaceTheCursor")
+{
+    constexpr auto TerminalRows = 6;
+    auto output = std::make_unique<RecordingTerminalOutput>(20, TerminalRows);
+    auto* recorder = output.get();
+    for ([[maybe_unused]] auto const i: std::views::iota(0, 3))
+        recorder->linefeed();
+    auto surface = MockScreenSurface(std::move(output));
+    auto screen = Screen(surface, ScreenConfig { .viewport = Viewport::Inline });
+
+    auto probe = InlineProbe {};
+    screen.root().addChild(probe, LayoutParams { .area = { .x = 0, .y = 0, .width = 20, .height = 6 } });
+    screen.setFocus(&probe);
+    std::ignore = recorder->take();
+
+    auto transcript = std::string {};
+    auto const step = [&](std::string_view name, int height, Point cursor, bool cursorShown) {
+        probe.height = height;
+        probe.cursor = cursor;
+        probe.cursorShown = cursorShown;
+        screen.invalidate();
+        screen.draw();
+        transcript += std::string(name) + ": " + recorder->take() + "| at "
+                      + std::to_string(recorder->cursorRow()) + ',' + std::to_string(recorder->cursorCol())
+                      + " start " + std::to_string(inlineStartRow(screen, TerminalRows)) + '\n';
+    };
+
+    step("first", 3, { .x = 4, .y = 1 }, true);
+    step("grow", 5, { .x = 0, .y = 4 }, true);
+    step("shrink", 2, { .x = 2, .y = 0 }, true);
+    step("cursorBelow", 2, { .x = 0, .y = 3 }, true);
+    // A frame that places no cursor still shows one: at the cursor of the frame before the last, which
+    // the swapped-back buffer still holds. Pinned as it is; whether that is right is another question.
+    step("hidden", 2, {}, false);
+    screen.clearAndRelease();
+    std::ignore = recorder->take();
+    step("reservedShort", 6, { .x = 1, .y = 5 }, true);
+    screen.clearAndRelease();
+    std::ignore = recorder->take();
+    step("reservedEnough", 2, { .x = 0, .y = 1 }, true);
+    screen.clearAndRelease();
+    std::ignore = recorder->take();
+    step("empty", 0, {}, false);
+
+    CHECK(transcript
+          == "first: LF LF U2 HIDE CR T'row0                ' EL LF CR T'row1                ' EL LF CR "
+             "T'row2                ' EL U1 CR RT4 SHOW | at 4,4 start 3\n"
+             "grow: U1 LF LF U2 HIDE CR T'row0                ' EL LF CR T'row1                ' EL LF CR "
+             "T'row2                ' EL LF CR T'row3                ' EL LF CR T'row4                ' EL "
+             "CR SHOW | at 5,0 start 1\n"
+             "shrink: U4 HIDE CR T'row0                ' EL LF CR T'row1                ' EL LF CR EL LF CR "
+             "EL LF CR EL U3 U1 CR RT2 SHOW | at 1,2 start 1\n"
+             "cursorBelow: HIDE CR T'row0                ' EL LF CR T'row1                ' EL D2 CR SHOW | "
+             "at 4,0 start 1\n"
+             "hidden: U3 HIDE CR T'row0                ' EL LF CR T'row1                ' EL U1 CR RT2 SHOW "
+             "| at 1,2 start 1\n"
+             "reservedShort: RC LF U1 HIDE CR T'row0                ' EL LF CR T'row1                ' EL LF "
+             "CR T'row2                ' EL LF CR T'row3                ' EL LF CR T'row4                ' "
+             "EL LF CR T'row5                ' EL CR RT1 SHOW | at 5,1 start 0\n"
+             "reservedEnough: RC HIDE CR T'row0                ' EL LF CR T'row1                ' EL CR SHOW "
+             "| at 1,0 start 0\n"
+             "empty: HIDE D6 CR RT1 SHOW | at 5,1 start 0\n");
+}

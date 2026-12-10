@@ -9,7 +9,11 @@
 #include <libunicode/utf8_grapheme_segmenter.h>
 
 #include <algorithm>
+#include <array>
+#include <optional>
 #include <ranges>
+#include <string>
+#include <variant>
 
 namespace core::tui
 {
@@ -24,6 +28,131 @@ namespace
             return {};
         auto const end = sv.find_last_not_of(" \t");
         return sv.substr(start, end - start + 1);
+    }
+
+    /// @brief The displayed text of one inline span, and where in the source it ends.
+    struct StrippedSpan
+    {
+        /// What the span displays, its markup removed: a view into the source where it is a run of
+        /// it, and a string of its own only where its label was stripped in turn.
+        std::variant<std::string_view, std::string> text;
+        std::size_t endPos; ///< Position in the source just past the span.
+    };
+
+    /// @brief Reduces an inline code span (`...`, or the CommonMark multi-backtick form) at @p pos.
+    /// @param text The source text.
+    /// @param pos Where the span would start.
+    /// @return The code's content, or nullopt when no code span starts at @p pos.
+    auto stripInlineCodeAt(std::string_view text, std::size_t pos) -> std::optional<StrippedSpan>
+    {
+        if (text[pos] != '`')
+            return std::nullopt;
+        return findInlineCodeEnd(text, pos).transform([](InlineCodeSpan const& span) {
+            return StrippedSpan { .text = span.content, .endPos = span.endPos };
+        });
+    }
+
+    /// @brief The emphasis delimiters, in the order they are tried: "**" before "*", so that bold
+    ///        is not read as an empty italic.
+    constexpr auto EmphasisDelimiters = std::array<std::string_view, 3> { "**", "*", "__" };
+
+    /// @brief Reduces bold or italic emphasis at @p pos to the text it encloses.
+    /// @param text The source text.
+    /// @param pos Where the span would start.
+    /// @return The enclosed text, or nullopt when no delimiter at @p pos has a closing partner.
+    auto stripEmphasisAt(std::string_view text, std::size_t pos) -> std::optional<StrippedSpan>
+    {
+        for (auto const delimiter: EmphasisDelimiters)
+        {
+            if (!text.substr(pos).starts_with(delimiter))
+                continue;
+            auto const contentStart = pos + delimiter.size();
+            auto const close = text.find(delimiter, contentStart);
+            if (close != std::string_view::npos)
+                return StrippedSpan { .text = text.substr(contentStart, close - contentStart),
+                                      .endPos = close + delimiter.size() };
+        }
+        return std::nullopt;
+    }
+
+    /// @brief Reduces a link [text](url) or image ![alt](src) at @p pos to its label.
+    ///
+    /// The search is bracket-depth aware and the label is stripped recursively, so the badge idiom
+    /// [![alt](badge.svg)](target) reduces to "alt".
+    /// @param text The source text.
+    /// @param pos Where the span would start.
+    /// @return The stripped label, or nullopt when no link or image starts at @p pos.
+    auto stripLinkAt(std::string_view text, std::size_t pos) -> std::optional<StrippedSpan>
+    {
+        if (text[pos] != '[' && text[pos] != '!')
+            return std::nullopt;
+        return findLinkSpan(text, pos).transform([](LinkSpan const& span) {
+            return StrippedSpan { .text = stripInlineMarkdown(span.label), .endPos = span.endPos };
+        });
+    }
+
+    /// @brief Reduces an inline HTML anchor with an href to its stripped label, and an <img> to its alt.
+    ///
+    /// Must mirror MarkdownRenderer::renderInline(), or measured and rendered widths disagree and
+    /// table borders misalign.
+    /// @param text The source text.
+    /// @param pos Where the tag would start.
+    /// @return The displayed text, or nullopt when no such tag starts at @p pos.
+    auto stripHtmlTagAt(std::string_view text, std::size_t pos) -> std::optional<StrippedSpan>
+    {
+        if (text[pos] != '<')
+            return std::nullopt;
+        auto const tag = parseHtmlTag(text, pos);
+        if (!tag || tag->isClosing)
+            return std::nullopt;
+        if (tag->name == "img")
+            return StrippedSpan { .text = htmlAttr(tag->attrs, "alt").value_or(std::string_view {}),
+                                  .endPos = tag->endPos };
+        if (tag->name != "a" || !htmlAttr(tag->attrs, "href"))
+            return std::nullopt;
+        static constexpr auto ClosingAnchor = std::string_view { "</a>" };
+        auto const close = findCaseInsensitive(text.substr(tag->endPos), ClosingAnchor);
+        if (close == std::string_view::npos)
+            return std::nullopt;
+        return StrippedSpan { .text = stripInlineMarkdown(text.substr(tag->endPos, close)),
+                              .endPos = tag->endPos + close + ClosingAnchor.size() };
+    }
+
+    /// @brief Reduces a CommonMark autolink <target> at @p pos to its target.
+    /// @param text The source text.
+    /// @param pos Where the autolink would start.
+    /// @return The target without its angle brackets, or nullopt when no autolink starts at @p pos.
+    auto stripAutolinkAt(std::string_view text, std::size_t pos) -> std::optional<StrippedSpan>
+    {
+        if (text[pos] != '<')
+            return std::nullopt;
+        auto const close = text.find('>', pos + 1);
+        if (close == std::string_view::npos)
+            return std::nullopt;
+        auto const inner = text.substr(pos + 1, close - pos - 1);
+        if (!isAutolinkTarget(inner))
+            return std::nullopt;
+        return StrippedSpan { .text = inner, .endPos = close + 1 };
+    }
+
+    /// @brief Recognizes one kind of inline span at a position.
+    using InlineSpanStripper = auto (*)(std::string_view, std::size_t) -> std::optional<StrippedSpan>;
+
+    /// @brief Every inline span stripInlineMarkdown() reduces, in the order they are tried.
+    constexpr auto InlineSpanStrippers = std::array<InlineSpanStripper, 5> {
+        &stripInlineCodeAt, &stripEmphasisAt, &stripLinkAt, &stripHtmlTagAt, &stripAutolinkAt
+    };
+
+    /// @brief Reduces whichever inline span starts at @p pos to the text it displays.
+    /// @param text The source text.
+    /// @param pos A position inside @p text.
+    /// @return The first span that matches, or nullopt when @p pos starts no span.
+    auto stripInlineSpanAt(std::string_view text, std::size_t pos) -> std::optional<StrippedSpan>
+    {
+        for (auto const stripper: InlineSpanStrippers)
+            if (auto span = stripper(text, pos))
+                return span;
+        return std::nullopt;
     }
 
 } // namespace
@@ -359,101 +488,11 @@ auto stripInlineMarkdown(std::string_view text) -> std::string
 
     while (pos < text.size())
     {
-        // Inline code: `...` or ``...`` (CommonMark multi-backtick)
-        if (text[pos] == '`')
+        if (auto const span = stripInlineSpanAt(text, pos))
         {
-            if (auto const span = findInlineCodeEnd(text, pos))
-            {
-                result.append(span->content);
-                pos = span->endPos;
-                continue;
-            }
-        }
-
-        // Bold: **...**
-        if (pos + 1 < text.size() && text[pos] == '*' && text[pos + 1] == '*')
-        {
-            auto const endBold = text.find("**", pos + 2);
-            if (endBold != std::string_view::npos)
-            {
-                result.append(text.substr(pos + 2, endBold - pos - 2));
-                pos = endBold + 2;
-                continue;
-            }
-        }
-
-        // Italic: *...*
-        if (text[pos] == '*')
-        {
-            auto const endItalic = text.find('*', pos + 1);
-            if (endItalic != std::string_view::npos)
-            {
-                result.append(text.substr(pos + 1, endItalic - pos - 1));
-                pos = endItalic + 1;
-                continue;
-            }
-        }
-
-        // Bold: __...__
-        if (pos + 1 < text.size() && text[pos] == '_' && text[pos + 1] == '_')
-        {
-            auto const endBold = text.find("__", pos + 2);
-            if (endBold != std::string_view::npos)
-            {
-                result.append(text.substr(pos + 2, endBold - pos - 2));
-                pos = endBold + 2;
-                continue;
-            }
-        }
-
-        // Link [text](url) or image ![alt](src) — bracket-depth aware so that the
-        // badge idiom [![alt](badge.svg)](target) reduces to its alt text.
-        if (text[pos] == '[' || text[pos] == '!')
-        {
-            if (auto const span = findLinkSpan(text, pos))
-            {
-                // Recursion reduces a nested image label to its alt text, so the
-                // badge idiom [![alt](badge.svg)](target) measures as "alt".
-                result.append(stripInlineMarkdown(span->label));
-                pos = span->endPos;
-                continue;
-            }
-        }
-
-        // Inline HTML anchors/images and CommonMark autolinks — must mirror
-        // MarkdownRenderer::renderInline(), or measured and rendered widths
-        // disagree and table borders misalign.
-        if (text[pos] == '<')
-        {
-            if (auto const tag = parseHtmlTag(text, pos); tag && !tag->isClosing)
-            {
-                if (tag->name == "a")
-                {
-                    auto const close = findCaseInsensitive(text.substr(tag->endPos), "</a>");
-                    if (htmlAttr(tag->attrs, "href") && close != std::string_view::npos)
-                    {
-                        result.append(stripInlineMarkdown(text.substr(tag->endPos, close)));
-                        pos = tag->endPos + close + 4;
-                        continue;
-                    }
-                }
-                else if (tag->name == "img")
-                {
-                    result.append(htmlAttr(tag->attrs, "alt").value_or(std::string_view {}));
-                    pos = tag->endPos;
-                    continue;
-                }
-            }
-
-            if (auto const close = text.find('>', pos + 1); close != std::string_view::npos)
-            {
-                if (auto const inner = text.substr(pos + 1, close - pos - 1); isAutolinkTarget(inner))
-                {
-                    result.append(inner);
-                    pos = close + 1;
-                    continue;
-                }
-            }
+            std::visit([&result](auto const& displayed) { result.append(displayed); }, span->text);
+            pos = span->endPos;
+            continue;
         }
 
         // Regular character — find the next special character

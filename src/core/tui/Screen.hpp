@@ -523,6 +523,36 @@ class CORE_TUI_CORE_API Screen
     void flushInline();
     void flushFixed();
 
+    /// @brief Makes room on the terminal for an inline frame of @p contentHeight rows, and keeps
+    /// the inline bookkeeping (peak height, start row, newlines emitted) in step with it.
+    /// @param contentHeight Rows of the frame about to be written.
+    void makeInlineRoom(int contentHeight);
+
+    /// @brief The first inline frame's room: adopts what a previous Screen reserved through
+    /// clearAndRelease(), or reserves it with linefeeds, and places the content's start row.
+    /// @param contentHeight Rows of the frame about to be written.
+    void reserveFirstInlineRoom(int contentHeight);
+
+    /// @brief Adds the rows by which @p contentHeight exceeds the peak so far, and moves the start
+    /// row up by what that scrolled.
+    /// @param contentHeight Rows of the frame about to be written; above the peak.
+    void growInlineRoom(int contentHeight);
+
+    /// @brief Emits @p newLines linefeeds, returns the cursor to where it was, counts them, and
+    /// makes @p contentHeight the peak.
+    /// @param newLines Linefeeds to emit; none when not positive.
+    /// @param contentHeight The new peak content height.
+    void extendInlineRoom(int newLines, int contentHeight);
+
+    /// @brief The terminal's cursor row (0-based), or its last row when the query goes unanswered.
+    /// @return The row the cursor reports, or the last row.
+    [[nodiscard]] int queriedCursorRow();
+
+    /// @brief Moves from the inline frame's last row to the frame's cursor and shows it, and
+    /// records the cursor row the next frame starts from.
+    /// @param contentHeight Rows of the frame just written.
+    void placeInlineCursor(int contentHeight);
+
     /// @brief Repaints @p area by absolute cursor motion, cell by cell.
     ///
     /// The shared body of flushFullscreen() and flushFixed(), which differ only in the rectangle
