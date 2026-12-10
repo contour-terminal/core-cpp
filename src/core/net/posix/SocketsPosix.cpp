@@ -3,6 +3,7 @@
 #include <core/net/Sockets.hpp>
 #include <core/net/detail/SocketEndpoint.hpp>
 #include <core/net/detail/SocketErrors.hpp>
+#include <core/net/detail/TcpSocketPrimitives.hpp>
 #include <core/net/posix/FdUtils.hpp>
 #include <core/net/posix/PosixListener.hpp>
 #include <core/net/posix/PosixSocket.hpp>
@@ -53,8 +54,12 @@ namespace
 std::expected<std::unique_ptr<IListener>, NetError> listen(EventLoop& loop, ListenOptions options)
 {
     platform::ensureWinsockInitialized();
-    return PosixListener::bind(
-               loop, options.host, options.port, options.backlog, options.sharing, options.buffers)
+    return PosixListener::bind(loop,
+                               options.host,
+                               options.port,
+                               listenArgumentOf(options, detail::nativeListenBacklogDialect()),
+                               options.sharing,
+                               options.buffers)
         .transform(
             [](std::unique_ptr<PosixListener> listener) -> std::unique_ptr<IListener> { return listener; });
 }

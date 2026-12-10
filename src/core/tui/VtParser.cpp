@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <core/tui/VtParser.hpp>
 
+#include <algorithm>
+#include <array>
 #include <charconv>
 #include <cstdint>
 #include <optional>
@@ -441,6 +443,214 @@ namespace
     /// @brief BEL, the terminator xterm also accepts for an OSC in place of ST.
     constexpr auto Bell = std::uint8_t { 0x07 };
 
+    // ========================================================================
+    // CSI decoders that need nothing but the sequence itself
+    // ========================================================================
+
+    /// @brief A modifier that an SGR mouse report's button code carries in one bit.
+    struct SgrModifierBit
+    {
+        int mask;          ///< The bit in the button code.
+        Modifier modifier; ///< The modifier it reports.
+    };
+
+    /// @brief The modifier bits of an SGR mouse button code (DEC 1006).
+    constexpr auto SgrModifierBits = std::array {
+        SgrModifierBit { .mask = 4, .modifier = Modifier::Shift },
+        SgrModifierBit { .mask = 8, .modifier = Modifier::Alt },
+        SgrModifierBit { .mask = 16, .modifier = Modifier::Ctrl },
+    };
+
+    /// @brief Decodes the modifiers an SGR mouse button code carries.
+    /// @param rawButton The report's first parameter.
+    /// @return The modifiers held during the mouse action.
+    constexpr auto sgrMouseModifiers(int rawButton) -> Modifier
+    {
+        auto mods = Modifier::None;
+        for (auto const& bit: SgrModifierBits)
+            if (rawButton & bit.mask)
+                mods |= bit.modifier;
+        return mods;
+    }
+
+    /// @brief Classifies an SGR mouse report by its button code.
+    /// @param rawButton The report's first parameter.
+    /// @param buttonAction What the final byte says a button did: Press (`M`) or Release (`m`).
+    /// @return The action, where a wheel or a motion code overrides @p buttonAction.
+    constexpr auto sgrMouseType(int rawButton, MouseEvent::Type buttonAction) -> MouseEvent::Type
+    {
+        switch (rawButton & 0x43) // the button encoding bits
+        {
+            case 64: return MouseEvent::Type::ScrollUp;
+            case 65: return MouseEvent::Type::ScrollDown;
+            default: return (rawButton & 32) ? MouseEvent::Type::Move : buttonAction;
+        }
+    }
+
+    /// @brief Decodes the parameters of an SGR mouse report: button;x;y[;uiHandled].
+    ///
+    /// The optional fourth parameter (uiHandled) is part of passive mouse tracking (DEC mode 2029).
+    /// @param params The parameters, without the leading `<`.
+    /// @param buttonAction Press for a final byte `M`, Release for `m`.
+    /// @return The mouse event, or nullopt when fewer than three parameters were sent.
+    auto decodeSgrMouseReport(std::vector<int> const& params, MouseEvent::Type buttonAction)
+        -> std::optional<MouseEvent>
+    {
+        if (params.size() < 3)
+            return std::nullopt;
+        auto const rawButton = params[0];
+        auto const type = sgrMouseType(rawButton, buttonAction);
+        auto const isWheel = type == MouseEvent::Type::ScrollUp || type == MouseEvent::Type::ScrollDown;
+        return MouseEvent { .type = type,
+                            .button = isWheel ? 0 : (rawButton & 3),
+                            .x = params[1],
+                            .y = params[2],
+                            .modifiers = sgrMouseModifiers(rawButton),
+                            .uiHandled = paramAt(params, 3) != 0 };
+    }
+
+    /// @brief A run of consecutive CSI u key codes that name consecutive KeyCodes.
+    struct KittyKeyRange
+    {
+        int first;        ///< The first key code of the run.
+        int last;         ///< The last key code of the run, inclusive.
+        KeyCode firstKey; ///< The KeyCode @c first names; @c first + n names @c firstKey + n.
+    };
+
+    /// @brief The CSI u key codes that are keys rather than text: the C0/DEL-coded keys, and Kitty's
+    /// functional keys in the Private Use Area, whose KeyCodes follow Kitty's numbering.
+    constexpr auto KittyKeyRanges = std::array {
+        KittyKeyRange { .first = 13, .last = 13, .firstKey = KeyCode::Enter },
+        KittyKeyRange { .first = 9, .last = 9, .firstKey = KeyCode::Tab },
+        KittyKeyRange { .first = 127, .last = 127, .firstKey = KeyCode::Backspace },
+        KittyKeyRange { .first = 27, .last = 27, .firstKey = KeyCode::Escape },
+        // Lock and system keys: CapsLock .. Menu.
+        KittyKeyRange { .first = 57358, .last = 57363, .firstKey = KeyCode::CapsLock },
+        // F13 .. F35, then the keypad, the media keys and the modifier keys: IsoLevel5Shift.
+        KittyKeyRange { .first = 57376, .last = 57454, .firstKey = KeyCode::F13 },
+    };
+
+    /// @brief Offsets a KeyCode within a run of consecutive enumerators.
+    /// @param first The run's first enumerator.
+    /// @param offset How far past @p first to go; the run must reach that far.
+    /// @return The enumerator @p offset places after @p first.
+    constexpr auto keyCodeAt(KeyCode first, int offset) -> KeyCode
+    {
+        return static_cast<KeyCode>(static_cast<std::uint32_t>(first) + static_cast<std::uint32_t>(offset));
+    }
+
+    // The ranges above lean on KeyCode following Kitty's numbering; pin each sub-range's first key.
+    static_assert(keyCodeAt(KeyCode::CapsLock, 57363 - 57358) == KeyCode::Menu);
+    static_assert(keyCodeAt(KeyCode::F13, 57398 - 57376) == KeyCode::F35);
+    static_assert(keyCodeAt(KeyCode::F13, 57399 - 57376) == KeyCode::Kp0);
+    static_assert(keyCodeAt(KeyCode::F13, 57427 - 57376) == KeyCode::KpBegin);
+    static_assert(keyCodeAt(KeyCode::F13, 57428 - 57376) == KeyCode::MediaPlay);
+    static_assert(keyCodeAt(KeyCode::F13, 57440 - 57376) == KeyCode::MuteVolume);
+    static_assert(keyCodeAt(KeyCode::F13, 57441 - 57376) == KeyCode::LeftShift);
+    static_assert(keyCodeAt(KeyCode::F13, 57454 - 57376) == KeyCode::IsoLevel5Shift);
+
+    /// @brief Maps a CSI u key code to the key it names, when it names one rather than text.
+    /// @param keycode The key code (the first subparameter of the key field).
+    /// @return The key, or nullopt for a code that is text or unassigned.
+    constexpr auto kittyKey(int keycode) -> std::optional<KeyCode>
+    {
+        auto const range = std::ranges::find_if(
+            KittyKeyRanges, [keycode](auto const& r) { return keycode >= r.first && keycode <= r.last; });
+        if (range == KittyKeyRanges.end())
+            return std::nullopt;
+        return keyCodeAt(range->firstKey, keycode - range->first);
+    }
+
+    /// @brief Tells whether a CSI u key code is a printable character: in the BMP, not a control,
+    /// and outside the Private Use Area, where Kitty's functional keys live.
+    /// @param keycode The key code (the first subparameter of the key field).
+    /// @return Whether @p keycode is text to emit as its codepoint.
+    constexpr auto isKittyText(int keycode) -> bool
+    {
+        return keycode >= 32 && keycode < 0x10000 && (keycode < 57344 || keycode > 63743);
+    }
+
+    /// @brief Decodes a CSI u key (Kitty keyboard protocol): key[:shifted[:base]] ; modifiers u.
+    /// @param paramBuf The CSI parameter string.
+    /// @return The key event, or nullopt for a code that is neither a known key nor text.
+    auto decodeKittyKeyEvent(std::string_view paramBuf) -> std::optional<KeyEvent>
+    {
+        auto const params = parseCsiParams(paramBuf);
+        auto modifier = (params.size() >= 2) ? decodeModifiers(params[1]) : Modifier::None;
+        auto const keyInfo = parseKeyField(paramBuf.substr(0, paramBuf.find(';')));
+
+        // When a shifted_key is present and Shift is active, the Shift modifier was "consumed" to
+        // produce the shifted character. Use shifted_key as the effective codepoint and strip Shift
+        // from modifiers -- matching legacy terminal behavior where Shift+3 just sends '#' with no
+        // modifier info.
+        auto effectiveCodepoint = keyInfo.key;
+        if (keyInfo.shiftedKey > 0 && hasModifier(modifier, Modifier::Shift))
+        {
+            effectiveCodepoint = keyInfo.shiftedKey;
+            modifier &= ~Modifier::Shift;
+        }
+
+        if (auto const key = kittyKey(keyInfo.key))
+            return KeyEvent { .key = *key,
+                              .modifiers = modifier,
+                              .codepoint = resolveNumpadCodepoint(*key, modifier) };
+        if (!isKittyText(keyInfo.key))
+            return std::nullopt;
+        auto const cp = static_cast<char32_t>(effectiveCodepoint);
+        return KeyEvent { .key = keyCodeFromCodepoint(cp), .modifiers = modifier, .codepoint = cp };
+    }
+
+    /// @brief The character a Win32-input-mode key types, when it is not a special key.
+    ///
+    /// Letters type their lowercase letter (Shift is reported in the modifiers), unless AltGr
+    /// composed something else (AltGr+E is U+20AC on a German layout). Digits and every other key
+    /// type what the console reports, which already reflects the layout and Shift (Shift+9 is '('
+    /// on US); a digit the console reports nothing for types itself. Space always types U+0020,
+    /// since the console reports no character for it while Ctrl is held.
+    /// @param vkCode The virtual key code.
+    /// @param unicodeChar The character the console reported, or 0.
+    /// @param controlKeyState The dwControlKeyState bits, which tell whether AltGr is held.
+    /// @return The codepoint, or nullopt for a key that types nothing.
+    constexpr auto win32KeyCodepoint(int vkCode, int unicodeChar, int controlKeyState)
+        -> std::optional<char32_t>
+    {
+        auto const reported =
+            unicodeChar >= 32 ? std::optional { static_cast<char32_t>(unicodeChar) } : std::nullopt;
+        if (vkCode == vk::Space)
+            return U' ';
+        if (vkCode >= 'A' && vkCode <= 'Z')
+            return (isAltGrKeyState(controlKeyState) && reported) ? *reported
+                                                                  : static_cast<char32_t>(vkCode - 'A' + 'a');
+        if (vkCode >= '0' && vkCode <= '9')
+            return reported.value_or(static_cast<char32_t>(vkCode));
+        return reported;
+    }
+
+    /// @brief Decodes a Win32-input-mode key press that is not half of a surrogate pair.
+    /// @param vkCode The virtual key code.
+    /// @param unicodeChar The character the console reported, or 0.
+    /// @param controlKeyState The dwControlKeyState bits.
+    /// @return The key event, or nullopt for a key that is neither special nor types anything.
+    auto decodeWin32KeyEvent(int vkCode, int unicodeChar, int controlKeyState) -> std::optional<KeyEvent>
+    {
+        auto const mods = decodeWin32Modifiers(controlKeyState);
+        if (auto const mapped = mapWin32VkToKeyCode(vkCode))
+            return KeyEvent { .key = *mapped,
+                              .modifiers = mods,
+                              .codepoint = resolveNumpadCodepoint(*mapped, mods, unicodeChar) };
+        if (auto const cp = win32KeyCodepoint(vkCode, unicodeChar, controlKeyState))
+            return KeyEvent { .key = keyCodeFromCodepoint(*cp), .modifiers = mods, .codepoint = *cp };
+        return std::nullopt;
+    }
+
+    /// @brief Tells whether a UTF-16 code unit is half of a surrogate pair.
+    /// @param unit The code unit, as the Uc parameter of a Win32-input-mode key reports it.
+    /// @return Whether @p unit is a high or a low surrogate (U+D800 to U+DFFF).
+    constexpr auto isUtf16Surrogate(int unit) -> bool
+    {
+        return unit >= 0xD800 && unit <= 0xDFFF;
+    }
+
 } // namespace
 
 auto VtParser::feed(std::string_view data) -> std::vector<InputEvent>
@@ -730,436 +940,189 @@ void VtParser::processUtf8(std::uint8_t byte, std::vector<InputEvent>& events)
 
 void VtParser::dispatchCsi(char finalByte, std::vector<InputEvent>& events)
 {
-    // Check for focus events (DECSET 1004): CSI I = focus-in, CSI O = focus-out.
-    // These have no parameters (empty _paramBuf).
-    if (_paramBuf.empty() && finalByte == 'I')
+    /// One row per final byte with a meaning of its own; every other final byte is a legacy key.
+    struct CsiRoute
     {
-        events.emplace_back(FocusEvent { .focused = true });
+        char finalByte;
+        CsiDecoder decode;
+    };
+    static constexpr auto Routes = std::array {
+        CsiRoute { .finalByte = 'I', .decode = &VtParser::decodeFocusReport },
+        CsiRoute { .finalByte = 'O', .decode = &VtParser::decodeFocusReport },
+        CsiRoute { .finalByte = 'M', .decode = &VtParser::decodeSgrMouse },
+        CsiRoute { .finalByte = 'm', .decode = &VtParser::decodeSgrMouse },
+        CsiRoute { .finalByte = 'R', .decode = &VtParser::decodeCursorPositionReport },
+        CsiRoute { .finalByte = '~', .decode = &VtParser::decodePasteStartOrKey },
+        CsiRoute { .finalByte = 'u', .decode = &VtParser::decodeKittyKey },
+        CsiRoute { .finalByte = 't', .decode = &VtParser::decodeCellSizeReport },
+        CsiRoute { .finalByte = 'n', .decode = &VtParser::decodeColorSchemeReport },
+        CsiRoute { .finalByte = 'y', .decode = &VtParser::decodeDecModeReport },
+        CsiRoute { .finalByte = '_', .decode = &VtParser::decodeWin32Key },
+        CsiRoute { .finalByte = 'c', .decode = &VtParser::decodeDeviceAttributes },
+    };
+
+    auto const route = std::ranges::find(Routes, finalByte, &CsiRoute::finalByte);
+    auto const decode = route != Routes.end() ? route->decode : &VtParser::decodeLegacyKey;
+    (this->*decode)(finalByte, events);
+}
+
+void VtParser::decodeFocusReport(char finalByte, std::vector<InputEvent>& events)
+{
+    // DECSET 1004: CSI I is focus-in, CSI O focus-out, both without parameters.
+    if (!_paramBuf.empty())
+    {
+        decodeLegacyKey(finalByte, events);
         return;
     }
-    if (_paramBuf.empty() && finalByte == 'O')
+    events.emplace_back(FocusEvent { .focused = finalByte == 'I' });
+}
+
+void VtParser::decodeSgrMouse(char finalByte, std::vector<InputEvent>& events)
+{
+    // SGR mouse (DEC 1006): CSI < button ; x ; y [; uiHandled] M, or m for a release.
+    if (!_paramBuf.starts_with('<'))
     {
-        events.emplace_back(FocusEvent { .focused = false });
+        decodeLegacyKey(finalByte, events);
         return;
     }
+    auto const buttonAction = finalByte == 'm' ? MouseEvent::Type::Release : MouseEvent::Type::Press;
+    if (auto const mouse =
+            decodeSgrMouseReport(parseCsiParams(std::string_view(_paramBuf).substr(1)), buttonAction))
+        events.emplace_back(*mouse);
+}
 
-    // Check for SGR mouse: ESC[<button;x;y[;uiHandled]M or ESC[<button;x;y[;uiHandled]m
-    // The optional 4th parameter (uiHandled) is part of passive mouse tracking (DEC mode 2029).
-    if (!_paramBuf.empty() && _paramBuf[0] == '<' && (finalByte == 'M' || finalByte == 'm'))
-    {
-        auto const params = parseCsiParams(_paramBuf.substr(1));
-        if (params.size() >= 3)
-        {
-            auto const rawButton = params[0];
-            auto const x = params[1];
-            auto const y = params[2];
-            auto const uiHandled = (params.size() >= 4) && (params[3] != 0);
-            auto const isRelease = (finalByte == 'm');
-
-            auto mods = Modifier::None;
-            if (rawButton & 4)
-                mods |= Modifier::Shift;
-            if (rawButton & 8)
-                mods |= Modifier::Alt;
-            if (rawButton & 16)
-                mods |= Modifier::Ctrl;
-
-            auto const buttonBits = rawButton & 0x43; // button encoding bits
-
-            if (buttonBits == 64)
-            {
-                events.emplace_back(MouseEvent { .type = MouseEvent::Type::ScrollUp,
-                                                 .x = x,
-                                                 .y = y,
-                                                 .modifiers = mods,
-                                                 .uiHandled = uiHandled });
-            }
-            else if (buttonBits == 65)
-            {
-                events.emplace_back(MouseEvent { .type = MouseEvent::Type::ScrollDown,
-                                                 .x = x,
-                                                 .y = y,
-                                                 .modifiers = mods,
-                                                 .uiHandled = uiHandled });
-            }
-            else if (rawButton & 32)
-            {
-                events.emplace_back(MouseEvent { .type = MouseEvent::Type::Move,
-                                                 .button = buttonBits & 3,
-                                                 .x = x,
-                                                 .y = y,
-                                                 .modifiers = mods,
-                                                 .uiHandled = uiHandled });
-            }
-            else if (isRelease)
-            {
-                events.emplace_back(MouseEvent { .type = MouseEvent::Type::Release,
-                                                 .button = buttonBits & 3,
-                                                 .x = x,
-                                                 .y = y,
-                                                 .modifiers = mods,
-                                                 .uiHandled = uiHandled });
-            }
-            else
-            {
-                events.emplace_back(MouseEvent { .type = MouseEvent::Type::Press,
-                                                 .button = buttonBits & 3,
-                                                 .x = x,
-                                                 .y = y,
-                                                 .modifiers = mods,
-                                                 .uiHandled = uiHandled });
-            }
-        }
-        return;
-    }
-
-    // Check for cursor position report: ESC[row;colR
-    if (finalByte == 'R')
-    {
-        auto const params = parseCsiParams(_paramBuf);
-        if (params.size() >= 2)
-        {
-            events.emplace_back(CursorPositionReport { .row = params[0], .column = params[1] });
-        }
-        return;
-    }
-
-    // Check for bracketed paste start: ESC[200~
-    if (finalByte == '~' && _paramBuf == "200")
-    {
-        _pasteBuf.clear();
-        _state = State::PasteBody;
-        return;
-    }
-
-    // Check for CSIu (Kitty keyboard protocol): ESC[key[:shifted[:base]];modifiers u
-    if (finalByte == 'u')
-    {
-        auto const params = parseCsiParams(_paramBuf);
-        auto modifier = (params.size() >= 2) ? decodeModifiers(params[1]) : Modifier::None;
-
-        // Parse the key field's colon-separated subparameters (key:shifted_key:base_layout_key)
-        auto const firstSemicolon = _paramBuf.find(';');
-        auto const keyFieldStr = (firstSemicolon != std::string_view::npos)
-                                     ? std::string_view(_paramBuf).substr(0, firstSemicolon)
-                                     : std::string_view(_paramBuf);
-        auto const keyInfo = parseKeyField(keyFieldStr);
-        auto const keycode = keyInfo.key;
-
-        // When a shifted_key is present and Shift is active, the Shift modifier was
-        // "consumed" to produce the shifted character. Use shifted_key as the effective
-        // codepoint and strip Shift from modifiers — matching legacy terminal behavior
-        // where Shift+3 just sends '#' with no modifier info.
-        auto effectiveCodepoint = keycode;
-        if (keyInfo.shiftedKey > 0 && hasModifier(modifier, Modifier::Shift))
-        {
-            effectiveCodepoint = keyInfo.shiftedKey;
-            modifier = static_cast<Modifier>(static_cast<std::uint8_t>(modifier)
-                                             & ~static_cast<std::uint8_t>(Modifier::Shift));
-        }
-
-        switch (keycode)
-        {
-            case 13: events.emplace_back(KeyEvent { .key = KeyCode::Enter, .modifiers = modifier }); return;
-            case 9: events.emplace_back(KeyEvent { .key = KeyCode::Tab, .modifiers = modifier }); return;
-            case 127:
-                events.emplace_back(KeyEvent { .key = KeyCode::Backspace, .modifiers = modifier });
-                return;
-            case 27: events.emplace_back(KeyEvent { .key = KeyCode::Escape, .modifiers = modifier }); return;
-            default: break;
-        }
-
-        // Handle Kitty's special key codes in Private Use Area (57358-57454)
-        if (keycode >= 57358 && keycode <= 57454)
-        {
-            auto mappedKey = std::optional<KeyCode> {};
-            switch (keycode)
-            {
-                    // clang-format off
-                // Lock/System keys (57358-57363)
-                case 57358: mappedKey = KeyCode::CapsLock; break;
-                case 57359: mappedKey = KeyCode::ScrollLock; break;
-                case 57360: mappedKey = KeyCode::NumLock; break;
-                case 57361: mappedKey = KeyCode::PrintScreen; break;
-                case 57362: mappedKey = KeyCode::Pause; break;
-                case 57363: mappedKey = KeyCode::Menu; break;
-
-                // Extended function keys F13-F35 (57376-57398)
-                case 57376: mappedKey = KeyCode::F13; break;
-                case 57377: mappedKey = KeyCode::F14; break;
-                case 57378: mappedKey = KeyCode::F15; break;
-                case 57379: mappedKey = KeyCode::F16; break;
-                case 57380: mappedKey = KeyCode::F17; break;
-                case 57381: mappedKey = KeyCode::F18; break;
-                case 57382: mappedKey = KeyCode::F19; break;
-                case 57383: mappedKey = KeyCode::F20; break;
-                case 57384: mappedKey = KeyCode::F21; break;
-                case 57385: mappedKey = KeyCode::F22; break;
-                case 57386: mappedKey = KeyCode::F23; break;
-                case 57387: mappedKey = KeyCode::F24; break;
-                case 57388: mappedKey = KeyCode::F25; break;
-                case 57389: mappedKey = KeyCode::F26; break;
-                case 57390: mappedKey = KeyCode::F27; break;
-                case 57391: mappedKey = KeyCode::F28; break;
-                case 57392: mappedKey = KeyCode::F29; break;
-                case 57393: mappedKey = KeyCode::F30; break;
-                case 57394: mappedKey = KeyCode::F31; break;
-                case 57395: mappedKey = KeyCode::F32; break;
-                case 57396: mappedKey = KeyCode::F33; break;
-                case 57397: mappedKey = KeyCode::F34; break;
-                case 57398: mappedKey = KeyCode::F35; break;
-
-                // Keypad keys (57399-57427)
-                case 57399: mappedKey = KeyCode::Kp0; break;
-                case 57400: mappedKey = KeyCode::Kp1; break;
-                case 57401: mappedKey = KeyCode::Kp2; break;
-                case 57402: mappedKey = KeyCode::Kp3; break;
-                case 57403: mappedKey = KeyCode::Kp4; break;
-                case 57404: mappedKey = KeyCode::Kp5; break;
-                case 57405: mappedKey = KeyCode::Kp6; break;
-                case 57406: mappedKey = KeyCode::Kp7; break;
-                case 57407: mappedKey = KeyCode::Kp8; break;
-                case 57408: mappedKey = KeyCode::Kp9; break;
-                case 57409: mappedKey = KeyCode::KpDecimal; break;
-                case 57410: mappedKey = KeyCode::KpDivide; break;
-                case 57411: mappedKey = KeyCode::KpMultiply; break;
-                case 57412: mappedKey = KeyCode::KpSubtract; break;
-                case 57413: mappedKey = KeyCode::KpAdd; break;
-                case 57414: mappedKey = KeyCode::KpEnter; break;
-                case 57415: mappedKey = KeyCode::KpEqual; break;
-                case 57416: mappedKey = KeyCode::KpSeparator; break;
-                case 57417: mappedKey = KeyCode::KpLeft; break;
-                case 57418: mappedKey = KeyCode::KpRight; break;
-                case 57419: mappedKey = KeyCode::KpUp; break;
-                case 57420: mappedKey = KeyCode::KpDown; break;
-                case 57421: mappedKey = KeyCode::KpPageUp; break;
-                case 57422: mappedKey = KeyCode::KpPageDown; break;
-                case 57423: mappedKey = KeyCode::KpHome; break;
-                case 57424: mappedKey = KeyCode::KpEnd; break;
-                case 57425: mappedKey = KeyCode::KpInsert; break;
-                case 57426: mappedKey = KeyCode::KpDelete; break;
-                case 57427: mappedKey = KeyCode::KpBegin; break;
-
-                // Media keys (57428-57440)
-                case 57428: mappedKey = KeyCode::MediaPlay; break;
-                case 57429: mappedKey = KeyCode::MediaPause; break;
-                case 57430: mappedKey = KeyCode::MediaPlayPause; break;
-                case 57431: mappedKey = KeyCode::MediaReverse; break;
-                case 57432: mappedKey = KeyCode::MediaStop; break;
-                case 57433: mappedKey = KeyCode::MediaFastForward; break;
-                case 57434: mappedKey = KeyCode::MediaRewind; break;
-                case 57435: mappedKey = KeyCode::MediaTrackNext; break;
-                case 57436: mappedKey = KeyCode::MediaTrackPrevious; break;
-                case 57437: mappedKey = KeyCode::MediaRecord; break;
-                case 57438: mappedKey = KeyCode::LowerVolume; break;
-                case 57439: mappedKey = KeyCode::RaiseVolume; break;
-                case 57440: mappedKey = KeyCode::MuteVolume; break;
-
-                // Modifier keys as key events (57441-57454)
-                case 57441: mappedKey = KeyCode::LeftShift; break;
-                case 57442: mappedKey = KeyCode::LeftControl; break;
-                case 57443: mappedKey = KeyCode::LeftAlt; break;
-                case 57444: mappedKey = KeyCode::LeftSuper; break;
-                case 57445: mappedKey = KeyCode::LeftHyper; break;
-                case 57446: mappedKey = KeyCode::LeftMeta; break;
-                case 57447: mappedKey = KeyCode::RightShift; break;
-                case 57448: mappedKey = KeyCode::RightControl; break;
-                case 57449: mappedKey = KeyCode::RightAlt; break;
-                case 57450: mappedKey = KeyCode::RightSuper; break;
-                case 57451: mappedKey = KeyCode::RightHyper; break;
-                case 57452: mappedKey = KeyCode::RightMeta; break;
-                case 57453: mappedKey = KeyCode::IsoLevel3Shift; break;
-                case 57454: mappedKey = KeyCode::IsoLevel5Shift; break;
-                    // clang-format on
-
-                default: break; // Unknown PUA key in this range
-            }
-
-            if (mappedKey)
-            {
-                auto const cp = resolveNumpadCodepoint(*mappedKey, modifier);
-                events.emplace_back(KeyEvent { .key = *mappedKey, .modifiers = modifier, .codepoint = cp });
-            }
-            // Silently ignore unmapped keys in PUA range
-            return;
-        }
-
-        // Printable codepoint (but exclude remaining PUA range)
-        if (keycode >= 32 && keycode < 0x10000 && (keycode < 57344 || keycode > 63743))
-        {
-            auto const cp = static_cast<char32_t>(effectiveCodepoint);
-            events.emplace_back(
-                KeyEvent { .key = keyCodeFromCodepoint(cp), .modifiers = modifier, .codepoint = cp });
-        }
-        return;
-    }
-
-    // Handle cell size report: CSI 6 ; height ; width t (response to CSI 16 t)
-    if (finalByte == 't')
-    {
-        auto const params = parseCsiParams(_paramBuf);
-        if (params.size() >= 3 && params[0] == 6)
-        {
-            events.emplace_back(CellSizeReport { .height = params[1], .width = params[2] });
-            return;
-        }
-    }
-
-    // Handle color scheme report: CSI ? 997 ; N n
-    // N: 1 = dark, 2 = light
-    if (finalByte == 'n' && _paramBuf.starts_with("?"))
-    {
-        auto const privateParams = parseCsiParams(_paramBuf.substr(1));
-        if (privateParams.size() >= 2 && privateParams[0] == 997)
-        {
-            events.emplace_back(ColorSchemeReport { .mode = privateParams[1] });
-            return;
-        }
-    }
-
-    // DECRQM response: CSI ? mode ; status $ y
-    // _paramBuf contains "?mode;status$" and finalByte is 'y'.
-    if (finalByte == 'y' && _paramBuf.starts_with("?") && _paramBuf.ends_with("$"))
-    {
-        // Strip the leading '?' and trailing '$' to get "mode;status".
-        auto const inner = std::string_view(_paramBuf).substr(1, _paramBuf.size() - 2);
-        auto const params = parseCsiParams(inner);
-        if (params.size() >= 2)
-        {
-            events.emplace_back(DecModeReport { .mode = params[0], .status = params[1] });
-            return;
-        }
-    }
-
-    // Win32 input mode: CSI Vk ; Sc ; Uc ; Kd ; Cs ; Rc _
-    // All parameters are optional with defaults (Vk=0, Sc=0, Uc=0, Kd=0, Cs=0, Rc=1),
-    // matching the Windows Terminal reference implementation.
-    if (finalByte == '_')
-    {
-        auto const params = parseCsiParams(_paramBuf);
-        if (params.empty())
-            return; // Completely empty — nothing to process
-
-        auto const vkCode = paramAt(params, 0);
-        // auto const scanCode = paramAt(params, 1); // unused
-        auto const unicodeChar = paramAt(params, 2);
-        auto const keyDown = paramAt(params, 3);
-        auto const controlKeyState = paramAt(params, 4);
-        // Repeat count defaults to 1. Windows Terminal sends each auto-repeat
-        // as a separate sequence with repeatCount=1, so this field is always 1 in practice.
-        // auto const repeatCount = paramAt(params, 5, 1);
-
-        // Skip key-up events
-        if (keyDown == 0)
-            return;
-
-        // Skip modifier-only key presses
-        if (isWin32ModifierOnlyVk(vkCode))
-            return;
-
-        auto const mods = decodeWin32Modifiers(controlKeyState);
-        auto const isAltGr = isAltGrKeyState(controlKeyState);
-
-        // A character outside the BMP is two keys, one per UTF-16 surrogate (core-cpp#20): the high
-        // half is held until the key carrying the low half, which may come in a later read, and
-        // only the pair is a character. A half that cannot be paired decodes to nothing, as an
-        // encoded surrogate does in the UTF-8 path.
-        if (unicodeChar >= 0xD800 && unicodeChar <= 0xDBFF)
-        {
-            _pendingHighSurrogate = static_cast<char16_t>(unicodeChar);
-            return;
-        }
-        if (unicodeChar >= 0xDC00 && unicodeChar <= 0xDFFF)
-        {
-            auto const high = std::exchange(_pendingHighSurrogate, char16_t { 0 });
-            if (high == 0)
-                return;
-            auto const cp =
-                static_cast<char32_t>(0x10000 + (((high - 0xD800) << 10) | (unicodeChar - 0xDC00)));
-            events.emplace_back(
-                KeyEvent { .key = keyCodeFromCodepoint(cp), .modifiers = mods, .codepoint = cp });
-            return;
-        }
-        _pendingHighSurrogate = 0;
-
-        // Try special key mapping (Backspace, Enter, arrows, F-keys, etc.)
-        if (auto const mapped = mapWin32VkToKeyCode(vkCode))
-        {
-            auto const cp = resolveNumpadCodepoint(*mapped, mods, unicodeChar);
-            events.emplace_back(KeyEvent { .key = *mapped, .modifiers = mods, .codepoint = cp });
-            return;
-        }
-
-        // VK_SPACE: always emit U+0020 (UC may be 0 with Ctrl held)
-        if (vkCode == vk::Space)
-        {
-            constexpr auto Cp = U' ';
-            events.emplace_back(
-                KeyEvent { .key = keyCodeFromCodepoint(Cp), .modifiers = mods, .codepoint = Cp });
-            return;
-        }
-
-        // VK A-Z (0x41-0x5A): emit lowercase letter, Shift reflected in modifiers.
-        // When AltGr is active, prefer the unicodeChar field which contains the composed
-        // character (e.g., AltGr+E → U+20AC '€' on German keyboards).
-        if (vkCode >= 0x41 && vkCode <= 0x5A)
-        {
-            if (isAltGr && unicodeChar >= 32)
-            {
-                auto const cp = static_cast<char32_t>(unicodeChar);
-                events.emplace_back(
-                    KeyEvent { .key = keyCodeFromCodepoint(cp), .modifiers = mods, .codepoint = cp });
-                return;
-            }
-            auto const cp = static_cast<char32_t>(static_cast<unsigned>(vkCode) - 0x41u + U'a');
-            events.emplace_back(
-                KeyEvent { .key = keyCodeFromCodepoint(cp), .modifiers = mods, .codepoint = cp });
-            return;
-        }
-
-        // VK 0-9 (0x30-0x39): use unicodeChar when printable — it already reflects the active
-        // keyboard layout and Shift state (e.g. Shift+9 → '(' on US, AltGr+2 → '²' on German).
-        // Unlike letters (where Shift+a universally means 'A'), Shift+digit mappings are
-        // layout-dependent, so the consumer cannot derive the shifted character from the VK code.
-        if (vkCode >= 0x30 && vkCode <= 0x39)
-        {
-            auto const cp =
-                (unicodeChar >= 32) ? static_cast<char32_t>(unicodeChar) : static_cast<char32_t>(vkCode);
-            events.emplace_back(
-                KeyEvent { .key = keyCodeFromCodepoint(cp), .modifiers = mods, .codepoint = cp });
-            return;
-        }
-
-        // Fall back to Unicode character for remaining printable keys
-        if (unicodeChar >= 32)
-        {
-            auto const cp = static_cast<char32_t>(unicodeChar);
-            events.emplace_back(
-                KeyEvent { .key = keyCodeFromCodepoint(cp), .modifiers = mods, .codepoint = cp });
-            return;
-        }
-
-        // Silently ignore anything else
-        return;
-    }
-
-    // Primary Device Attributes (DA1) response: CSI ? p1 ; p2 ; ... c
-    if (finalByte == 'c' && _paramBuf.starts_with("?"))
-    {
-        events.emplace_back(DeviceAttributesReport { .attributes = parseCsiParams(_paramBuf.substr(1)) });
-        return;
-    }
-
-    // Standard CSI sequences (cursor keys, function keys, etc.)
-    // Skip sequences with private markers (>, ?, but not <)
-    if (!_paramBuf.empty() && (_paramBuf[0] == '>' || _paramBuf[0] == '?'))
-        return;
-
+void VtParser::decodeCursorPositionReport(char /*finalByte*/, std::vector<InputEvent>& events)
+{
+    // CSI row ; col R
     auto const params = parseCsiParams(_paramBuf);
-    if (auto key = mapCsiKey(finalByte, params))
+    if (params.size() >= 2)
+        events.emplace_back(CursorPositionReport { .row = params[0], .column = params[1] });
+}
+
+void VtParser::decodePasteStartOrKey(char finalByte, std::vector<InputEvent>& events)
+{
+    // CSI 200 ~ opens a bracketed paste; every other CSI n ~ is a key.
+    if (_paramBuf != "200")
     {
-        events.emplace_back(*key);
+        decodeLegacyKey(finalByte, events);
+        return;
     }
+    _pasteBuf.clear();
+    _state = State::PasteBody;
+}
+
+void VtParser::decodeKittyKey(char /*finalByte*/, std::vector<InputEvent>& events)
+{
+    if (auto const key = decodeKittyKeyEvent(_paramBuf))
+        events.emplace_back(*key);
+}
+
+void VtParser::decodeCellSizeReport(char finalByte, std::vector<InputEvent>& events)
+{
+    // CSI 6 ; height ; width t, the answer to CSI 16 t.
+    auto const params = parseCsiParams(_paramBuf);
+    if (params.size() < 3 || params[0] != 6)
+    {
+        decodeLegacyKey(finalByte, events);
+        return;
+    }
+    events.emplace_back(CellSizeReport { .height = params[1], .width = params[2] });
+}
+
+void VtParser::decodeColorSchemeReport(char finalByte, std::vector<InputEvent>& events)
+{
+    // CSI ? 997 ; N n, where N is 1 for dark and 2 for light.
+    auto const params = _paramBuf.starts_with('?') ? parseCsiParams(std::string_view(_paramBuf).substr(1))
+                                                   : std::vector<int> {};
+    if (params.size() < 2 || params[0] != 997)
+    {
+        decodeLegacyKey(finalByte, events);
+        return;
+    }
+    events.emplace_back(ColorSchemeReport { .mode = params[1] });
+}
+
+void VtParser::decodeDecModeReport(char finalByte, std::vector<InputEvent>& events)
+{
+    // DECRQM's answer, CSI ? mode ; status $ y: _paramBuf holds "?mode;status$".
+    auto const isPrivateReport = _paramBuf.starts_with('?') && _paramBuf.ends_with('$');
+    auto const params = isPrivateReport
+                            ? parseCsiParams(std::string_view(_paramBuf).substr(1, _paramBuf.size() - 2))
+                            : std::vector<int> {};
+    if (params.size() < 2)
+    {
+        decodeLegacyKey(finalByte, events);
+        return;
+    }
+    events.emplace_back(DecModeReport { .mode = params[0], .status = params[1] });
+}
+
+void VtParser::decodeWin32Key(char /*finalByte*/, std::vector<InputEvent>& events)
+{
+    // Win32 input mode: CSI Vk ; Sc ; Uc ; Kd ; Cs ; Rc _. Every parameter is optional, with the
+    // defaults of the Windows Terminal reference implementation (Vk=0, Sc=0, Uc=0, Kd=0, Cs=0,
+    // Rc=1). The scan code and the repeat count are unused: Windows Terminal sends each auto-repeat
+    // as a sequence of its own, with a repeat count of 1.
+    auto const params = parseCsiParams(_paramBuf);
+    auto const vkCode = paramAt(params, 0);
+    auto const unicodeChar = paramAt(params, 2);
+    auto const keyDown = paramAt(params, 3);
+    auto const controlKeyState = paramAt(params, 4);
+
+    // Key-ups and bare modifier presses are not keys.
+    if (keyDown == 0 || isWin32ModifierOnlyVk(vkCode))
+        return;
+
+    if (isUtf16Surrogate(unicodeChar))
+    {
+        if (auto const cp = pairWin32Surrogate(static_cast<char16_t>(unicodeChar)))
+            events.emplace_back(KeyEvent { .key = keyCodeFromCodepoint(*cp),
+                                           .modifiers = decodeWin32Modifiers(controlKeyState),
+                                           .codepoint = *cp });
+        return;
+    }
+    _pendingHighSurrogate = 0;
+
+    if (auto const key = decodeWin32KeyEvent(vkCode, unicodeChar, controlKeyState))
+        events.emplace_back(*key);
+}
+
+auto VtParser::pairWin32Surrogate(char16_t unit) -> std::optional<char32_t>
+{
+    // A character outside the BMP is two keys, one per UTF-16 surrogate (core-cpp#20): the high
+    // half is held until the key carrying the low half, which may come in a later read, and only
+    // the pair is a character. A half that cannot be paired decodes to nothing, as an encoded
+    // surrogate does in the UTF-8 path.
+    if (unit <= 0xDBFF)
+    {
+        _pendingHighSurrogate = unit;
+        return std::nullopt;
+    }
+    auto const high = std::exchange(_pendingHighSurrogate, char16_t { 0 });
+    if (high == 0)
+        return std::nullopt;
+    return static_cast<char32_t>(0x10000 + (((high - 0xD800) << 10) | (unit - 0xDC00)));
+}
+
+void VtParser::decodeDeviceAttributes(char finalByte, std::vector<InputEvent>& events)
+{
+    // Primary Device Attributes (DA1) response: CSI ? p1 ; p2 ; ... c
+    if (!_paramBuf.starts_with('?'))
+    {
+        decodeLegacyKey(finalByte, events);
+        return;
+    }
+    events.emplace_back(DeviceAttributesReport { .attributes = parseCsiParams(_paramBuf.substr(1)) });
+}
+
+void VtParser::decodeLegacyKey(char finalByte, std::vector<InputEvent>& events)
+{
+    // Cursor keys, function keys and the like. A private marker (> or ?, but not <) makes the
+    // sequence something other than a key.
+    if (_paramBuf.starts_with('>') || _paramBuf.starts_with('?'))
+        return;
+    if (auto const key = mapCsiKey(finalByte, parseCsiParams(_paramBuf)))
+        events.emplace_back(*key);
 }
 
 void VtParser::processDcsEntry(std::uint8_t byte, std::vector<InputEvent>& events)

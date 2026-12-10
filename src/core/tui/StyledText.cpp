@@ -12,8 +12,16 @@
 #include <libunicode/utf8_grapheme_segmenter.h>
 
 #include <algorithm>
+#include <array>
+#include <cstdint>
+#include <iterator>
+#include <optional>
 #include <ranges>
+#include <span>
+#include <string>
 #include <utility>
+#include <variant>
+#include <vector>
 
 namespace core::tui
 {
@@ -209,6 +217,395 @@ namespace
         return spans;
     }
 
+    /// @brief Whether a line fromMarkdown() produces may be word-wrapped to the requested width.
+    enum class LineWrapping : std::uint8_t
+    {
+        Keep,    ///< Emitted as is: a table line, whose borders a wrap would break.
+        ToWidth, ///< Word-wrapped when a maximum width is given.
+    };
+
+    /// @brief One line produced from the markdown source, and whether it may be wrapped.
+    struct ProducedLine
+    {
+        StyledLine line;       ///< The styled content.
+        LineWrapping wrapping; ///< Whether it may be word-wrapped.
+    };
+
+    /// @brief Splits @p text at '\n'; a trailing newline does not start another line.
+    auto splitLines(std::string_view text) -> std::vector<std::string_view>
+    {
+        auto lines = std::vector<std::string_view> {};
+        auto pos = std::size_t { 0 };
+        while (pos < text.size())
+        {
+            auto const lineEnd = text.find('\n', pos);
+            auto const end = (lineEnd != std::string_view::npos) ? lineEnd : text.size();
+            lines.push_back(text.substr(pos, end - pos));
+            pos = (lineEnd != std::string_view::npos) ? lineEnd + 1 : text.size();
+        }
+        return lines;
+    }
+
+    /// @brief Whether a span carries no colour of its own, so a block style may replace it.
+    /// @param style The span's style.
+    /// @return Whether @p style sets neither a foreground nor a background colour.
+    auto hasNoColor(Style const& style) -> bool
+    {
+        return std::holds_alternative<std::monostate>(style.fg)
+               && std::holds_alternative<std::monostate>(style.bg);
+    }
+
+    /// @brief Whether a span carries no foreground colour and no emphasis, so a cell style may replace it.
+    /// @param style The span's style.
+    /// @return Whether @p style sets no foreground colour and none of bold, italic and dim.
+    auto hasNoEmphasis(Style const& style) -> bool
+    {
+        return std::holds_alternative<std::monostate>(style.fg) && !style.bold && !style.italic && !style.dim;
+    }
+
+    /// @brief Appends the inline-markdown spans of @p text to @p line, giving every span that
+    ///        @p isPlain accepts the style @p plainStyle instead of its own.
+    /// @param line The line to append to.
+    /// @param text The inline markdown.
+    /// @param theme The theme the inline spans are styled with.
+    /// @param isPlain Which spans count as plain text.
+    /// @param plainStyle The style plain spans take.
+    void appendRestyledInline(StyledLine& line,
+                              std::string_view text,
+                              MarkdownTheme const& theme,
+                              auto (*isPlain)(Style const&)->bool,
+                              Style const& plainStyle)
+    {
+        for (auto& span: parseInlineMarkdown(text, theme))
+        {
+            if (isPlain(span.style))
+                span.style = plainStyle;
+            line.push_back(std::move(span));
+        }
+    }
+
+    /// @brief The theme's style for each heading level; a level beyond the table takes the last row.
+    constexpr auto HeadingStyles = std::array<Style MarkdownTheme::*, 3> { &MarkdownTheme::heading1,
+                                                                           &MarkdownTheme::heading2,
+                                                                           &MarkdownTheme::heading3 };
+
+    /// @brief Detects a heading for ProseBlockRules; the marker it reports is the heading's level.
+    /// @param line The source line.
+    /// @return The heading's level ("## " is level 2), or 0 when @p line is not a heading.
+    auto detectHeadingMarker(std::string_view line) -> std::size_t
+    {
+        return static_cast<std::size_t>(detectHeadingLevel(line));
+    }
+
+    /// @brief Renders a heading line: its text, without the marker, in its level's style.
+    /// @param line The source line.
+    /// @param level The heading level, as detectHeadingMarker() measured it.
+    /// @param theme The theme to style with.
+    auto renderHeading(std::string_view line, std::size_t level, MarkdownTheme const& theme) -> StyledLine
+    {
+        auto const styleIndex = std::min(level, HeadingStyles.size()) - 1;
+        return { { .text = std::string(line.substr(level + 1)), .style = theme.*HeadingStyles[styleIndex] } };
+    }
+
+    /// @brief Renders a blockquote line: a vertical bar, then its inline markdown, uncoloured spans
+    ///        in the blockquote style.
+    /// @param line The source line.
+    /// @param markerLength The length of its "> " marker.
+    /// @param theme The theme to style with.
+    auto renderBlockquote(std::string_view line, std::size_t markerLength, MarkdownTheme const& theme)
+        -> StyledLine
+    {
+        // U+2502 BOX DRAWINGS LIGHT VERTICAL
+        auto styledLine = StyledLine { { .text = "\xe2\x94\x82 ", .style = theme.blockquote } };
+        appendRestyledInline(styledLine, line.substr(markerLength), theme, &hasNoColor, theme.blockquote);
+        return styledLine;
+    }
+
+    /// @brief Renders a list item: its marker in the list-marker style, then its inline markdown.
+    /// @param line The source line.
+    /// @param markerLength Where the item's text starts, past the marker and its space.
+    /// @param theme The theme to style with.
+    auto renderListItem(std::string_view line, std::size_t markerLength, MarkdownTheme const& theme)
+        -> StyledLine
+    {
+        auto const markerEnd = line.find(' ', 0);
+        if (markerEnd == std::string_view::npos || markerEnd >= markerLength)
+            return parseInlineMarkdown(line, theme);
+        auto styledLine =
+            StyledLine { { .text = std::string(line.substr(0, markerEnd + 1)), .style = theme.listMarker } };
+        std::ranges::move(parseInlineMarkdown(line.substr(markerLength), theme),
+                          std::back_inserter(styledLine));
+        return styledLine;
+    }
+
+    /// @brief A block a prose line can open: how to recognize its marker, and how to render it.
+    struct ProseBlockRule
+    {
+        /// The marker's length (for a heading, its level), or 0 when the line is not this block.
+        auto (*detect)(std::string_view line) -> std::size_t;
+        /// Renders the line, given what detect() returned.
+        auto (*render)(std::string_view line, std::size_t marker, MarkdownTheme const& theme) -> StyledLine;
+    };
+
+    /// @brief The blocks a prose line is tried against, in order; a line none matches is a paragraph.
+    constexpr auto ProseBlockRules = std::array<ProseBlockRule, 3> {
+        ProseBlockRule { .detect = &detectHeadingMarker, .render = &renderHeading },
+        ProseBlockRule { .detect = &detectBlockquote, .render = &renderBlockquote },
+        ProseBlockRule { .detect = &detectListMarker, .render = &renderListItem },
+    };
+
+    /// @brief Renders a non-empty line outside code blocks and tables: a heading, blockquote, list
+    ///        item or paragraph.
+    /// @param line The source line.
+    /// @param theme The theme to style with.
+    /// @return The line as the first ProseBlockRules row that detects a marker renders it, or as a
+    ///         paragraph when none does.
+    auto renderProseLine(std::string_view line, MarkdownTheme const& theme) -> StyledLine
+    {
+        for (auto const& rule: ProseBlockRules)
+            if (auto const marker = rule.detect(line); marker > 0)
+                return rule.render(line, marker, theme);
+        return parseInlineMarkdown(line, theme);
+    }
+
+    /// @brief Styles a code line run by run, each run of one highlight category in its colour on
+    ///        the code-block style.
+    /// @param line The code line.
+    /// @param highlights The category of each byte; bytes past its end are Default.
+    /// @param codeBlock The style each run is based on.
+    auto styleHighlightRuns(std::string_view line, HighlightMap const& highlights, Style const& codeBlock)
+        -> StyledLine
+    {
+        auto const categoryAt = [&](std::size_t pos) {
+            return (pos < highlights.size()) ? highlights[pos] : HighlightCategory::Default;
+        };
+        auto const& colors = currentTheme();
+        auto styledLine = StyledLine {};
+        auto runStart = std::size_t { 0 };
+        while (runStart < line.size())
+        {
+            auto const category = categoryAt(runStart);
+            auto runEnd = runStart + 1;
+            while (runEnd < line.size() && runEnd < highlights.size() && highlights[runEnd] == category)
+                ++runEnd;
+            auto style = codeBlock;
+            style.fg = categoryColor(category, colors);
+            styledLine.push_back(
+                { .text = std::string(line.substr(runStart, runEnd - runStart)), .style = style });
+            runStart = runEnd;
+        }
+        return styledLine;
+    }
+
+    /// @brief An open fenced code block.
+    struct FencedCodeBlock
+    {
+        std::string fence;    ///< The opening fence; a fence at least as long closes the block.
+        LanguageId language;  ///< The language its fence tag names, or None.
+        HighlightState state; ///< The highlighter's state carried from the previous line.
+    };
+
+    /// @brief The header, alignments and rows of buffered table lines, at least one of them a separator.
+    /// @param lines The buffered lines: the one before the first separator is the header row, those
+    ///              after it the data rows.
+    /// @return The table, as many columns wide as the header (none without one), each row padded or
+    ///         cut to that width.
+    auto parseBufferedTable(std::span<std::string const> lines) -> ParsedTable
+    {
+        auto const separator =
+            std::ranges::find_if(lines, [](std::string const& line) { return detectTableSeparator(line); });
+        auto const separatorIndex = static_cast<std::size_t>(std::ranges::distance(lines.begin(), separator));
+
+        auto table = ParsedTable {};
+        if (separatorIndex > 0)
+            table.headers = splitTableRow(lines[separatorIndex - 1]);
+        table.alignments = parseTableAlignments(lines[separatorIndex]);
+        table.columnCount = table.headers.size();
+        for (auto const& line: lines.subspan(separatorIndex + 1))
+        {
+            auto cells = splitTableRow(line);
+            cells.resize(table.columnCount);
+            table.rows.push_back(std::move(cells));
+        }
+        table.alignments.resize(table.columnCount, TableAlignment::Left);
+        return table;
+    }
+
+    /// @brief A parsed table with what drawing it needs: its column widths, borders and theme.
+    struct TableLayout
+    {
+        ParsedTable table;          ///< The cells and alignments.
+        std::vector<int> widths;    ///< Each column's content width.
+        BorderChars border;         ///< The box-drawing characters.
+        MarkdownTheme const& theme; ///< The theme to style with.
+    };
+
+    /// @brief A horizontal border line of the table, from @p left over each column to @p right.
+    /// @param layout The table.
+    /// @param left The leftmost character.
+    /// @param mid The character between two columns.
+    /// @param right The rightmost character.
+    auto tableBorderLine(TableLayout const& layout,
+                         std::string_view left,
+                         std::string_view mid,
+                         std::string_view right) -> StyledLine
+    {
+        auto borderText = std::string(left);
+        for (auto const column: std::views::iota(0uz, layout.table.columnCount))
+        {
+            for ([[maybe_unused]] auto const _: std::views::iota(0, layout.widths[column] + 2))
+                borderText.append(layout.border.horizontal);
+            if (column + 1 < layout.table.columnCount)
+                borderText.append(mid);
+        }
+        borderText.append(right);
+        return { { .text = std::move(borderText), .style = layout.theme.tableBorder } };
+    }
+
+    /// @brief A row line of the table: each cell aligned to its column and padded, between borders.
+    /// @param layout The table.
+    /// @param cells The row's cell texts; missing cells are empty.
+    /// @param cellStyle The style a cell's unemphasized spans take.
+    auto tableRowLine(TableLayout const& layout,
+                      std::vector<std::string> const& cells,
+                      Style const& cellStyle) -> StyledLine
+    {
+        auto const vertical = std::string(layout.border.vertical);
+        auto styledLine = StyledLine { { .text = vertical, .style = layout.theme.tableBorder } };
+        for (auto const column: std::views::iota(0uz, layout.table.columnCount))
+        {
+            auto const& text = (column < cells.size()) ? cells[column] : std::string {};
+            auto const aligned = alignCell(text, layout.widths[column], layout.table.alignments[column]);
+            styledLine.push_back({ .text = " ", .style = {} });
+            appendRestyledInline(styledLine, aligned, layout.theme, &hasNoEmphasis, cellStyle);
+            styledLine.push_back({ .text = " ", .style = {} });
+            styledLine.push_back({ .text = vertical, .style = layout.theme.tableBorder });
+        }
+        return styledLine;
+    }
+
+    /// @brief Draws buffered table lines, at least one of them a separator, as a bordered table.
+    /// @param lines The buffered table lines.
+    /// @param theme The theme to style with.
+    /// @param out Receives the table's lines, none of them wrappable.
+    void renderTable(std::span<std::string const> lines,
+                     MarkdownTheme const& theme,
+                     std::vector<ProducedLine>& out)
+    {
+        auto table = parseBufferedTable(lines);
+        auto widths = computeColumnWidths(table);
+        auto const layout = TableLayout { .table = std::move(table),
+                                          .widths = std::move(widths),
+                                          .border = BorderChars::fromStyle(BorderStyle::Rounded),
+                                          .theme = theme };
+        auto const& border = layout.border;
+        auto const emit = [&](StyledLine line) {
+            out.push_back({ .line = std::move(line), .wrapping = LineWrapping::Keep });
+        };
+
+        emit(tableBorderLine(layout, border.topLeft, border.topT, border.topRight));
+        emit(tableRowLine(layout, layout.table.headers, theme.tableHeader));
+        emit(tableBorderLine(layout, border.leftT, border.cross, border.rightT));
+        for (auto const& row: layout.table.rows)
+            emit(tableRowLine(layout, row, theme.tableCell));
+        emit(tableBorderLine(layout, border.bottomLeft, border.bottomT, border.bottomRight));
+    }
+
+    /// @brief Converts markdown to styled lines one source line at a time.
+    ///
+    /// The state between lines is an open fenced code block, or the table rows buffered until the
+    /// first line that is not one, since a table is laid out only once all its rows are known.
+    class MarkdownLineConverter
+    {
+      public:
+        /// @param theme The theme to style with.
+        /// @param highlighters The languages a code fence may name beyond the built-in ones, or nullptr.
+        /// @param out Receives every produced line, in order.
+        MarkdownLineConverter(MarkdownTheme const& theme,
+                              SyntaxHighlighterRegistry const* highlighters,
+                              std::vector<ProducedLine>& out):
+            _theme { theme }, _highlighters { highlighters }, _out { out }
+        {
+        }
+
+        /// @brief Converts the next source line.
+        void feed(std::string_view line)
+        {
+            if (!_codeBlock)
+            {
+                if (detectTableRow(line))
+                {
+                    _tableLines.emplace_back(line);
+                    return;
+                }
+                flushTable();
+            }
+            _out.push_back({ .line = convertLine(line), .wrapping = LineWrapping::ToWidth });
+        }
+
+        /// @brief Ends the input, drawing a table still being buffered.
+        void finish() { flushTable(); }
+
+      private:
+        /// @brief Converts a line that is not a table row.
+        auto convertLine(std::string_view line) -> StyledLine
+        {
+            if (_codeBlock)
+                return convertCodeLine(line);
+            if (auto const fence = detectCodeFence(line); !fence.empty())
+            {
+                _codeBlock = FencedCodeBlock {
+                    .fence = std::string(fence),
+                    .language = detectLanguageFromFenceTag(extractFenceLanguage(line), _highlighters),
+                    .state = HighlightState::Normal,
+                };
+                return {};
+            }
+            if (line.empty())
+                return {};
+            return renderProseLine(line, _theme);
+        }
+
+        /// @brief Converts a line inside the open code block, or closes it on a long enough fence.
+        auto convertCodeLine(std::string_view line) -> StyledLine
+        {
+            auto const fence = detectCodeFence(line);
+            if (!fence.empty() && fence.size() >= _codeBlock->fence.size())
+            {
+                _codeBlock.reset();
+                return {};
+            }
+            if (_codeBlock->language == LanguageId::None)
+                return { { .text = std::string(line), .style = _theme.codeBlock } };
+            auto [highlights, nextState] =
+                highlightLine(line, _codeBlock->language, _codeBlock->state, _highlighters);
+            _codeBlock->state = nextState;
+            return styleHighlightRuns(line, highlights, _theme.codeBlock);
+        }
+
+        /// @brief Draws the buffered table rows, as a table when one of them is a separator and as
+        ///        paragraphs otherwise.
+        void flushTable()
+        {
+            if (_tableLines.empty())
+                return;
+            if (std::ranges::any_of(_tableLines,
+                                    [](std::string const& line) { return detectTableSeparator(line); }))
+                renderTable(_tableLines, _theme, _out);
+            else
+                for (auto const& line: _tableLines)
+                    _out.push_back(
+                        { .line = parseInlineMarkdown(line, _theme), .wrapping = LineWrapping::ToWidth });
+            _tableLines.clear();
+        }
+
+        MarkdownTheme const& _theme;
+        SyntaxHighlighterRegistry const* _highlighters;
+        std::vector<ProducedLine>& _out;
+        std::optional<FencedCodeBlock> _codeBlock;
+        std::vector<std::string> _tableLines;
+    };
+
 } // namespace
 
 StyledText StyledText::fromPlainText(std::string_view text, int maxWidth, Style baseStyle)
@@ -252,300 +649,26 @@ StyledText StyledText::fromMarkdown(std::string_view markdown,
                                     SyntaxHighlighterRegistry const* highlighters)
 {
     static auto const defaultTheme = MarkdownRenderer::defaultTheme();
-    MarkdownTheme const& mdTheme = theme ? *theme : defaultTheme;
+
+    auto produced = std::vector<ProducedLine> {};
+    auto converter = MarkdownLineConverter { theme ? *theme : defaultTheme, highlighters, produced };
+    for (auto const line: splitLines(markdown))
+        converter.feed(line);
+    converter.finish();
 
     StyledText result;
-    bool inCodeBlock = false;
-    std::string codeFence;
-    auto codeLanguage = LanguageId::None;
-    auto codeHighlightState = HighlightState::Normal;
-
-    // Table buffering state
-    bool inTable = false;
-    std::vector<std::string> tableLines;
-    bool tableSeparatorSeen = false;
-
-    // Emits a styled line, applying word-wrap if needed.
-    auto emitLine = [&](StyledLine styledLine) {
-        if (maxWidth > 0 && !styledLine.empty())
+    for (auto& [line, wrapping]: produced)
+    {
+        if (wrapping == LineWrapping::ToWidth && maxWidth > 0 && !line.empty())
         {
-            auto wrapped = wrapLine(styledLine, maxWidth);
-            for (auto& wrappedLine: wrapped)
+            for (auto& wrappedLine: wrapLine(line, maxWidth))
                 result.addLine(std::move(wrappedLine));
         }
         else
         {
-            result.addLine(std::move(styledLine));
+            result.addLine(std::move(line));
         }
-    };
-
-    // Flushes buffered table lines into the result.
-    auto flushTable = [&]() {
-        inTable = false;
-        if (!tableSeparatorSeen)
-        {
-            // Not a valid table — render as plain paragraphs.
-            for (auto const& bufferedLine: tableLines)
-            {
-                auto inlineSpans = parseInlineMarkdown(bufferedLine, mdTheme);
-                StyledLine styledLine;
-                for (auto& span: inlineSpans)
-                    styledLine.push_back(std::move(span));
-                emitLine(std::move(styledLine));
-            }
-            tableLines.clear();
-            tableSeparatorSeen = false;
-            return;
-        }
-
-        // Parse into a ParsedTable.
-        auto table = ParsedTable {};
-        auto separatorIdx = std::size_t { 0 };
-        for (auto const i: std::views::iota(0uz, tableLines.size()))
-        {
-            if (detectTableSeparator(tableLines[i]))
-            {
-                separatorIdx = i;
-                break;
-            }
-        }
-
-        if (separatorIdx > 0)
-            table.headers = splitTableRow(tableLines[separatorIdx - 1]);
-
-        table.alignments = parseTableAlignments(tableLines[separatorIdx]);
-        table.columnCount = table.headers.size();
-
-        for (auto const i: std::views::iota(separatorIdx + 1, tableLines.size()))
-        {
-            auto cells = splitTableRow(tableLines[i]);
-            cells.resize(table.columnCount);
-            table.rows.push_back(std::move(cells));
-        }
-        table.alignments.resize(table.columnCount, TableAlignment::Left);
-
-        auto const widths = computeColumnWidths(table);
-        auto const border = BorderChars::fromStyle(BorderStyle::Rounded);
-
-        // Helper: build a horizontal border StyledLine.
-        auto buildHLine = [&](std::string_view left, std::string_view mid, std::string_view right) {
-            std::string borderStr;
-            borderStr.append(left);
-            for (auto const col: std::views::iota(0uz, table.columnCount))
-            {
-                for ([[maybe_unused]] auto _: std::views::iota(0, widths[col] + 2))
-                    borderStr.append(border.horizontal);
-                if (col + 1 < table.columnCount)
-                    borderStr.append(mid);
-            }
-            borderStr.append(right);
-            StyledLine styledLine;
-            styledLine.push_back({ .text = std::move(borderStr), .style = mdTheme.tableBorder });
-            result.addLine(std::move(styledLine)); // No word-wrap for table lines
-        };
-
-        // Helper: build a row StyledLine.
-        auto buildRow = [&](std::vector<std::string> const& cells, Style const& cellStyle) {
-            StyledLine styledLine;
-            std::string const vertStr(border.vertical);
-            styledLine.push_back({ .text = vertStr, .style = mdTheme.tableBorder });
-            for (auto const col: std::views::iota(0uz, table.columnCount))
-            {
-                auto const& text = (col < cells.size()) ? cells[col] : std::string {};
-                auto const alignment =
-                    (col < table.alignments.size()) ? table.alignments[col] : TableAlignment::Left;
-                auto const aligned = alignCell(text, widths[col], alignment);
-
-                styledLine.push_back({ .text = " ", .style = {} });
-                // Parse inline markdown in cell content
-                auto inlineSpans = parseInlineMarkdown(aligned, mdTheme);
-                for (auto& span: inlineSpans)
-                {
-                    // Apply cell style to unstyled spans
-                    if (std::holds_alternative<std::monostate>(span.style.fg) && !span.style.bold
-                        && !span.style.italic && !span.style.dim)
-                        span.style = cellStyle;
-                    styledLine.push_back(std::move(span));
-                }
-                styledLine.push_back({ .text = " ", .style = {} });
-                styledLine.push_back({ .text = vertStr, .style = mdTheme.tableBorder });
-            }
-            result.addLine(std::move(styledLine)); // No word-wrap for table lines
-        };
-
-        buildHLine(border.topLeft, border.topT, border.topRight);
-        buildRow(table.headers, mdTheme.tableHeader);
-        buildHLine(border.leftT, border.cross, border.rightT);
-        for (auto const& row: table.rows)
-            buildRow(row, mdTheme.tableCell);
-        buildHLine(border.bottomLeft, border.bottomT, border.bottomRight);
-
-        tableLines.clear();
-        tableSeparatorSeen = false;
-    };
-
-    auto pos = std::size_t { 0 };
-    while (pos < markdown.size())
-    {
-        auto const lineEnd = markdown.find('\n', pos);
-        auto const line =
-            (lineEnd != std::string_view::npos) ? markdown.substr(pos, lineEnd - pos) : markdown.substr(pos);
-
-        // Table row interception
-        if (!inCodeBlock)
-        {
-            if (inTable)
-            {
-                if (detectTableRow(line))
-                {
-                    tableLines.emplace_back(line);
-                    if (detectTableSeparator(line))
-                        tableSeparatorSeen = true;
-                    pos = (lineEnd != std::string_view::npos) ? lineEnd + 1 : markdown.size();
-                    continue;
-                }
-                // Not a table row — flush and fall through to normal processing.
-                flushTable();
-            }
-            else if (detectTableRow(line))
-            {
-                inTable = true;
-                tableLines.clear();
-                tableSeparatorSeen = false;
-                tableLines.emplace_back(line);
-                if (detectTableSeparator(line))
-                    tableSeparatorSeen = true;
-                pos = (lineEnd != std::string_view::npos) ? lineEnd + 1 : markdown.size();
-                continue;
-            }
-        }
-
-        StyledLine styledLine;
-
-        if (inCodeBlock)
-        {
-            auto const fence = detectCodeFence(line);
-            if (!fence.empty() && fence.size() >= codeFence.size())
-            {
-                inCodeBlock = false;
-                codeFence.clear();
-                codeLanguage = LanguageId::None;
-                codeHighlightState = HighlightState::Normal;
-            }
-            else
-            {
-                if (codeLanguage != LanguageId::None)
-                {
-                    auto [highlights, newState] =
-                        highlightLine(line, codeLanguage, codeHighlightState, highlighters);
-                    codeHighlightState = newState;
-                    auto const& currentTh = currentTheme();
-                    // Build styled spans from highlight categories
-                    auto hlPos = std::size_t { 0 };
-                    while (hlPos < line.size())
-                    {
-                        auto const cat =
-                            (hlPos < highlights.size()) ? highlights[hlPos] : HighlightCategory::Default;
-                        auto spanEnd = hlPos + 1;
-                        while (spanEnd < line.size() && spanEnd < highlights.size()
-                               && highlights[spanEnd] == cat)
-                            ++spanEnd;
-                        auto style = mdTheme.codeBlock;
-                        style.fg = categoryColor(cat, currentTh);
-                        styledLine.push_back(
-                            { .text = std::string(line.substr(hlPos, spanEnd - hlPos)), .style = style });
-                        hlPos = spanEnd;
-                    }
-                }
-                else
-                {
-                    styledLine.push_back({ .text = std::string(line), .style = mdTheme.codeBlock });
-                }
-            }
-        }
-        else
-        {
-            auto const fence = detectCodeFence(line);
-            if (!fence.empty())
-            {
-                inCodeBlock = true;
-                codeFence = std::string(fence);
-                codeLanguage = detectLanguageFromFenceTag(extractFenceLanguage(line), highlighters);
-                codeHighlightState = HighlightState::Normal;
-            }
-            else if (line.empty())
-            {
-                // Empty line
-            }
-            else
-            {
-                // Heading
-                auto const headingLevel = detectHeadingLevel(line);
-                if (headingLevel > 0)
-                {
-                    auto const text = line.substr(static_cast<std::size_t>(headingLevel) + 1);
-                    Style headingStyle;
-                    switch (headingLevel)
-                    {
-                        case 1: headingStyle = mdTheme.heading1; break;
-                        case 2: headingStyle = mdTheme.heading2; break;
-                        default: headingStyle = mdTheme.heading3; break;
-                    }
-                    styledLine.push_back({ .text = std::string(text), .style = headingStyle });
-                }
-                // Blockquote
-                else if (auto const bqLen = detectBlockquote(line); bqLen > 0)
-                {
-                    styledLine.push_back(
-                        { .text = "\xe2\x94\x82 ",
-                          .style = mdTheme.blockquote }); // U+2502 BOX DRAWINGS LIGHT VERTICAL
-                    auto inlineSpans = parseInlineMarkdown(line.substr(bqLen), mdTheme);
-                    for (auto& span: inlineSpans)
-                    {
-                        if (std::holds_alternative<std::monostate>(span.style.fg)
-                            && std::holds_alternative<std::monostate>(span.style.bg))
-                            span.style = mdTheme.blockquote;
-                        styledLine.push_back(std::move(span));
-                    }
-                }
-                // List item
-                else if (auto const listLen = detectListMarker(line); listLen > 0)
-                {
-                    auto const markerEnd = line.find(' ', 0);
-                    if (markerEnd != std::string_view::npos && markerEnd < listLen)
-                    {
-                        styledLine.push_back({ .text = std::string(line.substr(0, markerEnd + 1)),
-                                               .style = mdTheme.listMarker });
-                        auto inlineSpans = parseInlineMarkdown(line.substr(listLen), mdTheme);
-                        for (auto& span: inlineSpans)
-                            styledLine.push_back(std::move(span));
-                    }
-                    else
-                    {
-                        auto inlineSpans = parseInlineMarkdown(line, mdTheme);
-                        for (auto& span: inlineSpans)
-                            styledLine.push_back(std::move(span));
-                    }
-                }
-                // Regular paragraph line
-                else
-                {
-                    auto inlineSpans = parseInlineMarkdown(line, mdTheme);
-                    for (auto& span: inlineSpans)
-                        styledLine.push_back(std::move(span));
-                }
-            }
-        }
-
-        emitLine(std::move(styledLine));
-
-        pos = (lineEnd != std::string_view::npos) ? lineEnd + 1 : markdown.size();
     }
-
-    // Flush any pending table at end of input.
-    if (inTable)
-        flushTable();
-
     return result;
 }
 

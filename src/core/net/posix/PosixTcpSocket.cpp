@@ -48,6 +48,11 @@ std::expected<void, NetError> bindTcpHandle(platform::NativeHandle socket, Resol
     return {};
 }
 
+ListenBacklogDialect nativeListenBacklogDialect() noexcept
+{
+    return ListenBacklogDialect::Posix;
+}
+
 std::expected<void, NetError> listenTcpHandle(platform::NativeHandle socket, int backlog)
 {
     if (::listen(socket, backlog) != 0)

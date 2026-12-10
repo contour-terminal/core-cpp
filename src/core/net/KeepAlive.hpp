@@ -47,6 +47,7 @@ enum class KeepAlive : std::uint8_t
 /// |---|---|
 /// | Linux, macOS | `idle + count * interval` = **16 s** |
 /// | Windows | `idle + 10 * interval` = **30 s** |
+/// | Mac OS X before 10.8 | not armed: it has no `TCP_KEEPINTVL`/`TCP_KEEPCNT` (`Unsupported`) |
 ///
 /// **The Windows row is not a typo and @c count is not honoured there.** `SIO_KEEPALIVE_VALS`
 /// takes the idle time and the interval only; the probe count has been fixed at 10 by the OS

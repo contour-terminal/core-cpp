@@ -10,7 +10,10 @@
 
 #include <algorithm>
 #include <ranges>
+#include <span>
+#include <string_view>
 #include <type_traits>
+#include <vector>
 
 using core::tui::test::requireCell;
 
@@ -419,4 +422,138 @@ TEST_CASE("QuestionComponent.injectedClockReachesTheInputField")
           == &core::defaultSteadyClock());
 
     STATIC_CHECK_FALSE(std::is_constructible_v<QuestionComponent, QuestionConfig, core::ManualClock>);
+}
+
+// ============================================================================
+// processInput characterization: every mode and focus, step by step
+// ============================================================================
+
+namespace
+{
+
+/// One input and what the component must answer and become after it.
+struct InputStep
+{
+    InputEvent event;        ///< The input fed to processInput().
+    std::string_view label;  ///< What the step is, for failure messages.
+    QuestionAction action;   ///< The action processInput() must return.
+    bool otherActive;        ///< isOtherActive() after the step.
+    CursorShape cursorShape; ///< cursorShape() after the step: SteadyBar while the input field has focus.
+};
+
+/// Feeds @p steps to @p comp in order and checks each one's outcome.
+void runSteps(QuestionComponent& comp, std::span<InputStep const> steps)
+{
+    for (auto const& step: steps)
+    {
+        INFO(step.label);
+        CHECK(comp.processInput(step.event) == step.action);
+        CHECK(comp.isOtherActive() == step.otherActive);
+        CHECK(comp.cursorShape() == step.cursorShape);
+    }
+}
+
+constexpr auto Bar = CursorShape::SteadyBar;
+constexpr auto NoBar = CursorShape::Default;
+
+} // namespace
+
+TEST_CASE("QuestionComponent.processInput_freeTextMapsEveryFieldOutcome", "[tui][question]")
+{
+    auto comp = QuestionComponent(QuestionConfig { .questionText = "Name?" });
+    auto const steps = std::vector<InputStep> {
+        { charKey('d', Modifier::Ctrl), "Ctrl+D on empty is Eof", QuestionAction::Cancelled, false, Bar },
+        { charKey('t', Modifier::Ctrl), "AgentMode is no question action", QuestionAction::None, false, Bar },
+        { charKey('x'), "typing changes", QuestionAction::Changed, false, Bar },
+        { specialKey(KeyCode::Enter), "Enter submits", QuestionAction::Confirmed, false, Bar },
+        { specialKey(KeyCode::Escape), "Escape cancels", QuestionAction::Cancelled, false, Bar },
+    };
+    runSteps(comp, steps);
+}
+
+TEST_CASE("QuestionComponent.processInput_multiSelectOtherFocusCycle", "[tui][question]")
+{
+    auto comp = QuestionComponent(QuestionConfig {
+        .questionText = "Pick:",
+        .options = { "A", "B" },
+        .multiSelect = true,
+        .allowOther = true,
+    });
+    auto const steps = std::vector<InputStep> {
+        { specialKey(KeyCode::Tab), "Tab without Other does nothing", QuestionAction::None, false, NoBar },
+        { specialKey(KeyCode::Down), "Down moves to B", QuestionAction::Changed, false, NoBar },
+        { charKey(' '), "toggling B leaves Other alone", QuestionAction::Changed, false, NoBar },
+        { specialKey(KeyCode::Down), "Down moves to Other", QuestionAction::Changed, false, NoBar },
+        { charKey(' '), "toggling Other on focuses the field", QuestionAction::Changed, true, Bar },
+        { charKey('d', Modifier::Ctrl), "Eof in the field is nothing", QuestionAction::None, true, Bar },
+        { charKey('c', Modifier::Ctrl),
+          "Ctrl+C in the field copies, it does not cancel",
+          QuestionAction::None,
+          true,
+          Bar },
+        { charKey('z'), "typing into the field", QuestionAction::Changed, true, Bar },
+        { charKey('t', Modifier::Ctrl),
+          "AgentMode in the field is nothing",
+          QuestionAction::None,
+          true,
+          Bar },
+        { specialKey(KeyCode::Tab), "Tab returns to the list", QuestionAction::Changed, true, NoBar },
+        { specialKey(KeyCode::Tab), "Tab on checked Other refocuses", QuestionAction::Changed, true, Bar },
+        { specialKey(KeyCode::Escape), "Escape returns to the list", QuestionAction::Changed, true, NoBar },
+        { charKey(' '), "toggling Other off hides the field", QuestionAction::Changed, false, NoBar },
+        { charKey(' '), "toggling Other on again", QuestionAction::Changed, true, Bar },
+        { specialKey(KeyCode::Enter), "Enter in the field confirms", QuestionAction::Confirmed, true, Bar },
+    };
+    runSteps(comp, steps);
+    CHECK(comp.answer() == "B, z");
+}
+
+TEST_CASE("QuestionComponent.processInput_multiSelectListOutcomes", "[tui][question]")
+{
+    auto comp = QuestionComponent(QuestionConfig {
+        .questionText = "Pick:",
+        .options = { "A", "B" },
+        .multiSelect = true,
+        .allowOther = false,
+    });
+    auto const steps = std::vector<InputStep> {
+        { charKey('q', Modifier::Ctrl), "unbound key", QuestionAction::None, false, NoBar },
+        { charKey(' '), "toggle without an Other item", QuestionAction::Changed, false, NoBar },
+        { specialKey(KeyCode::Enter), "Enter confirms", QuestionAction::Confirmed, false, NoBar },
+        { specialKey(KeyCode::Escape), "Escape cancels", QuestionAction::Cancelled, false, NoBar },
+    };
+    runSteps(comp, steps);
+}
+
+TEST_CASE("QuestionComponent.processInput_singleSelectOtherField", "[tui][question]")
+{
+    auto comp = QuestionComponent(QuestionConfig {
+        .questionText = "Pick:",
+        .options = { "A" },
+        .allowOther = true,
+    });
+    auto const steps = std::vector<InputStep> {
+        { charKey('q', Modifier::Ctrl), "unbound key on the list", QuestionAction::None, false, NoBar },
+        { specialKey(KeyCode::Down), "Down moves to Other", QuestionAction::Changed, false, NoBar },
+        { specialKey(KeyCode::Enter), "Enter on Other opens the field", QuestionAction::Changed, true, Bar },
+        { charKey('t', Modifier::Ctrl),
+          "AgentMode in the field is nothing",
+          QuestionAction::None,
+          true,
+          Bar },
+        { charKey('d', Modifier::Ctrl), "Eof in the field is nothing", QuestionAction::None, true, Bar },
+        { charKey('c', Modifier::Ctrl),
+          "Ctrl+C in the field copies, it does not cancel",
+          QuestionAction::None,
+          true,
+          Bar },
+        { charKey('k'), "typing into the field", QuestionAction::Changed, true, Bar },
+        { specialKey(KeyCode::Escape), "Escape returns to the list", QuestionAction::Changed, false, NoBar },
+        { specialKey(KeyCode::Escape),
+          "Escape on the list cancels",
+          QuestionAction::Cancelled,
+          false,
+          NoBar },
+    };
+    runSteps(comp, steps);
 }

@@ -499,6 +499,18 @@ class CORE_TUI_CORE_API InputField: public Component
     // Undo/Redo helpers
     void saveUndoState(); ///< Saves current state to undo stack before an editing operation.
 
+    struct RenderStyles; ///< The styles one render resolves (defined in InputField.cpp).
+
+    /// @brief Renders the field on one row, horizontally scrolled to keep the cursor visible.
+    /// @param canvas The canvas to draw on (non-empty).
+    /// @param styles The styles resolved for this render.
+    void renderSingleLine(Canvas& canvas, RenderStyles const& styles);
+
+    /// @brief Renders the field one buffer line per row, vertically scrolled to keep the cursor visible.
+    /// @param canvas The canvas to draw on (non-empty).
+    /// @param styles The styles resolved for this render.
+    void renderMultiline(Canvas& canvas, RenderStyles const& styles);
+
     /// @brief Renders ghost text character-by-character with per-column decorator background.
     void renderGhostText(Canvas& canvas, int row, int& col, Style const& ghostStyle) const;
 

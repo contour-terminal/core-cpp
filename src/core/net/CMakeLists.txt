@@ -150,6 +150,7 @@ core_cpp_add_module(net KIND STATIC
         ITlsSession.hpp
         KeepAlive.hpp
         LingeringClose.hpp
+        ListenBacklog.hpp
         PlatformLoop.hpp
         ReadinessDial.hpp
         SharedPortDatagram.hpp
@@ -428,6 +429,7 @@ core_cpp_add_test(net
         IoAwaitable_test.cpp
         IpSocketAddress_test.cpp
         LingeringClose_test.cpp
+        ListenBacklog_test.cpp
         LoopTeardown_test.cpp
         ReadinessDial_test.cpp
         SharedPortDatagram_test.cpp

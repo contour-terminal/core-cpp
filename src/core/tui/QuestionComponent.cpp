@@ -11,6 +11,33 @@
 namespace core::tui
 {
 
+namespace
+{
+    /// @brief Whether @p event is a press of @p key.
+    /// @param event The input event.
+    /// @param key The key to look for.
+    /// @return True for a KeyEvent of @p key, whatever its modifiers.
+    [[nodiscard]] bool isKey(InputEvent const& event, KeyCode key) noexcept
+    {
+        auto const* const keyEvent = std::get_if<KeyEvent>(&event);
+        return keyEvent != nullptr && keyEvent->key == key;
+    }
+
+    /// @brief What an "Other..." field's outcome means for the question: only a submit or a change
+    /// counts; an abort or end of input there does not cancel the question.
+    /// @param action The InputField's action.
+    /// @return The question's action.
+    [[nodiscard]] QuestionAction otherFieldAction(InputFieldAction action) noexcept
+    {
+        switch (action)
+        {
+            case InputFieldAction::Submit: return QuestionAction::Confirmed;
+            case InputFieldAction::Changed: return QuestionAction::Changed;
+            default: return QuestionAction::None;
+        }
+    }
+} // namespace
+
 QuestionComponent::QuestionComponent(QuestionConfig config, IClock const& clock):
     _config(std::move(config)), _inputField(clock)
 {
@@ -225,122 +252,104 @@ Size QuestionComponent::preferredSize() const
 auto QuestionComponent::processInput(InputEvent const& event) -> QuestionAction
 {
     if (isFreeTextOnly())
-    {
-        // Free-text only: intercept Escape, delegate rest to InputField
-        if (auto const* key = std::get_if<KeyEvent>(&event))
-        {
-            if (key->key == KeyCode::Escape)
-                return QuestionAction::Cancelled;
-        }
-        auto const action = _inputField.processEvent(event);
-        switch (action)
-        {
-            case InputFieldAction::Submit: return QuestionAction::Confirmed;
-            case InputFieldAction::Abort:
-            case InputFieldAction::Eof: return QuestionAction::Cancelled;
-            case InputFieldAction::Changed: return QuestionAction::Changed;
-            default: return QuestionAction::None;
-        }
-    }
-
+        return processFreeTextInput(event);
     if (_config.multiSelect)
-    {
-        // Multi-select mode
-        if (_inputFocused && _otherActive)
-        {
-            // Input field is focused — handle Tab/Escape to return to list
-            if (auto const* key = std::get_if<KeyEvent>(&event))
-            {
-                if (key->key == KeyCode::Tab || key->key == KeyCode::Escape)
-                {
-                    _inputFocused = false;
-                    return QuestionAction::Changed;
-                }
-            }
-            auto const action = _inputField.processEvent(event);
-            switch (action)
-            {
-                case InputFieldAction::Submit: return QuestionAction::Confirmed;
-                case InputFieldAction::Changed: return QuestionAction::Changed;
-                default: return QuestionAction::None;
-            }
-        }
-
-        // List is focused
-        auto const action = _list.processEvent(event);
-        switch (action)
-        {
-            case ListAction::Toggled: {
-                auto const idx = _list.selectedIndex();
-                auto const otherIdx = otherItemIndex();
-                if (otherIdx >= 0 && std::cmp_equal(idx, otherIdx))
-                {
-                    _otherActive = _list.isChecked(idx);
-                    if (_otherActive)
-                        _inputFocused = true;
-                }
-                return QuestionAction::Changed;
-            }
-            case ListAction::Selected: return QuestionAction::Confirmed; // Enter confirms all checked
-            case ListAction::Cancelled: return QuestionAction::Cancelled;
-            case ListAction::Changed: return QuestionAction::Changed;
-            default: {
-                // Tab to focus InputField when on Other and it's checked
-                if (auto const* key = std::get_if<KeyEvent>(&event))
-                {
-                    if (key->key == KeyCode::Tab && _otherActive)
-                    {
-                        _inputFocused = true;
-                        return QuestionAction::Changed;
-                    }
-                }
-                return QuestionAction::None;
-            }
-        }
-    }
-
-    // Single-select mode
+        return _inputFocused && _otherActive ? processMultiSelectFieldInput(event)
+                                             : processMultiSelectListInput(event);
     if (_otherActive)
-    {
-        // "Other..." is active — InputField shown
-        if (auto const* key = std::get_if<KeyEvent>(&event))
-        {
-            if (key->key == KeyCode::Escape)
-            {
-                _otherActive = false;
-                _inputFocused = false;
-                return QuestionAction::Changed; // Go back to list
-            }
-        }
-        auto const action = _inputField.processEvent(event);
-        switch (action)
-        {
-            case InputFieldAction::Submit: return QuestionAction::Confirmed;
-            case InputFieldAction::Changed: return QuestionAction::Changed;
-            default: return QuestionAction::None;
-        }
-    }
+        return processSingleSelectFieldInput(event);
+    return processSingleSelectListInput(event);
+}
 
-    // Single-select, list is active
-    auto const action = _list.processEvent(event);
-    switch (action)
+auto QuestionComponent::processFreeTextInput(InputEvent const& event) -> QuestionAction
+{
+    // Escape cancels; the rest goes to the InputField, whose abort and end of input cancel too.
+    if (isKey(event, KeyCode::Escape))
+        return QuestionAction::Cancelled;
+    switch (_inputField.processEvent(event))
     {
-        case ListAction::Selected: {
-            auto const idx = _list.selectedIndex();
-            auto const otherIdx = otherItemIndex();
-            if (otherIdx >= 0 && std::cmp_equal(idx, otherIdx))
-            {
-                // Transition to "Other..." InputField
-                _otherActive = true;
-                _inputFocused = true;
-                return QuestionAction::Changed;
-            }
-            return QuestionAction::Confirmed;
-        }
-        case ListAction::Cancelled: return QuestionAction::Cancelled;
-        case ListAction::Changed: return QuestionAction::Changed;
+        case InputFieldAction::Abort:
+        case InputFieldAction::Eof: return QuestionAction::Cancelled;
+        case InputFieldAction::Submit: return QuestionAction::Confirmed;
+        case InputFieldAction::Changed: return QuestionAction::Changed;
         default: return QuestionAction::None;
     }
+}
+
+auto QuestionComponent::processMultiSelectFieldInput(InputEvent const& event) -> QuestionAction
+{
+    // The "Other..." field has focus: Tab or Escape returns it to the list.
+    if (isKey(event, KeyCode::Tab) || isKey(event, KeyCode::Escape))
+    {
+        _inputFocused = false;
+        return QuestionAction::Changed;
+    }
+    return otherFieldAction(_inputField.processEvent(event));
+}
+
+auto QuestionComponent::processMultiSelectListInput(InputEvent const& event) -> QuestionAction
+{
+    switch (_list.processEvent(event))
+    {
+        case ListAction::Toggled:
+            if (isOtherSelected())
+            {
+                // Checking "Other..." shows its field and focuses it; unchecking hides it.
+                _otherActive = _list.isChecked(_list.selectedIndex());
+                if (_otherActive)
+                    _inputFocused = true;
+            }
+            return QuestionAction::Changed;
+        case ListAction::Selected: return QuestionAction::Confirmed; // Enter confirms all checked
+        case ListAction::Cancelled: return QuestionAction::Cancelled;
+        case ListAction::Changed: return QuestionAction::Changed;
+        case ListAction::None: break;
+    }
+
+    // Tab focuses the "Other..." field while it is checked.
+    if (isKey(event, KeyCode::Tab) && _otherActive)
+    {
+        _inputFocused = true;
+        return QuestionAction::Changed;
+    }
+    return QuestionAction::None;
+}
+
+auto QuestionComponent::processSingleSelectFieldInput(InputEvent const& event) -> QuestionAction
+{
+    // The "Other..." field replaces the list: Escape goes back to the list.
+    if (isKey(event, KeyCode::Escape))
+    {
+        _otherActive = false;
+        _inputFocused = false;
+        return QuestionAction::Changed;
+    }
+    return otherFieldAction(_inputField.processEvent(event));
+}
+
+auto QuestionComponent::processSingleSelectListInput(InputEvent const& event) -> QuestionAction
+{
+    switch (_list.processEvent(event))
+    {
+        case ListAction::Selected:
+            if (!isOtherSelected())
+                return QuestionAction::Confirmed;
+            // Transition to the "Other..." InputField
+            _otherActive = true;
+            _inputFocused = true;
+            return QuestionAction::Changed;
+        case ListAction::Cancelled: return QuestionAction::Cancelled;
+        case ListAction::Changed: return QuestionAction::Changed;
+        case ListAction::None:
+        case ListAction::Toggled: return QuestionAction::None;
+    }
+    return QuestionAction::None;
+}
+
+bool QuestionComponent::isOtherSelected() const noexcept
+{
+    auto const otherIdx = otherItemIndex();
+    return otherIdx >= 0 && std::cmp_equal(_list.selectedIndex(), otherIdx);
 }
 
 std::optional<QuestionResult> QuestionComponent::step(InputEvent const& event)
