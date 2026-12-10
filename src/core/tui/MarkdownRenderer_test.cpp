@@ -10,6 +10,7 @@
 #include <array>
 #include <cstdint>
 #include <format>
+#include <limits>
 #include <optional>
 #include <ranges>
 #include <string>
@@ -1690,7 +1691,7 @@ TEST_CASE("MarkdownRenderer.stream.a_builtin_fence_tag_still_highlights_beside_a
 }
 
 // ============================================================================
-// Characterization: inline spans, pinned as golden output
+// Characterization: inline spans and the compact/plain table layouts, pinned as golden output
 // ============================================================================
 
 namespace
@@ -1750,6 +1751,18 @@ class GoldenOutput: public TerminalOutput
     renderer.render(markdown);
     return output.log;
 }
+
+/// @brief Renders @p markdown as a table in @p style and returns the plain text written.
+[[nodiscard]] auto renderTableText(std::string_view markdown, TableRenderStyle style, int maxWidth = 0)
+    -> std::string
+{
+    TextCapturingOutput output;
+    MarkdownRenderer renderer(output);
+    renderer.setTableRenderStyle(style);
+    renderer.setMaxWidth(maxWidth);
+    renderer.render(markdown);
+    return output.captured;
+}
 } // namespace
 
 TEST_CASE("MarkdownRenderer.inline.golden_emphasis_and_code")
@@ -1783,4 +1796,78 @@ TEST_CASE("MarkdownRenderer.inline.golden_base_underline_is_inherited")
     // A heading 2 is underlined; its inline emphasis, code and links keep the underline.
     CHECK(renderGolden("## H *i* `c` [l](https://l.org)\n")
           == "[H |bu][i|iu][ |bu][c|ug][ |bu]<https://l.org>[l|uf]</>{\n}");
+}
+
+TEST_CASE("MarkdownRenderer.table.compact_golden")
+{
+    auto const markdown =
+        std::string_view { "| L | C | R |\n|:--|:-:|--:|\n| a | b | c |\n| long cell | x | 1 |\n" };
+    CHECK(renderTableText(markdown, TableRenderStyle::Compact)
+          == "  L           C     R\n"
+             "  ---------  ---  ---\n"
+             "  a           b     c\n"
+             "  long cell   x     1\n");
+    CHECK(renderTableText(markdown, TableRenderStyle::Plain)
+          == "  L           C     R\n"
+             "  a           b     c\n"
+             "  long cell   x     1\n");
+}
+
+TEST_CASE("MarkdownRenderer.table.compact_golden_short_row_and_inline_markdown")
+{
+    CHECK(renderTableText("| A | B |\n|---|---|\n| **bold** |\n| `x` | [l](https://l.org) |\n",
+                          TableRenderStyle::Compact)
+          == "  A     B  \n"
+             "  ----  ---\n"
+             "  bold     \n"
+             "  x     l  \n");
+}
+
+TEST_CASE("MarkdownRenderer.table.compact_golden_shrinks_and_wraps_last_column")
+{
+    CHECK(renderTableText("| Tool | Description |\n|------|-------------|\n| search | Search files in the "
+                          "entire project directory tree |\n",
+                          TableRenderStyle::Compact,
+                          30)
+          == "  Tool    Description         \n"
+             "  ------  --------------------\n"
+             "  search  Search files in the \n"
+             "          entire project      \n"
+             "          directory tree      \n");
+    // Too narrow for the last column's minimum of three: it keeps its width and wraps only.
+    CHECK(renderTableText("| Toolname | Description |\n|------|-------------|\n| search | Search files |\n",
+                          TableRenderStyle::Plain,
+                          12)
+          == "  Toolname  Description \n"
+             "  search    Search files\n");
+}
+
+TEST_CASE("MarkdownRenderer.table.compact_cell_style_callback")
+{
+    GoldenOutput output;
+    MarkdownRenderer renderer(output);
+    renderer.setTableRenderStyle(TableRenderStyle::Compact);
+    auto calls = std::vector<std::string> {};
+    renderer.setCellStyleCallback(
+        [&calls](std::size_t row, std::size_t col, std::string_view text) -> std::optional<Style> {
+            calls.push_back(
+                std::format("{}:{}:{}",
+                            row == std::numeric_limits<std::size_t>::max() ? -1 : static_cast<int>(row),
+                            col,
+                            text));
+            if (col != 1)
+                return std::nullopt;
+            auto style = Style {};
+            style.italic = true;
+            return style;
+        });
+
+    renderer.render("| A | B |\n|---|---|\n| a | b |\n");
+
+    // The header row is reported as row SIZE_MAX (-1 here); a custom style replaces the row's.
+    CHECK(calls == std::vector<std::string> { "-1:0:A", "-1:1:B", "0:0:a", "0:1:b" });
+    CHECK(output.log
+          == "{  }{}[A|b]{  }{  }{}[B|i]{  }{\n}"
+             "{  }[---|d]{  }[---|d]{\n}"
+             "{  }{}[a|]{  }{  }{}[b|i]{  }{\n}");
 }

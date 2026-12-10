@@ -12,13 +12,18 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdint>
 #include <format>
+#include <iterator>
 #include <limits>
+#include <numeric>
 #include <optional>
 #include <ranges>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 namespace core::tui
 {
@@ -885,6 +890,236 @@ namespace
         MarkdownTheme const& _theme;
     };
 
+    /// @brief Row index a cell-style callback receives for a table's header row.
+    constexpr auto HeaderRowIndex = std::numeric_limits<std::size_t>::max();
+
+    /// @brief Whether a compact table emphasizes its header row and underlines it.
+    enum class CompactHeader : std::uint8_t
+    {
+        Plain,      ///< The header renders like a data row, with no underline.
+        Emphasized, ///< The header renders in the header style, underlined.
+    };
+
+    /// @brief Whether table cells word-wrap to their column width.
+    enum class CellWrapping : std::uint8_t
+    {
+        Off, ///< Each row is one physical line.
+        On,  ///< A cell wider than its column wraps onto further physical lines.
+    };
+
+    /// @brief The space either side of a cell's content.
+    struct CellPadding
+    {
+        int left = 0;  ///< Columns before the content.
+        int right = 0; ///< Columns after the content.
+    };
+
+    /// @brief How @p alignment distributes @p padding columns around a cell's content.
+    [[nodiscard]] auto splitPadding(TableAlignment alignment, int padding) noexcept -> CellPadding
+    {
+        switch (alignment)
+        {
+            case TableAlignment::Left: return { .left = 0, .right = padding };
+            case TableAlignment::Right: return { .left = padding, .right = 0 };
+            case TableAlignment::Center: return { .left = padding / 2, .right = padding - (padding / 2) };
+        }
+        return { .left = 0, .right = padding };
+    }
+
+    /// @brief A cell's text as it fits its column, and its display width.
+    struct FittedCell
+    {
+        std::string text; ///< The text, truncated with an ellipsis if it was wider than the column.
+        int width;        ///< Its display width.
+    };
+
+    /// @brief Fits @p rawText into @p columnWidth, truncating as a last-resort guard.
+    [[nodiscard]] auto fitCellText(std::string_view rawText, int columnWidth) -> FittedCell
+    {
+        auto const renderedWidth = inlineDisplayWidth(rawText);
+        if (renderedWidth <= columnWidth)
+            return { .text = std::string(rawText), .width = renderedWidth };
+        auto text = truncateToDisplayWidth(rawText, columnWidth);
+        auto const width = inlineDisplayWidth(text);
+        return { .text = std::move(text), .width = width };
+    }
+
+    /// @brief The text of cell @p column of a row, or empty when the row is shorter.
+    [[nodiscard]] auto cellAt(std::span<std::string const> cells, std::size_t column) -> std::string_view
+    {
+        return column < cells.size() ? std::string_view { cells[column] } : std::string_view {};
+    }
+
+    /// @brief The alignment of @p column, Left when the separator row did not give one.
+    [[nodiscard]] auto alignmentOf(ParsedTable const& table, std::size_t column) -> TableAlignment
+    {
+        return column < table.alignments.size() ? table.alignments[column] : TableAlignment::Left;
+    }
+
+    /// @brief A run of @p count spaces.
+    [[nodiscard]] auto spaces(int count) -> std::string
+    {
+        // Not `return { count, ' ' }`: braces would pick std::string's initializer-list constructor.
+        auto run = std::string {};
+        run.resize(static_cast<std::size_t>(count), ' ');
+        return run;
+    }
+
+    /// @brief Shrinks the last of a compact table's columns so the table fits @p availableWidth.
+    ///
+    /// Only the last column gives way, and never below three columns; the others keep their width.
+    /// A compact table's overhead is its two-column indent and a two-column gap between columns.
+    /// @param widths The column widths, one per column; the last is modified in place.
+    /// @param availableWidth The width the table may take.
+    void shrinkLastColumnToFit(std::span<int> widths, int availableWidth)
+    {
+        if (widths.size() < 2)
+            return;
+        auto const overhead = 2 + (2 * (static_cast<int>(widths.size()) - 1));
+        auto const fixedTotal = std::accumulate(widths.begin(), std::prev(widths.end()), 0);
+        auto const available = availableWidth - overhead - fixedTotal;
+        if (available >= 3 && available < widths.back())
+            widths.back() = available;
+    }
+
+    /// @brief Word-wraps each cell of a row to its column's width.
+    /// @param cells The row's cells; a missing trailing cell is empty.
+    /// @param widths The column widths, one per column.
+    /// @return The row's physical lines, at least one, each with one text per column.
+    [[nodiscard]] auto wrapRow(std::span<std::string const> cells, std::span<int const> widths)
+        -> std::vector<std::vector<std::string>>
+    {
+        auto wrappedCells = std::vector<std::vector<std::string>> {};
+        wrappedCells.reserve(widths.size());
+        auto lineCount = std::size_t { 1 };
+        for (auto const column: std::views::iota(std::size_t { 0 }, widths.size()))
+        {
+            wrappedCells.push_back(wrapText(cellAt(cells, column), widths[column]));
+            lineCount = std::max(lineCount, wrappedCells.back().size());
+        }
+
+        auto lines =
+            std::vector<std::vector<std::string>>(lineCount, std::vector<std::string>(widths.size()));
+        for (auto const column: std::views::iota(std::size_t { 0 }, wrappedCells.size()))
+            for (auto const line: std::views::iota(std::size_t { 0 }, wrappedCells[column].size()))
+                lines[line][column] = std::move(wrappedCells[column][line]);
+        return lines;
+    }
+
+    /// @brief What a compact table renders with besides the table: the output and its styling.
+    struct CompactTableContext
+    {
+        TerminalOutput& output;       ///< Where the table is written.
+        MarkdownTheme const& theme;   ///< Header, cell and border styles.
+        CellStyleFn const& cellStyle; ///< Per-cell style override, or empty.
+        int indent;                   ///< Left margin of every line, in cells.
+        CellWrapping wrapping;        ///< Whether cells wrap to their column width.
+    };
+
+    /// @brief Renders a table in the compact layout: an indented header, optionally emphasized and
+    ///        underlined, then the rows, with columns separated by a gap and no borders.
+    class CompactTableWriter
+    {
+      public:
+        /// @brief Constructs a writer for @p table with the given column widths.
+        /// @param context The output and styling; its references must outlive the writer.
+        /// @param table The table; must outlive the writer.
+        /// @param widths The column widths, one per column.
+        CompactTableWriter(CompactTableContext context, ParsedTable const& table, std::vector<int> widths):
+            _context(context), _table(table), _widths(std::move(widths))
+        {
+        }
+
+        /// @brief Renders the table.
+        /// @param header Whether the header is emphasized and underlined.
+        void render(CompactHeader header)
+        {
+            if (!_table.headers.empty())
+            {
+                auto const& headerStyle = header == CompactHeader::Emphasized ? _context.theme.tableHeader
+                                                                              : _context.theme.tableCell;
+                renderRow(_table.headers, headerStyle, HeaderRowIndex);
+            }
+            if (header == CompactHeader::Emphasized)
+                renderUnderline();
+            for (auto const rowIndex: std::views::iota(std::size_t { 0 }, _table.rows.size()))
+                renderRow(_table.rows[rowIndex], _context.theme.tableCell, rowIndex);
+        }
+
+      private:
+        /// @brief The indent before every line and between the columns of a row.
+        static constexpr auto Gap = std::string_view { "  " };
+
+        /// @brief Renders one row, as several physical lines when its cells wrap.
+        void renderRow(std::span<std::string const> cells, Style const& rowStyle, std::size_t rowIndex)
+        {
+            if (_context.wrapping == CellWrapping::Off)
+            {
+                renderLine(cells, rowStyle, rowIndex);
+                return;
+            }
+            for (auto const& line: wrapRow(cells, _widths))
+                renderLine(line, rowStyle, rowIndex);
+        }
+
+        /// @brief Renders one physical line of a row.
+        void renderLine(std::span<std::string const> cells, Style const& rowStyle, std::size_t rowIndex)
+        {
+            writeLineStart();
+            for (auto const column: std::views::iota(std::size_t { 0 }, _table.columnCount))
+            {
+                if (column > 0)
+                    _context.output.writeRaw(Gap);
+                renderCell(cellAt(cells, column), column, rowStyle, rowIndex);
+            }
+            _context.output.writeRaw("\n");
+        }
+
+        /// @brief Renders one cell, aligned within its column, in the callback's style if it gives
+        ///        one and in @p rowStyle otherwise.
+        void renderCell(std::string_view rawText,
+                        std::size_t column,
+                        Style const& rowStyle,
+                        std::size_t rowIndex)
+        {
+            auto const fitted = fitCellText(rawText, _widths[column]);
+            auto const padding =
+                splitPadding(alignmentOf(_table, column), std::max(0, _widths[column] - fitted.width));
+            _context.output.writeRaw(spaces(padding.left));
+            auto const customStyle =
+                _context.cellStyle ? _context.cellStyle(rowIndex, column, rawText) : std::nullopt;
+            InlineRenderer { _context.output, _context.theme }.render(
+                fitted.text, customStyle ? &*customStyle : &rowStyle, nullptr);
+            _context.output.writeRaw(spaces(padding.right));
+        }
+
+        /// @brief Renders the dashes under the header, one run per column.
+        void renderUnderline()
+        {
+            writeLineStart();
+            for (auto const column: std::views::iota(std::size_t { 0 }, _table.columnCount))
+            {
+                if (column > 0)
+                    _context.output.writeRaw(Gap);
+                _context.output.writeText(std::string(static_cast<std::size_t>(_widths[column]), '-'),
+                                          _context.theme.tableBorder);
+            }
+            _context.output.writeRaw("\n");
+        }
+
+        /// @brief Writes the renderer's indent, if any, and the table's own.
+        void writeLineStart()
+        {
+            if (_context.indent > 0)
+                _context.output.writeRaw(spaces(_context.indent));
+            _context.output.writeRaw(Gap);
+        }
+
+        CompactTableContext _context;
+        ParsedTable const& _table;
+        std::vector<int> _widths;
+    };
+
 } // namespace
 
 void MarkdownRenderer::renderInline(std::string_view text, Style const* baseStyle, Style const* boldStyle)
@@ -1191,128 +1426,18 @@ void MarkdownRenderer::renderTable(ParsedTable const& table)
 void MarkdownRenderer::renderTableCompact(ParsedTable const& table, bool showHeader)
 {
     auto widths = computeColumnWidths(table);
+    if (_maxWidth > 0)
+        shrinkLastColumnToFit(widths, effectiveWidth());
 
-    if (_maxWidth > 0 && table.columnCount >= 2)
-    {
-        // Compact overhead: 2 (indent) + 2*(N-1) (gaps).
-        auto const overhead = 2 + (2 * (static_cast<int>(table.columnCount) - 1));
-        auto fixedTotal = 0;
-        for (auto const col: std::views::iota(std::size_t { 0 }, table.columnCount - 1))
-            fixedTotal += widths[col];
-
-        // Shrink only the last column to fit the terminal width; minimum 3 chars.
-        auto const lastCol = static_cast<int>(table.columnCount) - 1;
-        auto const available = effectiveWidth() - overhead - fixedTotal;
-        if (available >= 3 && available < widths[static_cast<std::size_t>(lastCol)])
-            widths[static_cast<std::size_t>(lastCol)] = available;
-    }
-
-    constexpr auto Indent = "  ";
-    constexpr auto Gap = "  ";
-
-    // Helper: render a single physical line of a (possibly wrapped) row.
-    auto renderPhysicalLine = [&](std::vector<std::string> const& cellTexts,
-                                  Style const& cellStyle,
-                                  std::size_t rowIdx) {
-        writeIndent();
-        _output.writeRaw(Indent);
-        for (auto const col: std::views::iota(std::size_t { 0 }, table.columnCount))
-        {
-            auto const& rawText = (col < cellTexts.size()) ? cellTexts[col] : std::string {};
-            auto const alignment =
-                (col < table.alignments.size()) ? table.alignments[col] : TableAlignment::Left;
-            auto const renderedWidth = inlineDisplayWidth(rawText);
-
-            // Truncate as last-resort guard.
-            auto const text =
-                (renderedWidth > widths[col]) ? truncateToDisplayWidth(rawText, widths[col]) : rawText;
-            auto const finalWidth = (renderedWidth > widths[col]) ? inlineDisplayWidth(text) : renderedWidth;
-            auto const padding = std::max(0, widths[col] - finalWidth);
-
-            auto leftPad = 0;
-            auto rightPad = 0;
-            switch (alignment)
-            {
-                case TableAlignment::Left: rightPad = padding; break;
-                case TableAlignment::Right: leftPad = padding; break;
-                case TableAlignment::Center:
-                    leftPad = padding / 2;
-                    rightPad = padding - leftPad;
-                    break;
-            }
-
-            _output.writeRaw(std::string(static_cast<std::size_t>(leftPad), ' '));
-
-            // Determine cell style: callback overrides default.
-            auto const customStyle = _cellStyleFn ? _cellStyleFn(rowIdx, col, rawText) : std::nullopt;
-            auto const& effectiveStyle = customStyle ? *customStyle : cellStyle;
-
-            renderInline(text, &effectiveStyle);
-            _output.writeRaw(std::string(static_cast<std::size_t>(rightPad), ' '));
-            if (col + 1 < table.columnCount)
-                _output.writeRaw(Gap);
-        }
-        _output.writeRaw("\n");
+    auto const context = CompactTableContext {
+        .output = _output,
+        .theme = _theme,
+        .cellStyle = _cellStyleFn,
+        .indent = _indent,
+        .wrapping = _maxWidth > 0 ? CellWrapping::On : CellWrapping::Off,
     };
-
-    // Helper: wrap cells and render potentially multi-line row.
-    auto renderRow = [&](std::vector<std::string> const& cells, Style const& cellStyle, std::size_t rowIdx) {
-        if (_maxWidth <= 0)
-        {
-            renderPhysicalLine(cells, cellStyle, rowIdx);
-            return;
-        }
-
-        // Wrap each cell and find the maximum number of physical lines.
-        auto wrappedCells = std::vector<std::vector<std::string>> {};
-        wrappedCells.reserve(table.columnCount);
-        auto maxLines = std::size_t { 1 };
-
-        for (auto const col: std::views::iota(std::size_t { 0 }, table.columnCount))
-        {
-            auto const& text = (col < cells.size()) ? cells[col] : std::string {};
-            auto wrapped = wrapText(text, widths[col]);
-            maxLines = std::max(maxLines, wrapped.size());
-            wrappedCells.push_back(std::move(wrapped));
-        }
-
-        for (auto const line: std::views::iota(std::size_t { 0 }, maxLines))
-        {
-            auto lineTexts = std::vector<std::string>(table.columnCount);
-            for (auto const col: std::views::iota(std::size_t { 0 }, table.columnCount))
-            {
-                if (col < wrappedCells.size() && line < wrappedCells[col].size())
-                    lineTexts[col] = wrappedCells[col][line];
-            }
-            renderPhysicalLine(lineTexts, cellStyle, rowIdx);
-        }
-    };
-
-    // Header row.
-    if (!table.headers.empty())
-    {
-        auto const headerStyle = showHeader ? _theme.tableHeader : _theme.tableCell;
-        renderRow(table.headers, headerStyle, std::numeric_limits<std::size_t>::max());
-    }
-
-    // Underline separator.
-    if (showHeader)
-    {
-        writeIndent();
-        _output.writeRaw(Indent);
-        for (auto const col: std::views::iota(std::size_t { 0 }, table.columnCount))
-        {
-            auto const underline = std::string(static_cast<std::size_t>(widths[col]), '-');
-            _output.writeText(underline, _theme.tableBorder);
-            if (col + 1 < table.columnCount)
-                _output.writeRaw(Gap);
-        }
-        _output.writeRaw("\n");
-    }
-
-    // Data rows.
-    for (auto const rowIdx: std::views::iota(std::size_t { 0 }, table.rows.size()))
-        renderRow(table.rows[rowIdx], _theme.tableCell, rowIdx);
+    CompactTableWriter { context, table, std::move(widths) }.render(showHeader ? CompactHeader::Emphasized
+                                                                               : CompactHeader::Plain);
 }
 
 void MarkdownRenderer::renderHeading(int level, std::string_view text)
