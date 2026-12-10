@@ -155,6 +155,24 @@ property**: `get_target_property(code core::testing_main CORE_CPP_SKIP_EXIT_CODE
 - Origin: fastcached testing, "A failing `REQUIRE` above an explicit `Stop()` turns a RED into
   a HANG".
 
+## Await into a local, then assert on the local
+
+- **Under GCC, Catch2 evaluates an assertion's expression twice**: once for the check, and once
+  more inside `__builtin_constant_p`, which it wraps the expression in. For a plain expression
+  that is invisible; for a `co_await` the coroutine suspends twice, so a write is sent twice, a
+  handshake runs twice, and a second await can wait for an answer that never comes. It hung
+  contour's `vthost_test` on GCC 15. Clang and MSVC evaluate it once, so the defect is observable
+  on the GCC legs only, and only where the second await changes what the case reads.
+- **The fix:** `auto const written = co_await writer->write(bytes);` and then
+  `REQUIRE(written.has_value());` -- never `REQUIRE((co_await writer->write(bytes)).has_value());`.
+  The same holds for `co_yield`, and for every Catch2 macro that takes an expression: `CHECK`,
+  the `_FALSE`, `_THAT`, `_NOTHROW` and `_THROWS*` forms, `INFO`, `CAPTURE`.
+- **Carried by a check:** `scripts/check-await-in-assertions.py` (`core-cpp.await-in-assertions`)
+  refuses a `co_await` or `co_yield` inside any macro of its table under `src/` and `tests/`. It
+  has no exception table: awaiting into a local is always possible and costs one line.
+- Origin: [core-cpp#78](https://github.com/contour-terminal/core-cpp/issues/78),
+  [contour#2180](https://github.com/contour-terminal/contour/pull/2180).
+
 ## A fake that resolves what production suspends makes every test over it vacuous
 
 - The question to ask of a test double is not "is it correct" but **"can it reach the state the

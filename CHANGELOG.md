@@ -51,6 +51,14 @@ workflow refuses one without a section here.
   where the executor abandons queued work (a strand's `close()`, a loop's teardown), is destroyed uncalled
   with its captures released. What the callable throws takes the way a `Strand` task's throw takes. A free
   function, so `IExecutor` and the `post` members of `Strand` and `EventLoop` are unchanged.
+- **`core-cpp.await-in-assertions`**, a `tree-level` check with a self-test
+  (`scripts/check-await-in-assertions.py`, run by the `style` job), refusing a `co_await` or `co_yield`
+  inside a Catch2 assertion macro (`REQUIRE`, `CHECK`, their `_FALSE`, `_THAT`, `_THROWS*` and
+  `STATIC_` forms, `INFO`, `CAPTURE` and the rest of its table) under `src/` or `tests/`
+  ([#78](https://github.com/contour-terminal/core-cpp/issues/78)). Under GCC, Catch2 also passes the
+  expression to `__builtin_constant_p`, which evaluates it a second time, so the await runs twice; it
+  hung contour's `vthost_test` on GCC 15. Await into a local, then assert on the local
+  (`.agent/rules/testing.md`). `AsyncBufferedReader_test.cpp`'s one such assertion now does.
 
 ### Fixed
 

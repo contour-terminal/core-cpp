@@ -710,6 +710,27 @@ set_tests_properties(core-cpp.await-ready core-cpp.await-ready-selftest PROPERTI
     LABELS "core-cpp;hygiene;tree-level"
     TIMEOUT 60)
 
+# testing.md's "await into a local, then assert on the local", as a scan: a `co_await` or `co_yield`
+# inside a Catch2 assertion macro under src/ or tests/ is refused by file and line (core-cpp#78:
+# under GCC, Catch2 also hands the expression to `__builtin_constant_p`, which evaluates it a second
+# time, so the await runs twice). tree-level: it reads the tree.
+if(Python3_Interpreter_FOUND)
+    add_test(NAME core-cpp.await-in-assertions
+             COMMAND "${Python3_EXECUTABLE}" "${CORE_CPP_SOURCE_DIR}/scripts/check-await-in-assertions.py")
+    add_test(NAME core-cpp.await-in-assertions-selftest
+             COMMAND "${Python3_EXECUTABLE}" "${CORE_CPP_SOURCE_DIR}/scripts/check-await-in-assertions-selftest.py")
+else()
+    add_test(NAME core-cpp.await-in-assertions COMMAND "${CMAKE_COMMAND}" -E echo
+             "core-cpp.await-in-assertions: SKIPPED -- no Python 3 interpreter was found at configure time")
+    add_test(NAME core-cpp.await-in-assertions-selftest COMMAND "${CMAKE_COMMAND}" -E echo
+             "core-cpp.await-in-assertions-selftest: SKIPPED -- no Python 3 interpreter was found at configure time")
+    set_tests_properties(core-cpp.await-in-assertions core-cpp.await-in-assertions-selftest PROPERTIES
+        SKIP_REGULAR_EXPRESSION "SKIPPED")
+endif()
+set_tests_properties(core-cpp.await-in-assertions core-cpp.await-in-assertions-selftest PROPERTIES
+    LABELS "core-cpp;hygiene;tree-level"
+    TIMEOUT 60)
+
 # That scripts/clang-format.py and scripts/python-style.py refuse a path that is not theirs.
 #
 # Both filtered by extension only inside `sources()`, which serves `--all`, so a path a caller
