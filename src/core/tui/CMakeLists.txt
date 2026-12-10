@@ -290,6 +290,7 @@ core_cpp_add_test(tui NAME tui_core
         SmartCaseMatch_test.cpp
         Spinner_test.cpp
         StyledText_test.cpp
+        TextColumns_test.cpp
         TimerUtils_test.cpp
         TreeTableView_test.cpp
         Unicode_test.cpp

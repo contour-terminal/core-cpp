@@ -3,6 +3,7 @@
 #include <core/async/Cancellation.hpp>
 #include <core/async/DetachedTask.hpp>
 #include <core/async/ParkedWork.hpp>
+#include <core/async/Post.hpp>
 #include <core/async/ResumeOn.hpp>
 #include <core/async/Task.hpp>
 #include <core/async/ThreadPoolExecutor.hpp>
@@ -457,4 +458,97 @@ TEST_CASE("A race of pool-hopping children, mirroring the join", "[ThreadPoolExe
                                   << "; races completed: " << raced.count());
     REQUIRE(settled);
     CHECK(raced.count() == 1);
+}
+
+TEST_CASE("A callable posted to a pool runs exactly once, on one of its threads, and then releases "
+          "its captures",
+          "[ThreadPoolExecutor][post]")
+{
+    auto ran = Arrivals {};
+    auto calls = std::atomic<int> { 0 };
+    auto elsewhere = std::atomic<bool> { false };
+    auto capture = std::make_shared<int>(0);
+    auto const watch = std::weak_ptr<int> { capture };
+    auto const caller = std::this_thread::get_id();
+    {
+        auto pool = ThreadPoolExecutor { 2 };
+        core::async::post(pool, [capture = std::move(capture), &ran, &calls, &elsewhere, caller] {
+            calls.fetch_add(1, std::memory_order_relaxed);
+            elsewhere.store(std::this_thread::get_id() != caller, std::memory_order_relaxed);
+            ran.arrive();
+        });
+        auto const settled = ran.waitFor(1);
+        INFO("arrivals: " << ran.count() << " of 1");
+        REQUIRE(settled);
+    } // joined: the frame is freed on the pool's thread after the arrival, and the join orders that
+      // before the checks below
+    CHECK(calls.load() == 1);
+    CHECK(elsewhere.load());
+    CHECK(watch.expired());
+}
+
+TEST_CASE("A move-only callable can be posted to a pool", "[ThreadPoolExecutor][post]")
+{
+    auto ran = Arrivals {};
+    auto seen = std::atomic<int> { 0 };
+    auto pool = ThreadPoolExecutor { 1 };
+    auto owned = std::make_unique<int>(42);
+
+    core::async::post(pool, [owned = std::move(owned), &seen, &ran] {
+        seen.store(*owned, std::memory_order_relaxed);
+        ran.arrive();
+    });
+
+    auto const settled = ran.waitFor(1);
+    INFO("arrivals: " << ran.count() << " of 1");
+    REQUIRE(settled);
+    CHECK(seen.load() == 42);
+}
+
+TEST_CASE("A pool runs a posted callable it still holds when it stops, rather than dropping it",
+          "[ThreadPoolExecutor][post]")
+{
+    // A pool never abandons work, so there is nothing for a posted callable's abandonment to
+    // answer here: what is queued at stop runs, exactly once, and its captures go with it. The
+    // executors that do abandon -- a strand, a loop -- free it uncalled (Post_test.cpp,
+    // EventLoopPost_test.cpp).
+    auto hold = Latch {};
+    auto started = Arrivals {};
+    auto calls = std::atomic<int> { 0 };
+    auto const capture = std::make_shared<int>(0);
+
+    SECTION("queued when it stops")
+    {
+        {
+            auto pool = ThreadPoolExecutor { 1 };
+            auto const releaseOnExit = LatchRelease { &hold };
+            core::async::post(pool, [&hold, &started] {
+                started.arrive();
+                hold.wait();
+            });
+            core::async::post(pool, [capture, &calls] { calls.fetch_add(1, std::memory_order_relaxed); });
+            auto const settled = started.waitFor(1);
+            INFO("started: " << started.count() << " of 1");
+            REQUIRE(settled);
+            CHECK(calls.load() == 0);
+            CHECK(capture.use_count() == 2);
+        } // releases the latch, then stops and joins, draining what is left
+        CHECK(calls.load() == 1);
+        CHECK(capture.use_count() == 1);
+    }
+
+    SECTION("posted after it stopped")
+    {
+        auto pool = ThreadPoolExecutor { 1 };
+        pool.stop();
+        auto ranOn = std::thread::id {};
+        core::async::post(pool, [capture, &calls, &ranOn] {
+            calls.fetch_add(1, std::memory_order_relaxed);
+            ranOn = std::this_thread::get_id();
+        });
+        // Inline on this thread, as a submitted coroutine would be.
+        CHECK(calls.load() == 1);
+        CHECK(ranOn == std::this_thread::get_id());
+        CHECK(capture.use_count() == 1);
+    }
 }

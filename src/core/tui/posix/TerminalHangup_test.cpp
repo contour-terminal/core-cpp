@@ -10,6 +10,7 @@
 #include <core/async/Task.hpp>
 #include <core/net/EventLoop.hpp>
 #include <core/net/IoBackend.hpp>
+#include <core/platform/UniqueFd.hpp>
 #include <core/tui/MockTerminalOutput.hpp>
 #include <core/tui/Terminal.hpp>
 #include <core/tui/posix/StandardStreamRedirect.hpp>
@@ -33,36 +34,11 @@
 #include <unistd.h>
 
 using namespace std::chrono_literals;
+using core::platform::UniqueFd;
 using core::tui::test::StandardStreamRedirect;
 
 namespace
 {
-
-/// A file descriptor, closed on destruction.
-class OwnedFd
-{
-  public:
-    explicit OwnedFd(int fd) noexcept: _fd(fd) {}
-    ~OwnedFd() { reset(); }
-
-    OwnedFd(OwnedFd const&) = delete;
-    OwnedFd& operator=(OwnedFd const&) = delete;
-    OwnedFd(OwnedFd&&) = delete;
-    OwnedFd& operator=(OwnedFd&&) = delete;
-
-    [[nodiscard]] int get() const noexcept { return _fd; }
-
-    /// Closes the descriptor now.
-    void reset() noexcept
-    {
-        if (_fd >= 0)
-            ::close(_fd);
-        _fd = -1;
-    }
-
-  private:
-    int _fd;
-};
 
 /// Ignores SIGHUP until destroyed, as the reporter's process did: with the default disposition a
 /// hangup of the controlling terminal kills the process, and there is nothing left to spin.
@@ -154,13 +130,13 @@ constexpr auto TurnBound = std::size_t { 50 };
 TEST_CASE("core-cpp#49: a pty whose master closed ends the runtime's input within a bounded number of turns",
           "[TuiRuntime][hangup][posix]")
 {
-    auto master = OwnedFd { ::posix_openpt(O_RDWR | O_NOCTTY) };
+    auto master = UniqueFd { ::posix_openpt(O_RDWR | O_NOCTTY) };
     if (master.get() < 0 || ::grantpt(master.get()) != 0 || ::unlockpt(master.get()) != 0)
         SKIP("no pseudo-terminal could be opened");
     auto slaveName = std::array<char, 256> {};
     if (::ptsname_r(master.get(), slaveName.data(), slaveName.size()) != 0)
         SKIP("the pseudo-terminal has no slave name");
-    auto slave = OwnedFd { ::open(slaveName.data(), O_RDWR | O_NOCTTY) };
+    auto slave = UniqueFd { ::open(slaveName.data(), O_RDWR | O_NOCTTY) };
     if (slave.get() < 0)
         SKIP("the pseudo-terminal's slave could not be opened");
 

@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // What the in-memory model owes the cases built on it beyond the contract: that it suspends where
-// the native file system does, and that its setup helpers build what they say.
+// the native file system does, that its setup helpers build what they say, and that one model and
+// its descriptors serve many threads at once, as the native ones do.
 #include <core/async/testing/ManualExecutor.hpp>
+#include <core/fs/ConcurrentUseTestSupport.hpp>
 #include <core/fs/Descriptor.hpp>
 #include <core/fs/DescriptorTestSupport.hpp>
 #include <core/fs/FsError.hpp>
@@ -15,7 +17,9 @@
 #include <filesystem>
 #include <limits>
 #include <stdexcept>
+#include <string>
 #include <utility>
+#include <vector>
 
 using core::async::testing::ManualExecutor;
 using core::fs::DescriptorFlags;
@@ -23,7 +27,9 @@ using core::fs::DescriptorType;
 using core::fs::FsErrorCode;
 using core::fs::OpenFlags;
 using core::fs::SymlinkPolicy;
+using core::fs::test::ConcurrentUse;
 using core::fs::test::outcomeOf;
+using core::fs::test::PoolExecutors;
 using core::fs::test::textOf;
 using core::fs::testing::InMemoryDescriptorFileSystem;
 using core::platform::ManualWallClock;
@@ -115,4 +121,19 @@ TEST_CASE("in-memory: a guest-sized write or size is refused, never allocated", 
     CHECK(tooLarge((*file)->setSize(std::uint64_t { 1 } << 40U)));
     CHECK(tooLarge((*file)->setSize(std::numeric_limits<std::uint64_t>::max())));
     CHECK(fixture.run((*file)->stat())->size == 7);
+}
+
+TEST_CASE("in-memory: one model and its descriptors serve many threads at once", "[fs][inmemory][threading]")
+{
+    // The model's state is one lock's: under ThreadSanitizer this proves nothing is reached outside
+    // it, from the callers' threads, the blocking pool or the home pool.
+    auto pools = PoolExecutors {};
+    auto const clock = core::platform::SystemWallClock {};
+    auto fileSystem = InMemoryDescriptorFileSystem { pools.home, pools.blocking, clock };
+    fileSystem.addDirectory("work");
+
+    auto const problems = ConcurrentUse { fileSystem, "work" }.run();
+    for (auto const& problem: problems)
+        UNSCOPED_INFO(problem);
+    CHECK(problems.empty());
 }

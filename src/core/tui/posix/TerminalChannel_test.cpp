@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // The POSIX TerminalChannel over a pseudo-terminal: the test holds the master, the channel opens the
 // slave by name, as it opens /dev/tty in production.
+#include <core/platform/UniqueFd.hpp>
 #include <core/tui/InputEvent.hpp>
 #include <core/tui/TerminalChannel.hpp>
 #include <core/tui/posix/TerminalChannelPosix.hpp>
@@ -21,6 +22,7 @@
 #include <unistd.h>
 
 using namespace std::chrono_literals;
+using core::platform::UniqueFd;
 using core::tui::ChannelAccess;
 using core::tui::DecModeReport;
 using core::tui::InputEvent;
@@ -31,32 +33,12 @@ using core::tui::TerminalChannelError;
 namespace
 {
 
-class OwnedFd
-{
-  public:
-    explicit OwnedFd(int fd) noexcept: _fd(fd) {}
-    ~OwnedFd()
-    {
-        if (_fd >= 0)
-            ::close(_fd);
-    }
-    OwnedFd(OwnedFd const&) = delete;
-    OwnedFd& operator=(OwnedFd const&) = delete;
-    OwnedFd(OwnedFd&&) = delete;
-    OwnedFd& operator=(OwnedFd&&) = delete;
-
-    [[nodiscard]] int get() const noexcept { return _fd; }
-
-  private:
-    int _fd;
-};
-
 /// A pseudo-terminal pair: the master end, and the slave's name and an fd onto it to inspect it by.
 struct Pty
 {
-    OwnedFd master { ::posix_openpt(O_RDWR | O_NOCTTY) };
+    UniqueFd master { ::posix_openpt(O_RDWR | O_NOCTTY) };
     std::array<char, 256> slaveName {};
-    std::optional<OwnedFd> slave;
+    std::optional<UniqueFd> slave;
 
     [[nodiscard]] auto open() -> bool
     {

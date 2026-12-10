@@ -47,9 +47,10 @@ src/core/
                             FieldEncoder, FieldDecoder (tolerant `visitFields` structs), DecodeError
   platform/                 core::platform (endo platform, one merged Clock): Clock (re-exports
                             core/Clock.hpp; CachedClock, the wall clocks), Types,
-                            PlatformError, Wakeup, SignalHandler, SystemPipe, WinsockInit,
-                            MessageQueue, FileSystem, FileInfoProvider, ProcessEnvironment,
-                            UserPaths, PathUtils, GlobMatch, FileUri, SystemInfo, StringUtils;
+                            PlatformError, Wakeup, SignalHandler, SystemPipe, UniqueFd (POSIX),
+                            WinsockInit, MessageQueue, FileSystem, FileInfoProvider,
+                            ProcessEnvironment, UserPaths, PathUtils, GlobMatch, FileUri,
+                            SystemInfo, StringUtils;
                             detail/ posix/ linux/ windows/ are private; testing/ holds the fakes
                             (InMemoryFileSystem, MockFileInfoProvider, TestProcessEnvironment,
                             TestWorkingDirectory)
@@ -57,7 +58,8 @@ src/core/
                             StopToken (std:: or the fallback); Task, UniqueCoroHandle,
                             Cancellation, Awaitable, whenAll/whenAny (contour);
                             executors, AsyncQueue (planned, B1); Offload (offload: a blocking
-                            call on an injected executor, resumed on the home one)
+                            call on an injected executor, resumed on the home one); Post
+                            (post: a callable on any IExecutor, in one coroutine frame)
   net/                      core::net_types (NetError, IoResult; header-only, everywhere),
                             core::net (EventLoop over IoBackend, which DISPATCHES readiness to
                             the handlers registered with it; PlatformLoop owns the default

@@ -129,14 +129,30 @@ class CORE_TUI_CORE_API Text
 /// @return A vector of wrapped lines.
 [[nodiscard]] CORE_TUI_CORE_API auto wordWrap(std::string_view text, int width) -> std::vector<std::string>;
 
-/// @brief Truncates a string to fit within the given width, adding ellipsis if needed.
-/// @param text The text to truncate.
-/// @param width The maximum width.
-/// @return The truncated string.
+/// @brief Truncates a string to fit within the given width, adding an ellipsis if needed.
+///
+/// Measured in display columns and cut at a grapheme-cluster boundary, as displayWidth() and
+/// cutToDisplayWidth() are; the ellipsis (one column) is inside @p width. A width of 3 or less that the
+/// text does not fit gives that many dots.
+/// @param text The text to truncate, UTF-8.
+/// @param width The maximum width, in display columns.
+/// @return The text, or its longest prefix that fits with an ellipsis.
 [[nodiscard]] CORE_TUI_CORE_API auto truncate(std::string_view text, int width) -> std::string;
 
-/// @brief Returns the display width of a string (accounting for multi-byte characters).
-/// @param text The text to measure.
+/// @brief Returns the display width of a string: the terminal columns its grapheme clusters take.
+///
+/// A wide character (CJK, most emoji) takes two columns, and a combining mark none of its own.
+/// @param text The text to measure, UTF-8.
+/// @return Its width in display columns.
 [[nodiscard]] CORE_TUI_CORE_API auto displayWidth(std::string_view text) -> int;
+
+/// @brief Returns the longest prefix of @p text, in whole grapheme clusters, that fits in @p width columns.
+///
+/// Never cuts inside a cluster, so the result is valid UTF-8 and a base keeps its combining marks; a
+/// wide character that would take the last column alone is left out.
+/// @param text The text to cut, UTF-8.
+/// @param width The columns available.
+/// @return The prefix; empty for a width of 0 or less.
+[[nodiscard]] CORE_TUI_CORE_API auto cutToDisplayWidth(std::string_view text, int width) -> std::string;
 
 } // namespace core::tui
