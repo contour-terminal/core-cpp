@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <core/fs/testing/InMemoryDescriptorFileSystem.hpp>
 
+#include <core/SecretBytes.hpp>
 #include <core/async/IExecutor.hpp>
 #include <core/async/Offload.hpp>
 #include <core/async/Task.hpp>
@@ -494,7 +495,7 @@ struct InMemoryState
     }
 
     [[nodiscard]] FsResult<std::size_t> writeAt(std::uint64_t inode,
-                                                std::vector<std::byte> const& bytes,
+                                                std::span<std::byte const> bytes,
                                                 std::uint64_t offset)
     {
         auto& node = nodes.at(inode);
@@ -636,6 +637,30 @@ namespace
                 });
         }
 
+        /// @c write, over bytes the job owns: a `std::vector`, or a @c SecretBytes that wipes them
+        /// when the job goes.
+        template <typename Bytes>
+        [[nodiscard]] async::Task<FsResult<std::size_t>> writeOwned(Bytes bytes, std::uint64_t offset) const
+        {
+            return submit(
+                [inode = _inode, flags = _flags, bytes = std::move(bytes), offset](InMemoryState& state) {
+                    return checkRights(flags, Operation::Write).and_then([&] {
+                        return state.writeAt(inode, bytes, offset);
+                    });
+                });
+        }
+
+        /// @c append, over bytes the job owns, as @c writeOwned.
+        template <typename Bytes>
+        [[nodiscard]] async::Task<FsResult<std::size_t>> appendOwned(Bytes bytes) const
+        {
+            return submit([inode = _inode, flags = _flags, bytes = std::move(bytes)](InMemoryState& state) {
+                return checkRights(flags, Operation::Append).and_then([&] {
+                    return state.writeAt(inode, bytes, state.nodes.at(inode).data.size());
+                });
+            });
+        }
+
       public:
         InMemoryDescriptor(std::shared_ptr<InMemoryState> state, std::uint64_t inode, DescriptorFlags flags):
             _state { std::move(state) }, _inode { inode }, _flags { flags }
@@ -677,21 +702,22 @@ namespace
 
         async::Task<FsResult<std::size_t>> write(std::vector<std::byte> bytes, std::uint64_t offset) override
         {
-            return submit(
-                [inode = _inode, flags = _flags, bytes = std::move(bytes), offset](InMemoryState& state) {
-                    return checkRights(flags, Operation::Write).and_then([&] {
-                        return state.writeAt(inode, bytes, offset);
-                    });
-                });
+            return writeOwned(std::move(bytes), offset);
         }
 
         async::Task<FsResult<std::size_t>> append(std::vector<std::byte> bytes) override
         {
-            return submit([inode = _inode, flags = _flags, bytes = std::move(bytes)](InMemoryState& state) {
-                return checkRights(flags, Operation::Append).and_then([&] {
-                    return state.writeAt(inode, bytes, state.nodes.at(inode).data.size());
-                });
-            });
+            return appendOwned(std::move(bytes));
+        }
+
+        async::Task<FsResult<std::size_t>> writeSecret(SecretBytes bytes, std::uint64_t offset) override
+        {
+            return writeOwned(std::move(bytes), offset);
+        }
+
+        async::Task<FsResult<std::size_t>> appendSecret(SecretBytes bytes) override
+        {
+            return appendOwned(std::move(bytes));
         }
 
         async::Task<FsResult<void>> advise(std::uint64_t, std::uint64_t, Advice) override

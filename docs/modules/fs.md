@@ -45,6 +45,14 @@ thread and makes the few calls that set it up (on Linux the `openat2` probe and 
   `NativeFileSystemOptions::maxReadChunk` (1 MiB by default; 0 is refused at construction), so a
   caller cannot make the host allocate what it asks for. Buffers are owned across the hop: `read`
   returns a `std::vector<std::byte>`, `write` and `append` take one by value.
+- **A secret is written with `writeSecret` or `appendSecret`** ([#107](https://github.com/contour-terminal/core-cpp/issues/107)).
+  The vector `write` takes is freed without a wipe, where its caller cannot reach it; these take a
+  `core::SecretBytes` instead, whose one copy of the bytes is wiped with `secureZero` when the task
+  holding it is destroyed: after the write completed or failed, after a stop that kept it from
+  running, and when the task is dropped before it ran. Both need what `write` and `append` need. An
+  `IDescriptor` written outside core-cpp still compiles: where it does not override them, they refuse
+  with `Unsupported` (and wipe) rather than fall back on `write`'s unwiped vector, so a decorator
+  forwards them. `SecretWrite_test.cpp` watches the wipe on every path, in memory and native.
 - **A directory is read in batches.** `IDescriptor::readDirectory` opens an `IDirectoryStream` that
   holds one batch of entries at a time, never the whole listing.
 
@@ -182,7 +190,7 @@ called on must carry one of. A refusal is `NotPermitted`, before anything is tou
 |---|---|
 | nothing | `advise`, `sync`, `syncData`, `stat`, `type`, `metadataHash` |
 | `Read` | `read`, `readDirectory`, `openAt`, `statAt`, `readlinkAt`, `metadataHashAt` |
-| `Write` | `write`, `append`, `setSize` |
+| `Write` | `write`, `append`, `writeSecret`, `appendSecret`, `setSize` |
 | `Write` or `MutateDirectory` | `setTimes` (a file has only the first to offer, a directory only the second) |
 | `MutateDirectory` | `createDirectoryAt`, `setTimesAt`, `linkAt` and `renameAt` (on both directories), `removeDirectoryAt`, `symlinkAt`, `unlinkFileAt` |
 

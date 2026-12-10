@@ -178,6 +178,7 @@ core_cpp_add_test(fs
         NativeDescriptor_test.cpp
         PathPolicy_test.cpp
         Relation_test.cpp
+        SecretWrite_test.cpp
         detail/PathWalk_test.cpp
         testing/InMemoryDescriptorFileSystem_test.cpp
     SOURCES_POSIX

@@ -77,6 +77,15 @@ workflow refuses one without a section here.
   tree instead of the tag, which CI's new `vcpkg-port` job does on `x64-windows` before running
   `tests/consumer-install` against the installation. Submitting the ports to microsoft/vcpkg is still to come
   ([Installing with vcpkg](https://contour-terminal.github.io/core-cpp/getting-started/install/#installing-with-vcpkg-overlay-port)).
+- **`core::fs::IDescriptor::writeSecret()` and `appendSecret()` write a secret and wipe the copy they hold**
+  ([#107](https://github.com/contour-terminal/core-cpp/issues/107)). `write()` and `append()` take a
+  `std::vector<std::byte>` by value, so writing a key left a heap copy that was freed without a wipe, out of the
+  caller's reach. The new calls take a `core::SecretBytes` (`<core/SecretBytes.hpp>`), a move-only copy of the bytes
+  in a buffer it owns and wipes with `secureZero` before freeing; the task holding it wipes it when it is destroyed,
+  after the write completed or failed, after a stop that kept it from running, or when it is dropped unstarted. The
+  native file systems and the in-memory model override both. They are virtual with a default, so an `IDescriptor`
+  written outside core-cpp still compiles; there they refuse with `Unsupported`, and wipe, rather than fall back on
+  `write()`'s unwiped vector -- a decorator should forward them.
 
 ### Fixed
 
