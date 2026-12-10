@@ -104,6 +104,7 @@ v0.1.0 (Task B13); a new principle joins it in the same change.
 | A test asserts what distinguishes | `testing.md` | **procedure**: predict the RED, neuter the fix, run, and see exactly the predicted failures -- stated there as "prove the test can fail"; no mechanical step can tell a distinguishing assertion from a vacuous one |
 | Every wait is bounded and says what it waited for | `testing.md` | **check** for the bound only: every registration carries a `TIMEOUT` (`core_cpp_add_test`); the message is **review** |
 | `SKIP`, never `SUCCEED`, where a case could not run | `testing.md` | **check**: `core_cpp_add_test`'s exit-code contract (77 all skipped, `core-cpp.exit-codes`); a `SUCCEED` in a skipped path is **review** |
+| Await into a local, never inside an assertion | `testing.md` | **check**: `core-cpp.await-in-assertions` refuses a `co_await` or `co_yield` inside a Catch2 assertion macro |
 | A gate that does not report reads as passed | `build-and-toolchain.md` | **check**: `core-cpp.preset-coverage`, `core-cpp.tree-level-coverage` (which also holds `style` in `ci-ok`'s needs), and `scripts/tidy-record.py`, which refuses a clang-tidy result that carries no instrument record |
 | Every tracked text file is clean UTF-8 | `build-and-toolchain.md` | **check**: `core-cpp.text-encoding` |
 | Every transport declares `cancelRead`; every `read` guards its buffer; every loop-thread-only member refuses a second thread | `async-and-net.md` | **check**: `core-cpp.cancel-read-declared`, `core-cpp.read-buffer-guard`, `core-cpp.loop-affinity-canary.*` |

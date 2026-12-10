@@ -163,10 +163,12 @@ elseif(CMAKE_SYSTEM_NAME STREQUAL "FreeBSD")
 endif()
 
 # One binary: every case links core::fs and nothing the module's row does not list.
-# DescriptorTestSupport.hpp is the test-only fixture the descriptor cases share.
+# DescriptorTestSupport.hpp is the test-only fixture the descriptor cases share, and
+# ConcurrentUseTestSupport.hpp the workload of the [threading] cases, one per implementation.
 core_cpp_add_test(fs
     SOURCES
         AccessScope_test.cpp
+        ConcurrentUseTestSupport.hpp
         DescriptorContract_test.cpp
         DescriptorEscape_test.cpp
         DescriptorTestSupport.hpp
@@ -179,6 +181,7 @@ core_cpp_add_test(fs
         detail/PathWalk_test.cpp
         testing/InMemoryDescriptorFileSystem_test.cpp
     SOURCES_POSIX
+        posix/ConcurrentUse_test.cpp
         posix/DescriptorTestSupport.cpp
         posix/DirectoryEntries_test.cpp
         posix/MountBoundaries_test.cpp
@@ -197,6 +200,7 @@ core_cpp_add_test(fs
         linux/Openat2_test.cpp
         linux/Relation_test.cpp
     SOURCES_WINDOWS
+        windows/ConcurrentUse_test.cpp
         windows/DescriptorEscape_test.cpp
         windows/DescriptorTestSupport.cpp
         windows/DirectoryRecords_test.cpp

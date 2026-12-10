@@ -61,6 +61,27 @@ input, and so it starts the verbatim input like any other operand. A command wit
 input refuses an unknown option-like token with `UnknownOption` too, and any other token it cannot
 place with `UnexpectedToken`.
 
+### Options among the operands
+
+A command can let its options and its operands mix, with `.optionPlacement = cli::OptionPlacement::Anywhere`:
+a known option is read wherever it stands, a token spelled like an option and naming none is refused,
+and every other token is an operand, until a `--`, after which every token is one. The default,
+`OptionPlacement::BeforeOperands`, is the behaviour above: the first operand starts the verbatim input.
+
+| Command line (`Anywhere`) | `output` | `verbatim` |
+|---|---|---|
+| `isoline compile in.wat -o out.wasm` | `out.wasm` | `in.wat` |
+| `isoline compile a -o x b -- -o c` | `x` | `a`, `b`, `-o`, `c` |
+| `isoline compile in.wat --frobnicate` | refused: `UnknownOption` | |
+
+### Option names with their prefix only
+
+By default an option is named `NAME`, `-NAME` or `--NAME`, so a bare word that equals an option's long
+or short name is that option. `.optionNames = cli::OptionNameSpelling::PrefixRequired` takes an option
+only with its `-` or `--`: `isoline disassemble o -o -` then reads `o` as the input and `-` as the
+output. Both settings are per command and apply to that command's own options; a command whose
+operands belong to another program (`run app.wasm [args...]`) keeps the defaults.
+
 ### Verbatim input after an option's value
 
 xterm's `-e PROGRAM ARGS...` has the program's own options follow the program, so an option can

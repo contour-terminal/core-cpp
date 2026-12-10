@@ -621,3 +621,99 @@ TEST_CASE("CLI.parse.verbatim-after-option")
         CHECK(result.error().kind == cli::ParseErrorKind::UnknownOption);
     }
 }
+
+// core-cpp#106: where a command's options may stand, and how their names are spelled, per command.
+TEST_CASE("CLI.parse.option-placement-and-spelling")
+{
+    auto const makeCommand = [](cli::OptionPlacement placement, cli::OptionNameSpelling spelling) {
+        return cli::Command {
+            .name = "isoline",
+            .children =
+                cli::CommandList {
+                    cli::Command {
+                        .name = "compile",
+                        .options =
+                            cli::OptionList {
+                                cli::Option { .name = { 'o', "output" }, .v = cli::Value { ""s } },
+                                cli::Option { .name = "verbose"sv, .v = cli::Value { false } },
+                            },
+                        .verbatim = cli::Verbatim { "INPUT", "The module to compile." },
+                        .optionPlacement = placement,
+                        .optionNames = spelling,
+                    },
+                },
+        };
+    };
+
+    SECTION("by default, the first operand starts the verbatim input, options after it included")
+    {
+        auto const cmd =
+            makeCommand(cli::OptionPlacement::BeforeOperands, cli::OptionNameSpelling::PrefixOptional);
+        auto const result = cli::parse(cmd, { "isoline", "compile", "in.wat", "-o", "out.wasm" });
+        REQUIRE(result.has_value());
+        CHECK(result->str("isoline.compile.output").empty());
+        CHECK(result->verbatim == cli::StringViewList { "in.wat", "-o", "out.wasm" });
+    }
+
+    SECTION("anywhere: options after an operand are read as options")
+    {
+        auto const cmd = makeCommand(cli::OptionPlacement::Anywhere, cli::OptionNameSpelling::PrefixOptional);
+        auto const result =
+            cli::parse(cmd, { "isoline", "compile", "in.wat", "-o", "out.wasm", "--verbose" });
+        REQUIRE(result.has_value());
+        CHECK(result->str("isoline.compile.output") == "out.wasm");
+        CHECK(result->get<bool>("isoline.compile.verbose"));
+        CHECK(result->verbatim == cli::StringViewList { "in.wat" });
+    }
+
+    SECTION("anywhere: operands on either side of an option, and -- ends the options")
+    {
+        auto const cmd = makeCommand(cli::OptionPlacement::Anywhere, cli::OptionNameSpelling::PrefixOptional);
+        auto const result = cli::parse(cmd, { "isoline", "compile", "a", "-o", "x", "b", "--", "-o", "c" });
+        REQUIRE(result.has_value());
+        CHECK(result->str("isoline.compile.output") == "x");
+        CHECK(result->verbatim == cli::StringViewList { "a", "b", "-o", "c" });
+    }
+
+    SECTION("anywhere: an unknown option after an operand is refused")
+    {
+        auto const cmd = makeCommand(cli::OptionPlacement::Anywhere, cli::OptionNameSpelling::PrefixOptional);
+        auto const result = cli::parse(cmd, { "isoline", "compile", "in.wat", "--frobnicate" });
+        REQUIRE_FALSE(result.has_value());
+        CHECK(result.error().kind == cli::ParseErrorKind::UnknownOption);
+        CHECK(result.error().tokenIndex == 3);
+    }
+
+    SECTION("anywhere: a bare - is an operand")
+    {
+        auto const cmd = makeCommand(cli::OptionPlacement::Anywhere, cli::OptionNameSpelling::PrefixOptional);
+        auto const result = cli::parse(cmd, { "isoline", "compile", "-", "-o", "out.wasm" });
+        REQUIRE(result.has_value());
+        CHECK(result->str("isoline.compile.output") == "out.wasm");
+        CHECK(result->verbatim == cli::StringViewList { "-" });
+    }
+
+    SECTION("by default, a bare word equal to an option's name is that option")
+    {
+        auto const cmd =
+            makeCommand(cli::OptionPlacement::BeforeOperands, cli::OptionNameSpelling::PrefixOptional);
+        auto const result = cli::parse(cmd, { "isoline", "compile", "o", "x.wasm", "in.wat" });
+        REQUIRE(result.has_value());
+        CHECK(result->str("isoline.compile.output") == "x.wasm");
+    }
+
+    SECTION("prefix required: a bare word equal to an option's name is an operand")
+    {
+        auto const cmd = makeCommand(cli::OptionPlacement::Anywhere, cli::OptionNameSpelling::PrefixRequired);
+        // `isoline disassemble o -o -`: "o" is the input, "-" the output.
+        auto const result = cli::parse(cmd, { "isoline", "compile", "o", "-o", "-" });
+        REQUIRE(result.has_value());
+        CHECK(result->str("isoline.compile.output") == "-");
+        CHECK(result->verbatim == cli::StringViewList { "o" });
+
+        auto const longName = cli::parse(cmd, { "isoline", "compile", "output", "verbose" });
+        REQUIRE(longName.has_value());
+        CHECK(longName->str("isoline.compile.output").empty());
+        CHECK(longName->verbatim == cli::StringViewList { "output", "verbose" });
+    }
+}

@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <core/tui/Text.hpp>
 
+#include <core/tui/Unicode.hpp>
+
+#include <libunicode/convert.h>
+#include <libunicode/utf8_grapheme_segmenter.h>
+
 #include <algorithm>
 #include <cctype>
 #include <ranges>
@@ -302,56 +307,39 @@ auto truncate(std::string_view text, int width) -> std::string
 {
     if (width <= 0)
         return "";
-
-    auto const textWidth = displayWidth(text);
-    if (textWidth <= width)
+    if (displayWidth(text) <= width)
         return std::string(text);
 
-    // Need to truncate. Named, because a braced initializer would pick
-    // std::initializer_list<char> rather than the fill constructor.
+    // Named, because a braced initializer would pick std::initializer_list<char> rather than the fill
+    // constructor.
     if (width <= 3)
     {
         auto const dots = std::string(static_cast<std::size_t>(width), '.');
         return dots;
     }
-
-    auto const targetWidth = width - 1; // Leave room for ellipsis
-    auto result = std::string {};
-    auto currentWidth = 0;
-
-    for (auto const byte: text)
-    {
-        if (currentWidth >= targetWidth)
-            break;
-        result += byte;
-
-        // Only count non-continuation bytes for width
-        if ((static_cast<unsigned char>(byte) & 0xC0) != 0x80)
-            ++currentWidth;
-    }
-
-    result += "\u2026"; // …
-    return result;
+    return cutToDisplayWidth(text, width - 1) + "\u2026"; // the ellipsis takes the last column
 }
 
 auto displayWidth(std::string_view text) -> int
 {
-    auto width = 0;
+    return stringWidth(text);
+}
 
-    for (auto const i: std::views::iota(std::size_t { 0 }, text.size()))
+auto cutToDisplayWidth(std::string_view text, int width) -> std::string
+{
+    auto result = std::string {};
+    if (width <= 0)
+        return result;
+    auto used = 0;
+    for (auto const& cluster: unicode::utf8_grapheme_segmenter(text))
     {
-        auto const ch = static_cast<unsigned char>(text[i]);
-
-        // Skip UTF-8 continuation bytes
-        if ((ch & 0xC0) == 0x80)
-            continue;
-
-        // TODO: Use libunicode for proper width calculation (wcwidth equivalent)
-        // For now, assume 1 cell per codepoint (which is wrong for wide chars like CJK)
-        ++width;
+        auto const clusterWidth = graphemeClusterWidth(cluster);
+        if (used + clusterWidth > width)
+            break;
+        used += clusterWidth;
+        result += unicode::convert_to<char>(std::u32string_view { cluster });
     }
-
-    return width;
+    return result;
 }
 
 } // namespace core::tui

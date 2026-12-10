@@ -118,3 +118,32 @@ TEST_CASE("A listener may read the registry back without deadlocking", "[net][ac
     worker.join();
     CHECK(*seen == 1);
 }
+
+TEST_CASE("A listener's snapshot-then-act is not overtaken by another loop's report", "[net][accept-policy]")
+{
+    // core-cpp#61: two accept loops on different threads. A's loop recovers; its listener reads the
+    // snapshot (empty) and, before it acts on it, B's loop degrades and B's listener raises. If A's
+    // listener then clears, the consumer reads "all serving" while B is degraded, and nothing raises it
+    // again: Degraded is reported once, on the transition. Deliveries are serialised in record order, so
+    // B's report waits for A's listener and the consumer ends agreeing with the registry.
+    auto health = AcceptLoopHealth {};
+    auto raised = false; // the consumer's alarm: what a health endpoint would answer from
+    auto otherLoop = std::thread {};
+    health.subscribe([&](AcceptLoopEvent const& event) {
+        auto const degraded = !health.snapshot().empty();
+        if (event.surface == "a")
+        {
+            // B reports while A's listener holds a snapshot it has not acted on yet.
+            otherLoop =
+                std::thread { [&health] { health.record(eventOf("b", AcceptLoopEventKind::Degraded)); } };
+            std::this_thread::sleep_for(std::chrono::milliseconds { 50 });
+        }
+        raised = degraded;
+    });
+
+    health.record(eventOf("a", AcceptLoopEventKind::Recovered));
+    otherLoop.join();
+
+    CHECK(conditionsOf(health) == "b degraded; ");
+    CHECK(raised);
+}

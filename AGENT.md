@@ -90,7 +90,8 @@ markdown, never with an `@` import, or every session loads all of them.
   as passed.
 - **[`rules/testing.md`](.agent/rules/testing.md)**: exit 77 means all skipped; every wait is
   bounded and says what it waited for; `SKIP`, never `SUCCEED`, where a case could not run; a
-  `REQUIRE` above a stop turns a red into a hang; assert what distinguishes.
+  `REQUIRE` above a stop turns a red into a hang; assert what distinguishes; await into a local,
+  never inside an assertion (GCC evaluates it twice).
 - **[`rules/async-and-net.md`](.agent/rules/async-and-net.md)**: backends dispatch, the loop
   resumes; a loop-owned object dies on the loop's thread; a loop frees only what nothing else
   owns; one read and one write operation per socket; `close()` touches no member after completing;
