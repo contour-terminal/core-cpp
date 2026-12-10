@@ -32,5 +32,7 @@ TEST_CASE("posix: one native file system and its descriptors serve many threads 
     REQUIRE(fileSystem.has_value());
 
     auto const problems = ConcurrentUse { **fileSystem, directory.path() }.run();
-    CHECK(problems == std::vector<std::string> {});
+    for (auto const& problem: problems)
+        UNSCOPED_INFO(problem);
+    CHECK(problems.empty());
 }

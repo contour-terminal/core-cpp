@@ -133,5 +133,7 @@ TEST_CASE("in-memory: one model and its descriptors serve many threads at once",
     fileSystem.addDirectory("work");
 
     auto const problems = ConcurrentUse { fileSystem, "work" }.run();
-    CHECK(problems == std::vector<std::string> {});
+    for (auto const& problem: problems)
+        UNSCOPED_INFO(problem);
+    CHECK(problems.empty());
 }
