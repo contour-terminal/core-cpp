@@ -141,7 +141,6 @@ presets, scripts and paths.
   invalid-parameter handler never sees. The canary installs a CRT report hook that passes the
   runtime's report on to stderr and exits with a plain failure first.
 
-
 - **`cl-debug-asan` is the one job that runs a sanitiser over Windows sources** -- the `windows/`
   trees and every `_WIN32` arm of a shared header ([core-cpp#38](https://github.com/contour-terminal/core-cpp/issues/38)).
   It is `cl-debug` with `CORE_CPP_SANITIZERS=address` and `/RTC1` removed from the Debug flags,
@@ -151,7 +150,12 @@ presets, scripts and paths.
   -fsanitize=address`), and `clangcl-release` does not link, because on the MSVC driver
   `core_cpp_apply_toolchain` passes no sanitiser flag to the link step (`__asan_init`
   unresolved) -- right for `cl`, which embeds what the linker needs, not for clang-cl, whose ASan
-  runtime has to be named to the linker.
+  runtime has to be named to the linker. `/RTC1` comes out of `CMAKE_{CXX,C}_FLAGS_DEBUG` only while
+  policy CMP0184 is OLD (the tree pins 3.31); raising the policy range to 4.0 moves it to
+  `CMAKE_MSVC_RUNTIME_CHECKS`, which the preset must then clear instead. Every library CPM builds
+  for the run is instrumented too (`core_cpp_instrument_fetched`), since MSVC refuses to link
+  objects whose container annotations differ (LNK2038 `annotate_string`).
+
 ## No executable raises a modal error dialog, and the build installs that
 
 - **A failed `assert()`, an iterator-debug check or an `abort()` in a Windows Debug build opens
