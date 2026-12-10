@@ -68,6 +68,12 @@ workflow refuses one without a section here.
   ([#66](https://github.com/contour-terminal/core-cpp/issues/66)). Events below the main content were dropped
   before hit testing, and the main content's height is measured before overlays are drawn, so the lower rows of an
   overlay reaching below it took no click, scroll or hover. The tooltip stays excluded.
+- **`AcceptLoopHealth` delivers its changes one at a time, in record order** ([#61](https://github.com/contour-terminal/core-cpp/issues/61)).
+  The listener ran outside the lock with nothing serialising it, so a listener that read `snapshot()` and acted on
+  it could be overtaken by another loop's report: a recovery's "clear" landed after a degradation's "raise", and the
+  consumer read all-serving while a surface was degraded. A delivery lock, apart from the state lock, now holds each
+  report from its change until the listener and the forward are told; the listener may still read `snapshot()`, and
+  must not `record()` into the same registry.
 
 ### Performance
 
