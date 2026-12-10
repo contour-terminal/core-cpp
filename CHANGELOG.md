@@ -41,6 +41,10 @@ workflow refuses one without a section here.
   ([#72](https://github.com/contour-terminal/core-cpp/issues/72), part 1). It read `file_size()` bytes, so the files of
   `/proc` and `/sys`, FIFOs and character devices, which report a size of 0 and make their bytes when read, came back
   empty with no sign of it. It now reads to the end, with the size only a hint for the capacity.
+- **`VtParser` decodes the legacy Shift+Tab, `CSI Z`** ([#63](https://github.com/contour-terminal/core-cpp/issues/63)).
+  xterm and most terminals send `ESC [ Z` for Shift+Tab when the Kitty keyboard protocol is not in effect, and it
+  produced no event; it now yields `KeyEvent { Tab, Shift }`, the event the Kitty form yields, plus any modifier its
+  parameter carries.
 
 ## [0.25.1] - 2026-11-30
 
