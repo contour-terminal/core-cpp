@@ -5,7 +5,8 @@
 /// `post(executor, fn)` — a callable run on any @c IExecutor, carried in one allocation.
 ///
 /// `IExecutor` takes coroutines only, and a callable has no frame for an executor to resume. This
-/// gives it one: a minimal coroutine that holds the callable by value and calls it when resumed,
+/// gives it one: a minimal coroutine that calls the callable when resumed, the callable stored
+/// behind the frame in the frame's own allocation,
 /// handed over as @c ParkedWork whose claim names that frame, so an executor that abandons what
 /// it holds frees an unrun callable with its captures rather than leaking it (core-cpp#56).
 ///
@@ -44,6 +45,19 @@ namespace detail
         std::array<std::byte, __STDCPP_DEFAULT_NEW_ALIGNMENT__> bytes; ///< Storage, never read as such.
     };
 
+    /// @param bytes A size.
+    /// @return How many chunks hold @p bytes.
+    [[nodiscard]] constexpr std::size_t chunksFor(std::size_t bytes) noexcept
+    {
+        return (bytes + sizeof(PostedChunk) - 1) / sizeof(PostedChunk);
+    }
+
+    /// Calls the callable at the address given and destroys it, as the call ends by return or throw.
+    using PostedInvoke = void (*)(void* callable);
+
+    /// Destroys the callable at the address given, uncalled.
+    using PostedDiscard = void (*)(void* callable) noexcept;
+
     /// Where a posted call's frame stands, for `post` to read after a `submit` that threw.
     enum class PostedPhase : std::uint8_t
     {
@@ -70,6 +84,17 @@ namespace detail
 
         /// Where the frame stands.
         PostedPhase phase { PostedPhase::Queued };
+
+        /// The callable's storage, behind the frame in the same block. Constructed by `post` once
+        /// the frame exists, and from then on destroyed by exactly one of @c invoke and @c discard.
+        void* callable { nullptr };
+
+        /// Calls the callable and destroys it. Set once the callable is constructed.
+        PostedInvoke invoke { nullptr };
+
+        /// Destroys the callable uncalled, where the frame is freed before it ran. Set once the
+        /// callable is constructed: a frame freed before that has no callable to destroy.
+        PostedDiscard discard { nullptr };
     };
 
     static_assert(std::is_trivially_destructible_v<AbandonState>,
@@ -81,6 +106,7 @@ namespace detail
     struct PostedSlot
     {
         PostedFrameHeader* header { nullptr }; ///< Set by the frame's `operator new`.
+        std::size_t callableChunks { 0 };      ///< How much room the callable needs behind the frame.
     };
 
     /// The coroutine that carries a posted callable. Lazy: the executor's resumption runs it.
@@ -92,20 +118,18 @@ namespace detail
         {
           public:
             /// How many chunks the header takes, in front of the frame.
-            static constexpr std::size_t HeaderChunks =
-                (sizeof(PostedFrameHeader) + sizeof(PostedChunk) - 1) / sizeof(PostedChunk);
+            static constexpr std::size_t HeaderChunks = chunksFor(sizeof(PostedFrameHeader));
 
-            /// Allocates the frame behind its header, in one `std::shared_ptr` block.
+            /// Allocates the frame behind its header, and room for the callable behind the frame, in
+            /// one `std::shared_ptr` block.
             /// @param size The frame's size.
-            /// @param slot Where the header is recorded for the promise.
+            /// @param slot Where the header is recorded for the promise, and the callable's size.
             /// @return The frame's storage.
             /// @throws std::bad_alloc
-            template <typename... Params>
-            [[nodiscard]] static void* operator new(std::size_t size,
-                                                    PostedSlot* slot,
-                                                    Params const&... /*params*/)
+            [[nodiscard]] static void* operator new(std::size_t size, PostedSlot* slot)
             {
-                auto const chunks = HeaderChunks + ((size + sizeof(PostedChunk) - 1) / sizeof(PostedChunk));
+                auto const frameChunks = chunksFor(size);
+                auto const chunks = HeaderChunks + frameChunks + slot->callableChunks;
 #ifdef __cpp_lib_smart_ptr_for_overwrite
                 auto block = std::make_shared_for_overwrite<PostedChunk[]>(chunks);
 #else
@@ -114,6 +138,7 @@ namespace detail
                 auto* const storage = block.get();
                 slot->header = ::new (static_cast<void*>(storage))
                     PostedFrameHeader { .block = std::move(block), .state = std::nullopt };
+                slot->header->callable = storage + HeaderChunks + frameChunks;
                 return storage + HeaderChunks;
             }
 
@@ -126,22 +151,20 @@ namespace detail
             /// @return Never: not defined.
             [[nodiscard]] static void* operator new(std::size_t size);
 
-            /// Frees the frame: gives up its reference to the block, which goes once no claim holds
-            /// one either.
+            /// Frees the frame: destroys a callable it never ran, and gives up its reference to the
+            /// block, which goes once no claim holds one either.
             /// @param frame What `operator new` returned.
             static void operator delete(void* frame, std::size_t /*size*/) noexcept
             {
                 auto& header = headerOf(frame);
+                if (header.phase == PostedPhase::Queued && header.discard != nullptr)
+                    header.discard(header.callable);
                 header.phase = PostedPhase::Freed;
                 auto const released = std::move(header.block);
             }
 
             /// @param slot Where `operator new` recorded the header.
-            template <typename... Params>
-            explicit promise_type(PostedSlot* slot, Params const&... /*params*/) noexcept:
-                _header(slot->header)
-            {
-            }
+            explicit promise_type(PostedSlot* slot) noexcept: _header(slot->header) {}
 
             /// Makes the claims' state, now that the frame's handle exists.
             /// @return The coroutine, suspended before its body.
@@ -205,6 +228,25 @@ namespace detail
             PostedFrameHeader* _header;
         };
 
+        /// Gives the body its frame's header, without suspending.
+        struct Header
+        {
+            PostedFrameHeader const* header { nullptr }; ///< Read from the promise.
+
+            [[nodiscard]] bool await_ready() const noexcept { return false; }
+
+            /// @param self The frame.
+            /// @return False: the body goes on at once.
+            [[nodiscard]] bool await_suspend(std::coroutine_handle<promise_type> self) noexcept
+            {
+                header = &self.promise().header();
+                return false;
+            }
+
+            /// @return The header.
+            [[nodiscard]] PostedFrameHeader const& await_resume() const noexcept { return *header; }
+        };
+
         /// @param handle The frame.
         explicit PostedFrame(std::coroutine_handle<promise_type> handle) noexcept: _handle(handle) {}
 
@@ -215,37 +257,59 @@ namespace detail
         std::coroutine_handle<promise_type> _handle;
     };
 
-    /// Calls @p fn when resumed, and releases it as the call ends, by return or by throw.
-    ///
-    /// Held in an optional so that what @p fn captures is released when the call ends rather than
-    /// when the frame is freed, which for a call that threw is whenever the reaper next runs -- a
-    /// strand frees a posted call that throws at once, and this matches it. A frame freed before it
-    /// ran destroys @p fn with its parameters.
-    /// @param slot Read by the frame's `operator new` and promise, during the ramp only.
-    /// @param fn The callable, engaged.
-    /// @return The frame, suspended before its body.
-    template <typename F>
-    PostedFrame runPosted([[maybe_unused]] PostedSlot* slot, std::optional<F> fn)
+    /// Destroys what it is given, and does not free it: the storage is the frame's block.
+    struct DestroyOnly
     {
-        try
+        /// @param object What to destroy.
+        template <typename T>
+        void operator()(T* object) const noexcept
         {
-            (*fn)();
+            std::destroy_at(object);
         }
-        catch (...)
-        {
-            fn.reset();
-            throw;
-        }
-        fn.reset();
-        co_return;
+    };
+
+    /// A @c PostedInvoke: calls the callable, and destroys it as the call ends -- by return, or by
+    /// the unwinding of a throw -- so what it captured is released then, as a strand frees a posted
+    /// call that throws at once, and not when the dead frame is reaped.
+    /// @param callable An @p F, constructed.
+    template <typename F>
+    void invokePosted(void* callable)
+    {
+        auto const owned = std::unique_ptr<F, DestroyOnly> { static_cast<F*>(callable) };
+        (*owned)();
+    }
+
+    /// A @c PostedDiscard: destroys the callable uncalled.
+    /// @param callable An @p F, constructed.
+    template <typename F>
+    void discardPosted(void* callable) noexcept
+    {
+        std::destroy_at(static_cast<F*>(callable));
+    }
+
+    /// The body the executor resumes: hands the callable to its @c PostedFrameHeader::invoke.
+    ///
+    /// **The frame holds nothing the compiler destroys** -- the one parameter is a pointer, the one
+    /// local a reference -- and the callable lives behind the frame, created and destroyed by hand.
+    /// A frame that dies by exception is destroyed later, from its final point, and Clang 22 and 23
+    /// at `-O2` destroy it as though it were still at its first suspension: a parameter holding the
+    /// callable, already destroyed when the call threw, was destroyed again, its engaged flag taken
+    /// as the constant it was at that suspension rather than read from the frame.
+    /// @param slot Read by the frame's `operator new` and promise, during the ramp only.
+    /// @return The frame, suspended before its body.
+    inline PostedFrame runPosted([[maybe_unused]] PostedSlot* slot)
+    {
+        auto const& header = co_await PostedFrame::Header {};
+        header.invoke(header.callable);
     }
 
 } // namespace detail
 
 /// Runs @p fn on @p executor, as one resumption. Callable from any thread an `executor.submit` is.
 ///
-/// **One allocation.** @p fn is moved (or copied) into a minimal coroutine frame, whose claim on
-/// the work shares that allocation, and the frame is handed to `executor.submit(ParkedWork)`.
+/// **One allocation.** @p fn is moved (or copied) into the allocation of a minimal coroutine frame,
+/// behind the frame, and the frame's claim on the work shares that allocation too; the frame is
+/// handed to `executor.submit(ParkedWork)`.
 ///
 /// **Run once, or freed uncalled.** The executor resumes the frame once, which calls @p fn and
 /// frees the frame, releasing what @p fn captured. An executor that abandons the work instead --
@@ -280,11 +344,25 @@ template <typename F>
 void post(IExecutor& executor, F&& fn)
 {
     using Callable = std::decay_t<F>;
-    auto slot = detail::PostedSlot {};
-    auto const call =
-        detail::runPosted<Callable>(&slot, std::optional<Callable> { std::in_place, std::forward<F>(fn) });
+    static_assert(alignof(Callable) <= __STDCPP_DEFAULT_NEW_ALIGNMENT__,
+                  "core::async::post: an over-aligned callable does not fit the frame's allocation");
+    auto slot =
+        detail::PostedSlot { .header = nullptr, .callableChunks = detail::chunksFor(sizeof(Callable)) };
+    auto const call = detail::runPosted(&slot);
     auto const handle = call.handle();
     auto const& promise = handle.promise();
+
+    try
+    {
+        std::construct_at(static_cast<Callable*>(slot.header->callable), std::forward<F>(fn));
+    }
+    catch (...)
+    {
+        handle.destroy(); // Queued, with no callable to discard: frees the block.
+        throw;
+    }
+    slot.header->invoke = &detail::invokePosted<Callable>;
+    slot.header->discard = &detail::discardPosted<Callable>;
 
     // Held across the submit, so the header can still be read if it throws: by then the executor
     // may have dropped its claim and freed the frame, and with it the frame's reference.

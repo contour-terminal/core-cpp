@@ -15,6 +15,7 @@
 
 #include <coroutine>
 #include <memory>
+#include <ranges>
 #include <stdexcept>
 #include <tuple>
 #include <utility>
@@ -247,6 +248,24 @@ TEST_CASE("What a posted callable throws reaches whoever resumed it, and the exe
 
     CHECK(executor.drain() == 1);
     CHECK(after == 1);
+}
+
+TEST_CASE("Callables that throw in turn on one thread each release their captures once", "[post][exceptions]")
+{
+    // Each throw leaves a dead frame for the thread's reaper, and the next throw frees it: the
+    // frame's destruction from that state must not touch the callable a second time. Clang 22 and
+    // 23 at -O2 destroyed it as though it were still at its first suspension, which released the
+    // previous round's captures again.
+    auto executor = ManualExecutor {};
+    for (auto const round: std::views::iota(0, 4))
+    {
+        auto capture = std::make_shared<int>(round);
+        core::async::post(executor, [capture] { throw PostedThrow {}; });
+        CHECK_THROWS_AS(executor.runOne(), PostedThrow);
+        INFO("round " << round);
+        CHECK(capture.use_count() == 1);
+        CHECK(*capture == round);
+    }
 }
 
 TEST_CASE("A callable that an executor runs inline, and that throws, propagates out of post once",
