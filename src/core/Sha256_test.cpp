@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+#include <core/ConstantTime.hpp>
 #include <core/CpuFeatures.hpp>
 #include <core/Ranges.hpp>
 #include <core/Sha256.hpp>
@@ -392,6 +393,58 @@ TEST_CASE("hmacSha256 hashes a key longer than the block, and only such a key", 
           == "a17c5af7fd1d4de385d0e985b2d435fcb658cedc51b4a67609ce04d11f31e27c");
     CHECK(toLowerHexString(hmacSha256(keyOf(Sha256::BlockSize + 1), message))
           == "9c16eb4badf173c00cf843fb5db2ed1111cf637921867d322d8deab1b982ed64");
+}
+
+namespace
+{
+/// A wipe that records what it was handed, zeroes it, and checks the zeroes stayed.
+struct RecordingWipe
+{
+    std::vector<std::size_t>* sizes;
+    bool* allZeroed;
+
+    void operator()(std::span<std::byte> bytes) const noexcept
+    {
+        core::secureZero(bytes);
+        sizes->push_back(bytes.size());
+        *allZeroed = *allZeroed
+                     && std::ranges::all_of(bytes, [](std::byte value) { return value == std::byte { 0 }; });
+    }
+};
+} // namespace
+
+TEST_CASE("hmacSha256 wipes every copy of the key it makes", "[base][sha256][hmac]")
+{
+    // core-cpp#107: the key block, the padded block, both hashers (whose state after the padded
+    // block is the key's equivalent) and the inner digest are wiped before hmac returns, and an
+    // over-long key's own hasher and digest with them.
+    auto const message = bytesOf("what do ya want for nothing?");
+    auto const expected = std::multiset<std::size_t> {
+        Sha256::BlockSize, Sha256::BlockSize, sizeof(Sha256), sizeof(Sha256), Sha256::DigestSize
+    };
+
+    auto sizes = std::vector<std::size_t> {};
+    auto allZeroed = true;
+    auto const shortKey = bytesOf("Jefe");
+    auto const tag = core::detail::sha256::hmac(std::span<std::byte const> { shortKey },
+                                                std::span<std::byte const> { message },
+                                                RecordingWipe { .sizes = &sizes, .allZeroed = &allZeroed });
+    CHECK(tag == hmacSha256(shortKey, message));
+    CHECK(std::multiset<std::size_t>(sizes.begin(), sizes.end()) == expected);
+    CHECK(allZeroed);
+
+    sizes.clear();
+    auto const longKey = bytesOf(std::string(Sha256::BlockSize + 1, 'k'));
+    auto const longTag =
+        core::detail::sha256::hmac(std::span<std::byte const> { longKey },
+                                   std::span<std::byte const> { message },
+                                   RecordingWipe { .sizes = &sizes, .allZeroed = &allZeroed });
+    CHECK(longTag == hmacSha256(longKey, message));
+    auto longExpected = expected;
+    longExpected.insert(sizeof(Sha256));
+    longExpected.insert(Sha256::DigestSize);
+    CHECK(std::multiset<std::size_t>(sizes.begin(), sizes.end()) == longExpected);
+    CHECK(allZeroed);
 }
 
 TEST_CASE("hmacSha256 over text equals hmacSha256 over its bytes", "[base][sha256][hmac]")

@@ -82,8 +82,11 @@ auto const text = core::toLowerHexString(digest);       // 64 hex digits, <core/
   before there were engines; nothing below changes that.
 - **A key longer than the 64-byte block is hashed first**, as RFC 2104 says; any key length is
   accepted.
-- **Limits.** HMAC does not erase the copies of the key it makes on its stack, and there is no
-  constant-time comparison here: comparing a tag an untrusted peer supplied with `==` stops at the
+- **Key copies.** HMAC wipes every copy of the key it makes before it returns, with `secureZero`:
+  the key block, the padded block, both hashers, the inner digest, and an over-long key's own hasher
+  and digest. Out of its reach are the copies `Sha256::finish()` and the engines make while they
+  compress, in their own frames and registers. In a constant expression nothing is wiped.
+- **Limits.** There is no constant-time comparison here: comparing a tag an untrusted peer supplied with `==` stops at the
   first byte that differs; use [`constantTimeEquals()`](#constant-time).
 - Verified against the FIPS 180-4 examples, including one million `a`s, and RFC 4231's test cases
   1 to 7.
