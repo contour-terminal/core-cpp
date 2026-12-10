@@ -469,6 +469,8 @@ TEST_CASE("MarkdownTable.stripInlineMarkdown.unmatched_markers_stay_literal")
     CHECK(stripInlineMarkdown("`open") == "`open");
     // "**" unclosed falls back to an empty "*...*" italic.
     CHECK(stripInlineMarkdown("**open") == "open");
+    // "**" is tried before "*": the bold span encloses the lone "*", which stays literal.
+    CHECK(stripInlineMarkdown("**a*b**") == "a*b");
     CHECK(stripInlineMarkdown("a *b") == "a *b");
     CHECK(stripInlineMarkdown("__open") == "__open");
     CHECK(stripInlineMarkdown("[label] (x)") == "[label] (x)");
