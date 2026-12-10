@@ -57,7 +57,9 @@ std::expected<void, NetError> armKeepAlive(platform::NativeHandle socket, KeepAl
     //
     // Through the option table's rows, which name the platform's spelling of each (macOS calls the
     // idle time `TCP_KEEPALIVE`). They are TCP-level and the same for both families, so the IPv4
-    // rows serve an IPv6 socket too.
+    // rows serve an IPv6 socket too. A system with no row for the interval or the count (Mac OS X
+    // before 10.8 has neither, core-cpp#96) answers Unsupported here, before the flag is set: the
+    // socket is left unarmed and the caller told so, rather than armed on the defaults.
     auto const apply = [socket](SocketOption option, int value) {
         return writeSocketOption(socket, AddressFamily::Ipv4, option, static_cast<std::uint64_t>(value));
     };

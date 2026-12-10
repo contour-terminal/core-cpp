@@ -80,6 +80,11 @@ workflow refuses one without a section here.
 
 ### Fixed
 
+- **core-cpp builds where `TCP_KEEPINTVL` or `TCP_KEEPCNT` is not defined**
+  ([#96](https://github.com/contour-terminal/core-cpp/issues/96)): Mac OS X before 10.8 (a MacPorts build of contour)
+  stopped at the POSIX socket-option table. Those rows are now left out where the system lacks the option, so it
+  reads as `Unsupported`, and `armKeepAlive` answers `Unsupported` there before setting the flag, never arming a
+  socket on the default intervals.
 - **`NativeFileSystem::writeFile` and `appendFile` report bytes that never reached the file**
   ([#79](https://github.com/contour-terminal/core-cpp/issues/79)). They checked the stream after `write()`, which
   for a small payload only fills its buffer; the bytes reached the file at the flush on close, in the destructor,
