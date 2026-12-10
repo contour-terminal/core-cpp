@@ -44,6 +44,13 @@ workflow refuses one without a section here.
   OptionPlacement::Anywhere` reads a known option wherever it stands until a `--` (`compile in.wat -o out.wasm`);
   `Command::optionNames = OptionNameSpelling::PrefixRequired` takes an option only as `-NAME` or `--NAME`, so a
   bare word equal to an option's name is an operand. The defaults are the behaviour so far.
+- **`core::async::post(executor, fn)`** (`<core/async/Post.hpp>`,
+  [#56](https://github.com/contour-terminal/core-cpp/issues/56)): runs a callable on any `IExecutor` --
+  `ThreadPoolExecutor`, `EventLoop`, `Strand`, `testing::ManualExecutor` -- in one allocation, a minimal
+  coroutine frame that holds the callable by value and is handed over as `ParkedWork`. It runs once, or,
+  where the executor abandons queued work (a strand's `close()`, a loop's teardown), is destroyed uncalled
+  with its captures released. What the callable throws takes the way a `Strand` task's throw takes. A free
+  function, so `IExecutor` and the `post` members of `Strand` and `EventLoop` are unchanged.
 
 ### Fixed
 

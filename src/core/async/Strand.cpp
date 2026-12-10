@@ -10,17 +10,17 @@ namespace core::async::detail
 
 namespace
 {
-    /// Holds at most one dead pump frame, and frees it when its thread exits.
-    class DeadPumpReaper final
+    /// Holds at most one dead coroutine frame, and frees it when its thread exits.
+    class DeadFrameReaper final
     {
       public:
-        DeadPumpReaper() noexcept = default;
-        DeadPumpReaper(DeadPumpReaper const&) = delete;
-        DeadPumpReaper(DeadPumpReaper&&) = delete;
-        DeadPumpReaper& operator=(DeadPumpReaper const&) = delete;
-        DeadPumpReaper& operator=(DeadPumpReaper&&) = delete;
+        DeadFrameReaper() noexcept = default;
+        DeadFrameReaper(DeadFrameReaper const&) = delete;
+        DeadFrameReaper(DeadFrameReaper&&) = delete;
+        DeadFrameReaper& operator=(DeadFrameReaper const&) = delete;
+        DeadFrameReaper& operator=(DeadFrameReaper&&) = delete;
 
-        ~DeadPumpReaper()
+        ~DeadFrameReaper()
         {
             if (_dead)
                 _dead.destroy();
@@ -38,9 +38,9 @@ namespace
     };
 } // namespace
 
-void buryDeadPump(std::coroutine_handle<> dead) noexcept
+void buryDeadFrame(std::coroutine_handle<> dead) noexcept
 {
-    thread_local DeadPumpReaper reaper;
+    thread_local DeadFrameReaper reaper;
     reaper.bury(dead);
 }
 
