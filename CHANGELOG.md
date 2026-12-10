@@ -30,6 +30,14 @@ workflow refuses one without a section here.
   `IsProcessorFeaturePresent()` on Windows); nothing elsewhere. The architecture is the compiler's, so an
   x86-64 process under Rosetta reports what Rosetta offers.
 
+### Fixed
+
+- **`NativeFileSystem::writeFile` and `appendFile` report bytes that never reached the file**
+  ([#79](https://github.com/contour-terminal/core-cpp/issues/79)). They checked the stream after `write()`, which
+  for a small payload only fills its buffer; the bytes reached the file at the flush on close, in the destructor,
+  where a full disk (ENOSPC), a quota (EDQUOT) or a network file system's refusal was discarded and both returned
+  success. They now close the stream before the check and name the operating system's reason.
+
 ## [0.25.1] - 2026-11-30
 
 ### Fixed
