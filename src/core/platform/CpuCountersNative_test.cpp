@@ -28,8 +28,9 @@ namespace
 constexpr std::uint64_t Iterations = 20'000'000;
 
 /// How many blocks are measured: each a small/large pair and then a large/small one. Odd, so the median is
-/// one block's own ratio.
-constexpr auto Blocks = 3;
+/// one block's own ratio; five, because one slowed stretch can reach across a block boundary, where two small
+/// runs stand side by side, and bias the two blocks it touches -- which three blocks could not outvote.
+constexpr auto Blocks = 5;
 
 /// Runs a loop whose every iteration writes a volatile, so no compiler can remove or fold it.
 void spin(std::uint64_t iterations)
@@ -58,7 +59,7 @@ enum class PairOrder : std::uint8_t
 /// all the small runs and then the least of all the large runs therefore compared two different stretches of
 /// time: measured that way on `windows (cl-release-tls)`, reference cycles: a ratio of 1.26. A pair is two
 /// adjacent runs, so both see the same conditions unless a change falls between them, and the median
-/// discards a block a change did split.
+/// discards the blocks a change did split.
 ///
 /// **Both orders, in each block.** A load that changes steadily over the whole measurement -- falling while
 /// ctest finishes other binaries -- slows every pair's first run against its second, so pairs all measured
@@ -179,14 +180,27 @@ TEST_CASE("the scaling check survives a slowed stretch of runs, not a counter th
 {
     // 100 ticks per Iterations of work, except that the first three runs were slowed by 1.6x -- the ratio
     // CI saw. Measured all small runs first and all large ones after, those three are three small runs:
-    // least small 160, least large 200, a ratio of 1.25 and a failure. Paired, the slowdown covers the first
-    // pair whole and splits the second; the third is untouched, so the median is 2.
+    // least small 160, least large 200, a ratio of 1.25 and a failure. In blocks, the slowdown covers the
+    // first block's first pair whole and splits its second; the other blocks are untouched, so the median
+    // is 2.
     SECTION("a slowed stretch")
     {
         constexpr auto SlowedRuns = 3;
         auto source = SimulatedSource { [](std::uint64_t iterations, int run) {
             auto const ticks = 100 * iterations / Iterations;
             return run < SlowedRuns ? ticks * 16 / 10 : ticks;
+        } };
+        CHECK(scalingOf(source, CpuCounter::ReferenceCycles, [&](std::uint64_t n) { source.work(n); })
+              == 2.0);
+    }
+    // A stretch slowed by 2.5x over runs 3 and 4: the last run of the first block and the first of the
+    // second, two small runs side by side. Both blocks read low (1.27 each); with three blocks that was the
+    // median and a failure, with five the three untouched blocks outvote them.
+    SECTION("a slowed stretch across a block boundary")
+    {
+        auto source = SimulatedSource { [](std::uint64_t iterations, int run) {
+            auto const ticks = 100 * iterations / Iterations;
+            return run == 3 || run == 4 ? ticks * 25 / 10 : ticks;
         } };
         CHECK(scalingOf(source, CpuCounter::ReferenceCycles, [&](std::uint64_t n) { source.work(n); })
               == 2.0);
