@@ -710,6 +710,27 @@ set_tests_properties(core-cpp.await-ready core-cpp.await-ready-selftest PROPERTI
     LABELS "core-cpp;hygiene;tree-level"
     TIMEOUT 60)
 
+# testing.md's "await into a local, then assert on the local", as a scan: a `co_await` or `co_yield`
+# inside a Catch2 assertion macro under src/ or tests/ is refused by file and line (core-cpp#78:
+# under GCC, Catch2 also hands the expression to `__builtin_constant_p`, which evaluates it a second
+# time, so the await runs twice). tree-level: it reads the tree.
+if(Python3_Interpreter_FOUND)
+    add_test(NAME core-cpp.await-in-assertions
+             COMMAND "${Python3_EXECUTABLE}" "${CORE_CPP_SOURCE_DIR}/scripts/check-await-in-assertions.py")
+    add_test(NAME core-cpp.await-in-assertions-selftest
+             COMMAND "${Python3_EXECUTABLE}" "${CORE_CPP_SOURCE_DIR}/scripts/check-await-in-assertions-selftest.py")
+else()
+    add_test(NAME core-cpp.await-in-assertions COMMAND "${CMAKE_COMMAND}" -E echo
+             "core-cpp.await-in-assertions: SKIPPED -- no Python 3 interpreter was found at configure time")
+    add_test(NAME core-cpp.await-in-assertions-selftest COMMAND "${CMAKE_COMMAND}" -E echo
+             "core-cpp.await-in-assertions-selftest: SKIPPED -- no Python 3 interpreter was found at configure time")
+    set_tests_properties(core-cpp.await-in-assertions core-cpp.await-in-assertions-selftest PROPERTIES
+        SKIP_REGULAR_EXPRESSION "SKIPPED")
+endif()
+set_tests_properties(core-cpp.await-in-assertions core-cpp.await-in-assertions-selftest PROPERTIES
+    LABELS "core-cpp;hygiene;tree-level"
+    TIMEOUT 60)
+
 # That scripts/clang-format.py and scripts/python-style.py refuse a path that is not theirs.
 #
 # Both filtered by extension only inside `sources()`, which serves `--all`, so a path a caller
@@ -885,6 +906,23 @@ if(UNIX AND NOT EMSCRIPTEN AND TARGET core::net)
     add_executable(core-cpp-bench-executor-context bench/ExecutorContextBench.cpp)
     target_link_libraries(core-cpp-bench-executor-context PRIVATE core::net)
     core_cpp_apply_toolchain(core-cpp-bench-executor-context)
+endif()
+
+# SHA-256 throughput per engine (bench/Sha256Bench.cpp, which says how to run it), behind the
+# CHANGELOG's numbers for the hardware engines. Built so it cannot rot, and registered with nothing:
+# a benchmark reports, it asserts nothing ctest could judge. It needs core::base alone.
+if(NOT EMSCRIPTEN AND NOT CORE_CPP_PLATFORM_WASI AND TARGET core::base)
+    add_executable(core-cpp-bench-sha256 bench/Sha256Bench.cpp)
+    target_link_libraries(core-cpp-bench-sha256 PRIVATE core::base)
+    core_cpp_apply_toolchain(core-cpp-bench-sha256)
+endif()
+
+# The benchmark behind core-cpp#76: what arming one more readiness registration costs a backend that
+# already holds N (bench/ReadinessArmBench.cpp). Built so it cannot rot, registered with nothing.
+if(UNIX AND NOT EMSCRIPTEN AND TARGET core::net)
+    add_executable(core-cpp-bench-readiness-arm bench/ReadinessArmBench.cpp)
+    target_link_libraries(core-cpp-bench-readiness-arm PRIVATE core::net)
+    core_cpp_apply_toolchain(core-cpp-bench-readiness-arm)
 endif()
 
 # One copy of core-cpp's process and thread state across a shared-library boundary. Only a shared

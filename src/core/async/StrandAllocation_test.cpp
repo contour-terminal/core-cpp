@@ -10,6 +10,7 @@
 // next one, which is why it is a binary of its own: a replacement reaches every test linked beside
 // it.
 #include <core/async/KeyedStrands.hpp>
+#include <core/async/Post.hpp>
 #include <core/async/ResumeOn.hpp>
 #include <core/async/Strand.hpp>
 #include <core/async/Task.hpp>
@@ -23,6 +24,7 @@
 #include <coroutine>
 #include <cstddef>
 #include <cstdlib>
+#include <memory>
 #include <new>
 #include <stdexcept>
 #include <tuple>
@@ -402,4 +404,38 @@ TEST_CASE("A post to an idle key costs one allocation, the call, and a submit no
     CHECK(count == 3);
     CHECK(order == std::vector { 1 });
     CHECK(strands.size() == 0);
+}
+
+TEST_CASE("A post to an executor costs one allocation, the frame that carries the callable",
+          "[post][allocation]")
+{
+    auto base = FixedExecutor {};
+    auto count = 0;
+
+    auto before = allocationsServed;
+    core::async::post(base, [&count] { ++count; });
+    auto const posted = allocationsServed - before;
+    before = allocationsServed;
+    base.drain();
+    auto const ran = allocationsServed - before;
+
+    CHECK(posted == 1);
+    CHECK(ran == 0);
+    CHECK(count == 1);
+}
+
+TEST_CASE("A post whose allocation fails queues nothing and releases the callable uncalled",
+          "[post][allocation][exceptions]")
+{
+    auto base = core::async::testing::ManualExecutor {};
+    auto const capture = std::make_shared<int>(0);
+    auto calls = 0;
+
+    allocationsBeforeFailure = 0;
+    CHECK_THROWS_AS(core::async::post(base, [capture, &calls] { ++calls; }), std::bad_alloc);
+    allocationsBeforeFailure = -1;
+
+    CHECK(base.pending() == 0);
+    CHECK(calls == 0);
+    CHECK(capture.use_count() == 1);
 }

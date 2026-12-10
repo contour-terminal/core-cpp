@@ -494,7 +494,13 @@ void Screen::renderComponent(Component& component, Rect parentBounds)
     // Clip to parent bounds
     screenBounds = screenBounds.intersect(parentBounds);
     if (screenBounds.empty())
+    {
+        // Not drawn this frame: it keeps no bounds from the last frame that drew it, or hit testing would
+        // send it the clicks on cells that now show something else (core-cpp#67). Its children are not
+        // reached through it.
+        component.setScreenBounds(Rect {});
         return;
+    }
 
     component.setScreenBounds(screenBounds);
 
@@ -970,9 +976,17 @@ EventResult Screen::dispatchMouseEvent(MouseEvent const& mouse)
 
         mouseRow = mouse.y - 1 - _inlineContentStartRow;
 
+        // The rows an event may land on: the main content's, and those of every overlay drawn below it
+        // (core-cpp#66). The tooltip is left out, as the content height leaves it out: it opens under the
+        // pointer and is no target.
+        auto reachableRows = contentHeight;
+        for (auto const& entry: _overlays)
+            if (entry.component != nullptr && entry.component != &_tooltip && entry.component->visible())
+                reachableRows = std::max(reachableRows, entry.component->screenBounds().bottom());
+
         // Outside the inline content only a captured event is delivered: the drag it belongs to may
         // leave the content and come back.
-        if (!isCaptured && (mouseRow < 0 || mouseRow >= contentHeight))
+        if (!isCaptured && (mouseRow < 0 || mouseRow >= reachableRows))
         {
             // Still update hover state (to trigger leave if needed)
             if (mouse.type == MouseEvent::Type::Move)
@@ -1163,11 +1177,14 @@ void Screen::hideTooltip()
     }
 }
 
-void Screen::updateFocus(Component* oldFocus, Component* newFocus)
+void Screen::updateFocus(Component* oldFocus, Component* newFocus) const
 {
     if (oldFocus)
         oldFocus->setFocused(false);
-    if (newFocus)
+    // The old focus's onBlur() may have destroyed the new one: leaving a field commits its edit, and the
+    // view is rebuilt (core-cpp#70). Its destruction took it out of the focus map (forgetComponent()), so it
+    // is told it gained the focus only while it still holds it.
+    if (newFocus && focusedComponent() == newFocus)
         newFocus->setFocused(true);
 }
 

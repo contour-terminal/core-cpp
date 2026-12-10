@@ -3,6 +3,7 @@
 
 #include <core/tui/MarkdownHtml.hpp>
 #include <core/tui/MarkdownInline.hpp>
+#include <core/tui/Text.hpp>
 #include <core/tui/Unicode.hpp>
 
 #include <libunicode/utf8_grapheme_segmenter.h>
@@ -25,15 +26,6 @@ namespace
         return sv.substr(start, end - start + 1);
     }
 
-    /// @brief Calculates display width of a string using grapheme cluster segmentation.
-    auto displayWidth(std::string_view text) -> int
-    {
-        auto width = 0;
-        auto segmenter = unicode::utf8_grapheme_segmenter(text);
-        for (auto const& cluster: segmenter)
-            width += graphemeClusterWidth(cluster);
-        return width;
-    }
 } // namespace
 
 auto detectTableRow(std::string_view line) -> bool
@@ -483,36 +475,11 @@ auto truncateToDisplayWidth(std::string_view text, int maxWidth) -> std::string
 {
     if (maxWidth <= 0)
         return {};
-
-    auto result = std::string {};
-    auto width = 0;
-    auto segmenter = unicode::utf8_grapheme_segmenter(text);
-    for (auto const& cluster: segmenter)
-    {
-        auto const clusterW = graphemeClusterWidth(cluster);
-        if (width + clusterW > maxWidth)
-        {
-            // Replace last character with ellipsis if possible.
-            if (maxWidth >= 1 && !result.empty())
-            {
-                // Remove last grapheme cluster to make room for ellipsis.
-                // Since ellipsis is 1 column wide, trim back if needed.
-                while (width > maxWidth - 1 && !result.empty())
-                {
-                    // Walk back one UTF-8 character at a time to find a grapheme boundary.
-                    // Simpler: just pop bytes until we lose enough width.
-                    result.pop_back();
-                    width = displayWidth(result);
-                }
-                result += "\xe2\x80\xa6"; // U+2026 HORIZONTAL ELLIPSIS
-            }
-            return result;
-        }
-        for (auto ch: cluster)
-            result += static_cast<char>(ch);
-        width += clusterW;
-    }
-    return result;
+    if (displayWidth(text) <= maxWidth)
+        return std::string(text);
+    // The ellipsis takes the last column; the cut is at a grapheme-cluster boundary, where popping bytes
+    // until the width fit could leave a partial UTF-8 sequence (core-cpp#68).
+    return cutToDisplayWidth(text, maxWidth - 1) + "\xe2\x80\xa6"; // U+2026 HORIZONTAL ELLIPSIS
 }
 
 } // namespace core::tui

@@ -295,7 +295,9 @@ TEST_CASE("readLine works over a real transport through the reactor", "[net][rea
         auto const wire = std::string_view { "over the wire\r\n" };
         auto const bytes =
             std::span<std::byte const> { reinterpret_cast<std::byte const*>(wire.data()), wire.size() };
-        REQUIRE((co_await writer->write(bytes)).has_value());
+        // Awaited into a local: GCC evaluates an assertion's expression twice (core-cpp#78).
+        auto const written = co_await writer->write(bytes);
+        REQUIRE(written.has_value());
 
         auto reader = AsyncBufferedReader { peer };
         auto result = co_await reader.readLine();

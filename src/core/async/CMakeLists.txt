@@ -46,6 +46,7 @@ core_cpp_add_module(async KIND STATIC
         KeyedStrands.hpp
         Offload.hpp
         ParkedWork.hpp
+        Post.hpp
         ResumeOn.hpp
         StopToken.hpp
         Strand.hpp
@@ -82,6 +83,7 @@ set(_coreCppAsyncStopTokenTests
     KeyedStrands_test.cpp
     Offload_test.cpp
     ParkedWork_test.cpp
+    Post_test.cpp
     StopToken_test.cpp
     Strand_test.cpp
     Task_test.cpp

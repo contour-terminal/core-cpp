@@ -271,6 +271,34 @@ bottoms out in a `DetachedTask`. `whenAll`'s and `whenAny`'s runners carry it to
 coroutine type of its own between a detached root and the task that parks, and one that did not
 carry the answer would make every park underneath a combinator read as *somebody owns this*.
 
+## Posting a callable
+
+`<core/async/Post.hpp>` has `post(executor, fn)`: `fn` runs on any `IExecutor` -- a pool, a loop, a
+strand, a test's `ManualExecutor` -- as one resumption, without a coroutine written for it by hand
+(core-cpp#56).
+
+```cpp
+core::async::post(pool, [conn = std::move(conn)] { conn->flush(); });
+```
+
+- **One allocation.** `fn` is moved (or copied) into a minimal coroutine frame, and the claim the
+  frame is handed over with lives in the same allocation. Move-only callables are fine.
+- **Run once, or freed uncalled.** The executor resumes the frame once, which calls `fn`, frees the
+  frame and releases what `fn` captured. An executor that abandons queued work -- `Strand::close()`,
+  `EventLoop`'s teardown, a `ManualExecutor` destroyed with work in it -- frees the frame unrun,
+  destroying `fn` without calling it. `ThreadPoolExecutor` never abandons: a call still queued when it
+  stops runs, and one posted after `stop()` runs inline on the poster's thread.
+- **A throw takes a strand task's way.** What `fn` throws propagates to whoever resumed it -- out of
+  `runOne`, out of a loop's turn, out of a pool thread, which ends the process -- and the executor
+  goes on with what is queued behind it; `fn`'s captures are released as the exception leaves.
+  Under MSVC's `cl` the process ends with a message instead, as for a strand. A `submit` that
+  refuses rethrows from `post`, with `fn` destroyed uncalled.
+- **Not the executor's own `post`.** `Strand::post` runs `fn` as a `TaskKind::Callable` task and
+  this as a `TaskKind::Resumption`; `EventLoop::post` takes a `std::function` that runs in step 1 of
+  a turn and is dropped at teardown, where this runs in step 2 and is freed. It is a free function
+  rather than a member of `IExecutor` so that neither of those hides it; call it qualified,
+  `core::async::post(loop, fn)`, from inside a class that has a `post` of its own.
+
 ## Offloading a blocking call
 
 `<core/async/Offload.hpp>` has `offload(home, blocking, work)`: the awaiting coroutine hops to the

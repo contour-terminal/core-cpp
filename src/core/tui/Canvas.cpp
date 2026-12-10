@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <core/tui/Canvas.hpp>
 
+#include <core/tui/Text.hpp>
 #include <core/tui/Theme.hpp>
 #include <core/tui/Unicode.hpp>
 
@@ -113,16 +114,17 @@ void Canvas::drawBox(
     if (!title.empty() && clipped.width > 4)
     {
         int const maxTitleWidth = clipped.width - 4; // Leave space for corners and padding
-        std::string_view const displayTitle = title.substr(0, static_cast<size_t>(maxTitleWidth));
+        // Cut and placed in display columns, at a grapheme-cluster boundary: a cut in bytes dropped
+        // multi-byte characters and centred by the byte count (core-cpp#68).
+        auto const displayTitle = cutToDisplayWidth(title, maxTitleWidth);
+        auto const titleWidth = displayWidth(displayTitle);
 
         auto titleCol = 0;
         switch (align)
         {
             case TitleAlign::Left: titleCol = left + 2; break;
-            case TitleAlign::Center:
-                titleCol = left + ((clipped.width - static_cast<int>(displayTitle.size())) / 2);
-                break;
-            case TitleAlign::Right: titleCol = right - static_cast<int>(displayTitle.size()) - 1; break;
+            case TitleAlign::Center: titleCol = left + ((clipped.width - titleWidth) / 2); break;
+            case TitleAlign::Right: titleCol = right - titleWidth - 1; break;
         }
 
         putString(top, titleCol, displayTitle, style);

@@ -48,3 +48,12 @@ header guard, SPDX line, house style). Three things hold it true:
 **A row is not a licence to re-sync by overwriting.** A `-` in its notes means nothing is left to say
 beyond the rewrites every import applies, not that the file is byte-identical to upstream; the
 record's own preamble lists what those rewrites were.
+
+## Imported since
+
+Later imports are recorded the same way, per file, in the canonical record; the larger ones are
+summarised here.
+
+| Upstream | Commit | Files | What |
+|---|---|---|---|
+| [Pace](https://github.com/LASTRADA-Software/pace) (formerly fastcached) | `9a165df22f0b13d9701f40a2a663b96a45582048` | 9 | the SHA-256 engines (x86 SHA-NI, ARMv8) and their selection behind `core::Sha256`, and `CpuFeatures`, its detection split into one file per operating system ([#112](https://github.com/contour-terminal/core-cpp/issues/112)) |
