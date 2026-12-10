@@ -1068,6 +1068,53 @@ TEST_CASE("VtParser.Win32Input.a_surrogate_pair_is_one_codepoint", "[tui,vtparse
     }
 }
 
+TEST_CASE("VtParser.Win32Input.user_input_between_the_halves_drops_the_held_one", "[tui,vtparser]")
+{
+    // core-cpp#144: a high half typed before any other user input -- a key of any encoding, the mouse, a
+    // focus change -- does not pair with a low half typed after it, which would make a character nobody
+    // typed. The input in between is itself, and the low half then types nothing.
+    auto const high = std::string { "\x1b[0;0;55357;1;0;1_" };
+    auto const low = std::string { "\x1b[0;0;56832;1;0;1_" };
+    struct Between
+    {
+        std::string_view name;
+        std::string_view bytes;
+    };
+    for (auto const& [name, bytes]: std::to_array<Between>({ { "a plain ASCII key", "a" },
+                                                             { "a UTF-8 character", "\xC3\xA9" },
+                                                             { "Alt and a key",
+                                                               "\x1b"
+                                                               "a" },
+                                                             { "an SS3 key", "\x1bOP" },
+                                                             { "a legacy CSI key", "\x1b[2~" },
+                                                             { "a Kitty CSI u key", "\x1b[97u" },
+                                                             { "an SGR mouse report", "\x1b[<0;1;1M" },
+                                                             { "a focus change", "\x1b[I" } }))
+    {
+        INFO(name);
+        auto parser = VtParser {};
+        CHECK(parser.feed(high).empty());
+        CHECK_FALSE(parser.feed(std::string { bytes }).empty());
+        CHECK(parser.feed(low).empty());
+    }
+}
+
+TEST_CASE("VtParser.Win32Input.a_terminal_reply_between_the_halves_keeps_the_held_one", "[tui,vtparser]")
+{
+    // A terminal's reply is not typed input: one that lands between the two halves of a real keystroke must
+    // not drop the character.
+    auto parser = VtParser {};
+    CHECK(parser.feed("\x1b[0;0;55357;1;0;1_").empty());
+    auto const reply = parser.feed("\x1b[12;34R");
+    REQUIRE(reply.size() == 1);
+    CHECK(std::holds_alternative<CursorPositionReport>(reply.front()));
+    auto const events = parser.feed("\x1b[0;0;56832;1;0;1_");
+    REQUIRE(events.size() == 1);
+    auto const* key = std::get_if<KeyEvent>(events.data());
+    REQUIRE(key != nullptr);
+    CHECK(key->codepoint == U'\U0001F600');
+}
+
 TEST_CASE("VtParser.Utf8.a_four_byte_sequence_is_one_codepoint", "[tui,vtparser]")
 {
     auto const key = parseKey("\xF0\x9F\x98\x80");

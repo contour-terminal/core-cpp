@@ -686,12 +686,37 @@ namespace
 
 } // namespace
 
+namespace
+{
+    /// Whether @p event is input the user made -- a key, the mouse, a paste, a focus change -- after which a
+    /// Win32 high surrogate held from an earlier key must not pair with a later low one, which would make a
+    /// character nobody typed (core-cpp#142, #144). A terminal's replies (reports, DCS/OSC responses) and a
+    /// resize are not: one that lands between the two halves of a real keystroke must not drop it.
+    [[nodiscard]] bool endsPendingSurrogate(InputEvent const& event) noexcept
+    {
+        return std::visit(
+            [](auto const& concrete) {
+                using T = std::decay_t<decltype(concrete)>;
+                return std::is_same_v<T, KeyEvent> || std::is_same_v<T, MouseEvent>
+                       || std::is_same_v<T, PasteEvent> || std::is_same_v<T, FocusEvent>;
+            },
+            event);
+    }
+} // namespace
+
+void VtParser::dropSurrogateAfterUserInput(std::span<InputEvent const> appended) noexcept
+{
+    if (std::ranges::any_of(appended, endsPendingSurrogate))
+        _pendingHighSurrogate = char16_t { 0 };
+}
+
 auto VtParser::feed(std::string_view data) -> std::vector<InputEvent>
 {
     auto events = std::vector<InputEvent> {};
     for (auto const ch: data)
     {
         auto const byte = static_cast<std::uint8_t>(ch);
+        auto const before = events.size();
         switch (_state)
         {
             case State::Ground: processGround(byte, events); break;
@@ -705,6 +730,7 @@ auto VtParser::feed(std::string_view data) -> std::vector<InputEvent>
             case State::DcsBody: processDcsBody(byte, events); break;
             case State::OscBody: processOscBody(byte, events); break;
         }
+        dropSurrogateAfterUserInput(std::span { events }.subspan(before));
     }
     return events;
 }
@@ -717,6 +743,7 @@ auto VtParser::timeout() -> std::vector<InputEvent>
         // Bare ESC — resolve as Escape key
         events.emplace_back(KeyEvent { .key = KeyCode::Escape });
         _state = State::Ground;
+        dropSurrogateAfterUserInput(events);
     }
     return events;
 }
