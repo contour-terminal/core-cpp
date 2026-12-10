@@ -69,10 +69,10 @@ TEST_CASE("Text.cutToDisplayWidth keeps whole grapheme clusters that fit", "[tui
 
 TEST_CASE("Text.truncate cuts at a cluster and keeps the ellipsis inside the width", "[tui][text]")
 {
-    CHECK(truncate("Ünïcode", 5) == "Ünïc…");
-    CHECK(truncate("日本語テキスト", 6) == "日本…");
-    CHECK(truncate("short", 10) == "short");
-    CHECK(displayWidth(truncate("日本語テキスト", 7)) <= 7);
+    CHECK(core::tui::truncate("Ünïcode", 5) == "Ünïc…");
+    CHECK(core::tui::truncate("日本語テキスト", 6) == "日本…");
+    CHECK(core::tui::truncate("short", 10) == "short");
+    CHECK(displayWidth(core::tui::truncate("日本語テキスト", 7)) <= 7);
 }
 
 TEST_CASE("Canvas.drawBox measures and cuts its title in display columns", "[tui][text]")
