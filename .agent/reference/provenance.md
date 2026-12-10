@@ -857,7 +857,7 @@ others in notes.
 | `src/core/tui/Component.cpp` | contour-terminal/endo | `src/tui/Component.cpp` | `f774a210ce989e5947b8f61d715068b1dc96088c` | - |
 | `src/core/tui/Component.hpp` | contour-terminal/endo | `src/tui/Component.hpp` | `f774a210ce989e5947b8f61d715068b1dc96088c` | - |
 | `src/core/tui/CursorShape.hpp` | contour-terminal/endo | `src/tui/CursorShape.hpp` | `f774a210ce989e5947b8f61d715068b1dc96088c` | - |
-| `src/core/tui/Dialog.cpp` | contour-terminal/endo | `src/tui/Dialog.cpp` | `f774a210ce989e5947b8f61d715068b1dc96088c` | A7 fix round 1: every `Rect` is built as `{ .x = column, .y = row }`, which endo had transposed, and all three dialogs clamp their width on a terminal narrower than the border |
+| `src/core/tui/Dialog.cpp` | contour-terminal/endo | `src/tui/Dialog.cpp` | `f774a210ce989e5947b8f61d715068b1dc96088c` | A7 fix round 1: every `Rect` is built as `{ .x = column, .y = row }`, which endo had transposed, and all three dialogs clamp their width on a terminal narrower than the border; `InputDialog` moves and deletes by UTF-8 sequence, not by byte (core-cpp#69) |
 | `src/core/tui/Dialog.hpp` | contour-terminal/endo | `src/tui/Dialog.hpp` | `f774a210ce989e5947b8f61d715068b1dc96088c` | - |
 | `src/core/tui/Dialog_test.cpp` | origin: core-cpp | - | - | endo's `src/tui/Dialog.cpp` has no test; added by A7 fix round 1 for the frame's position and the narrow-terminal case |
 | `src/core/tui/EditAction.hpp` | contour-terminal/endo | `src/tui/EditAction.hpp` | `f774a210ce989e5947b8f61d715068b1dc96088c` | - |
@@ -889,7 +889,7 @@ others in notes.
 | `src/core/tui/ImageLoader_test.cpp` | contour-terminal/endo | `src/tui/ImageLoader_test.cpp` | `f774a210ce989e5947b8f61d715068b1dc96088c` | `generateMinimalPng()`, a 39-line helper no case called, is deleted; post-import addition: `loadImage()` opening a file beyond ASCII by its UTF-8 name |
 | `src/core/tui/ImageProvider.hpp` | contour-terminal/endo | `src/tui/ImageProvider.hpp` | `f774a210ce989e5947b8f61d715068b1dc96088c` | the interface and its configuration only; `FilesystemImageProvider` moved to a header of its own |
 | `src/core/tui/InputEvent.hpp` | contour-terminal/endo | `src/tui/InputEvent.hpp` | `f774a210ce989e5947b8f61d715068b1dc96088c` | - |
-| `src/core/tui/InputField.cpp` | contour-terminal/endo | `src/tui/InputField.cpp` | `f774a210ce989e5947b8f61d715068b1dc96088c` | spells the constants `InputField.hpp` renames |
+| `src/core/tui/InputField.cpp` | contour-terminal/endo | `src/tui/InputField.cpp` | `f774a210ce989e5947b8f61d715068b1dc96088c` | spells the constants `InputField.hpp` renames; its UTF-8 helpers live in `detail/Utf8.hpp` (core-cpp#69) |
 | `src/core/tui/InputField.hpp` | contour-terminal/endo | `src/tui/InputField.hpp` | `f774a210ce989e5947b8f61d715068b1dc96088c` | four private `constexpr` constants renamed to CamelCase: `DoubleClickTimeout`, `DoubleClickTolerance`, `MaxUndoHistory`, `MaxKillRing` |
 | `src/core/tui/InputField_test.cpp` | contour-terminal/endo | `src/tui/InputField_test.cpp` | `f774a210ce989e5947b8f61d715068b1dc96088c` | - |
 | `src/core/tui/KeyBindings.cpp` | contour-terminal/endo | `src/tui/KeyBindings.cpp` | `f774a210ce989e5947b8f61d715068b1dc96088c` | - |
@@ -996,6 +996,7 @@ others in notes.
 | `src/core/tui/completer/SmartCaseMatch.hpp` | contour-terminal/endo | `src/tui/completer/SmartCaseMatch.hpp` | `f774a210ce989e5947b8f61d715068b1dc96088c` | core-cpp#30: the namespace is `core::tui::completer`, the one its directory names (endo's TUI is one flat `namespace tui`) |
 | `src/core/tui/detail/Utf16ToUtf8.hpp` | contour-terminal/endo | `src/tui/platform/Win32Utf.hpp` | `f774a210ce989e5947b8f61d715068b1dc96088c` | rewritten (core-cpp#20): `appendUtf16AsUtf8()` became the stateful `Utf16ToUtf8`, which pairs surrogates across reads instead of encoding each code unit on its own (CESU-8); moved out of `windows/` so its test runs everywhere |
 | `src/core/tui/detail/Utf16ToUtf8_test.cpp` | origin: core-cpp | - | - | - |
+| `src/core/tui/detail/Utf8.hpp` | origin: core-cpp | - | - | `encodeUtf8`, `nextUtf8` and `prevUtf8`, moved out of `InputField.cpp` so that `InputDialog` edits by character too (core-cpp#69) |
 | `src/core/tui/detail/XtVersion.hpp` | contour-terminal/endo | `src/tui/platform/TerminalOutput.cpp` | `f774a210ce989e5947b8f61d715068b1dc96088c` | `parseXTVersionName()` and the unscroll terminal list, which endo had verbatim in `src/tui/platform/TerminalOutputWin32.cpp` too; spelled `parseXtVersionName()` and `supportsUnscroll()` here |
 | `src/core/tui/layout/Solve.cpp` | origin: core-cpp | - | - | the flexbox layout as a pure function (U.8) |
 | `src/core/tui/layout/Solve.hpp` | origin: core-cpp | - | - | the flexbox layout as a pure function (U.8) |

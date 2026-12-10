@@ -5,10 +5,12 @@
 #include <core/tui/Rect.hpp>
 #include <core/tui/TestHelpers.hpp>
 #include <core/tui/Theme.hpp>
+#include <core/tui/VtParser.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <string>
+#include <string_view>
 
 using namespace core::tui;
 using core::tui::test::canvasToString;
@@ -157,4 +159,41 @@ TEST_CASE("Dialog.every_dialog_renders_on_a_terminal_narrower_than_its_border", 
 
     auto confirm = ConfirmDialog { confirmConfig() };
     CHECK_NOTHROW(confirm.render(screen.canvas()));
+}
+
+namespace
+{
+
+/// Feeds terminal input through a VtParser into an InputDialog, as a running application would.
+void type(InputDialog& dialog, std::string_view input)
+{
+    auto parser = VtParser {};
+    for (auto const& event: parser.feed(input))
+        (void) dialog.processEvent(event);
+}
+
+} // namespace
+
+TEST_CASE("Dialog.InputDialog_backspace_removes_a_whole_character", "[tui][dialog]")
+{
+    // U+1F600 is four bytes. Backspace erased one byte at a time, leaving "\xF0\x9F\x98": not UTF-8.
+    auto dialog = InputDialog { inputConfig() };
+    type(dialog, "\xF0\x9F\x98\x80");
+    REQUIRE(dialog.value() == "\xF0\x9F\x98\x80");
+
+    type(dialog, "\x7F");
+    CHECK(dialog.value().empty());
+}
+
+TEST_CASE("Dialog.InputDialog_moves_and_deletes_by_character", "[tui][dialog]")
+{
+    auto dialog = InputDialog { inputConfig() };
+    type(dialog, std::string { "a\xF0\x9F\x98\x80\xC3\xA9" } + 'b'); // a, U+1F600, U+00E9, b
+
+    type(dialog, "\033[D\033[D\033[D"); // Left x3: before U+1F600
+    type(dialog, "\033[3~");            // Delete: U+1F600 entirely
+    CHECK(dialog.value() == std::string { "a\xC3\xA9" } + 'b');
+
+    type(dialog, "\033[C\x7F"); // Right past U+00E9, Backspace: U+00E9 entirely
+    CHECK(dialog.value() == "ab");
 }

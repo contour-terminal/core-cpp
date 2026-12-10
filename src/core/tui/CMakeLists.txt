@@ -203,6 +203,7 @@ core_cpp_add_module(tui_core KIND STATIC
         completer/Completer.cpp
         completer/FuzzyMatch.cpp
         completer/SmartCaseMatch.cpp
+        detail/Utf8.hpp
         layout/Solve.cpp
     PUBLIC_LIBS core::base core::tui_output unicode::unicode)
 
