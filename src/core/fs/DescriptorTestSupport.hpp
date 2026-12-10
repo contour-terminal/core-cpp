@@ -8,7 +8,9 @@
 /// swapper thread races a directory against a link for the escape cases. Test-only: in no
 /// `FILE_SET`, so never installed.
 
+#include <core/ConstantTime.hpp>
 #include <core/Random.hpp>
+#include <core/SecretBytes.hpp>
 #include <core/async/Task.hpp>
 #include <core/async/testing/ManualExecutor.hpp>
 #include <core/fs/Descriptor.hpp>
@@ -118,6 +120,14 @@ template <typename T>
     auto bytes = std::vector<std::byte>(text.size());
     std::ranges::transform(text, bytes.begin(), [](char c) { return static_cast<std::byte>(c); });
     return bytes;
+}
+
+/// @param text Characters.
+/// @param wipe What clears the copy when it goes; a case that watches the wipe passes a recorder.
+/// @return The same characters as a @c SecretBytes.
+[[nodiscard]] inline SecretBytes secretOf(std::string_view text, SecretBytes::Wipe wipe = &secureZero)
+{
+    return SecretBytes { std::as_bytes(std::span { text }), wipe };
 }
 
 /// @param bytes Bytes.

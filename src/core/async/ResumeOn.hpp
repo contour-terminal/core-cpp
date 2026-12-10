@@ -40,6 +40,7 @@ struct ResumeOn
         target.submit(detail::parkedWorkFor(handle));
     }
 
+    /// Resumes on the target with nothing to return.
     void await_resume() const noexcept {}
 };
 

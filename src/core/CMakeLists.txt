@@ -76,6 +76,7 @@ core_cpp_add_module(base KIND STATIC
         Profiling.hpp
         Random.hpp
         Ranges.hpp
+        SecretBytes.hpp
         Sha256.hpp
         Times.hpp
         UserInfo.hpp
@@ -139,6 +140,7 @@ core_cpp_add_test(base
         Profiling_test.cpp
         Random_test.cpp
         Ranges_test.cpp
+        SecretBytes_test.cpp
         Sha256_test.cpp
         Times_test.cpp
         Utf8Path_test.cpp

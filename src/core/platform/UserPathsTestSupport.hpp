@@ -3,8 +3,8 @@
 
 /// @file
 /// The rows `cacheHome` is held to, one table per operating system: each is defined in a
-/// CMake-selected `*/CacheHomeCases_test.cpp`, since what an absolute path looks like, and the row
-/// below the home directory, differ per OS. Test-only; never part of the module.
+/// CMake-selected `<os>/CacheHomeCases_test.cpp` (`posix`, `darwin` or `windows`), since what an absolute
+/// path looks like, and the row below the home directory, differ per OS. Test-only; never part of the module.
 
 #include <filesystem>
 #include <functional>

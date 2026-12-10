@@ -55,9 +55,12 @@ namespace detail
     }
 } // namespace detail
 
+/// The progress of an incremental encode(): the input bytes of a 3-byte group not yet emitted.
 struct EncoderState
 {
+    /// How many bytes of the current group are held in #pending (0, 1 or 2 between calls).
     uint8_t modulo = 0;
+    /// The bytes of the current group, of which the first #modulo are valid.
     uint8_t pending[3] {};
 };
 

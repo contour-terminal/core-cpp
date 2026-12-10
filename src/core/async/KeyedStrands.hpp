@@ -524,6 +524,7 @@ class KeyedStrands final
             _strands->submit(_key, detail::parkedWorkFor(handle));
         }
 
+        /// Resumes on the key's strand with nothing to return.
         void await_resume() const noexcept {}
 
       private:

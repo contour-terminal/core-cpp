@@ -55,9 +55,9 @@ enum class TrustBundleKind : std::uint8_t
 {
     /// One file of concatenated PEM certificates.
     Bundle = 0,
-    /// A directory OpenSSL's `c_rehash`/`certctl` keeps: each certificate as `<subject hash>.<n>`
-    /// (eight lower-case hex digits, a dot, a decimal number). Only files named so are read; the
-    /// PEM files they link to, CRLs (`<hash>.r<n>`) and anything else are not.
+    /// A directory OpenSSL's `c_rehash`/`certctl` keeps: each certificate as `<subject hash>.N`
+    /// (eight lower-case hex digits, a dot, a decimal number N). Only files named so are read; the
+    /// PEM files they link to, CRLs (`<hash>.rN`) and anything else are not.
     HashedDirectory,
 };
 

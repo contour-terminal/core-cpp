@@ -98,12 +98,16 @@ namespace views
     {
         return detail::joinWithImpl(std::forward<Range>(range), sep);
     }
+    /// The end of an EnumerateView, wrapping the underlying range's sentinel.
     template <typename Range>
     struct EnumerateViewSentinel
     {
+        /// The underlying range's sentinel type.
         using Sentinel = std::ranges::sentinel_t<Range>;
+        /// The underlying range's end.
         Sentinel end;
 
+        /// @return Whether @p it has reached the end @p s wraps.
         friend constexpr bool operator==(std::ranges::iterator_t<Range> const& it,
                                          EnumerateViewSentinel const& s)
         {
@@ -111,23 +115,34 @@ namespace views
         }
     };
 
+    /// A view over @p Range yielding `(index, element)` pairs; see enumerate().
     template <typename Range>
     struct EnumerateView
     {
+        /// The range being enumerated.
         Range range;
 
+        /// Walks the underlying range, counting the elements it has passed.
         struct iterator
         {
+            /// The underlying range's iterator type.
             using RangeIterator = std::ranges::iterator_t<Range>;
+            /// The underlying range's reference type.
             using RangeReference = std::ranges::range_reference_t<Range>;
+            /// The distance between two iterators.
             using difference_type = std::ptrdiff_t;
+            /// An `(index, element)` pair.
             using value_type = std::pair<size_t, std::ranges::range_value_t<Range>>;
 
+            /// The index of the element #current refers to.
             size_t index;
+            /// The position in the underlying range.
             RangeIterator current;
 
+            /// @return The current `(index, element reference)` pair.
             constexpr auto operator*() const { return std::pair<size_t, RangeReference> { index, *current }; }
 
+            /// Advances to the next element and index.
             constexpr iterator& operator++()
             {
                 ++index;
@@ -135,13 +150,19 @@ namespace views
                 return *this;
             }
 
+            /// @return Whether this and @p other are at different positions.
             constexpr bool operator!=(iterator const& other) const { return current != other.current; }
+            /// @return Whether this and @p other are at the same position.
             constexpr bool operator==(iterator const& other) const { return current == other.current; }
+            /// @return Whether the end @p s has not been reached.
             constexpr bool operator!=(std::ranges::sentinel_t<Range> const& s) const { return current != s; }
+            /// @return Whether the end @p s has been reached.
             constexpr bool operator==(std::ranges::sentinel_t<Range> const& s) const { return current == s; }
         };
 
+        /// @return An iterator at index 0 and the range's first element.
         constexpr auto begin() { return iterator { 0, std::begin(range) }; }
+        /// @return The underlying range's end.
         constexpr auto end() { return std::end(range); }
     };
 
@@ -248,10 +269,10 @@ template <std::ranges::input_range Range>
 
 /// Hands each field of @p text, as separated by @p delimiter, to @p callback in order.
 ///
-/// Every field is a field, empty or not and wherever it stands: `"a;;b"` is `a`, ``, `b`; `";a"` is ``, `a`;
-/// and `"a;"` is `a`, `` -- an empty last field is not dropped, so a protocol whose last parameter may be
-/// empty (`OSC 52 ; c ;`) reads it as given. Only an empty @p text has no fields at all. A caller to which an
-/// empty field means nothing skips it itself.
+/// Every field is a field, empty or not and wherever it stands: `"a;;b"` is `a`, `""`, `b`; `";a"` is `""`,
+/// `a`; and `"a;"` is `a`, `""` -- an empty last field is not dropped, so a protocol whose last parameter may
+/// be empty (`OSC 52 ; c ;`) reads it as given. Only an empty @p text has no fields at all. A caller to which
+/// an empty field means nothing skips it itself.
 /// @param text The text to split.
 /// @param delimiter What separates two fields.
 /// @param callback Called with each field; returning false ends the walk.
@@ -431,9 +452,11 @@ constexpr std::optional<T> toInteger(std::basic_string<C> const& text) noexcept
     return toInteger<Base, T, C>(std::basic_string_view<C>(text));
 }
 
+/// Runs a hook when it goes out of scope, unless run() has already run it.
 class Finally
 {
   public:
+    /// @param hook What to run at the end of the scope.
     explicit Finally(std::function<void()> hook): _hook(std::move(hook)) {}
 
     Finally(Finally const&) = delete;
@@ -441,6 +464,7 @@ class Finally
     Finally(Finally&&) = delete;
     Finally& operator=(Finally&&) = delete;
 
+    /// Runs the hook now, at most once; the destructor then does nothing.
     void run()
     {
         if (_hook)
@@ -503,12 +527,18 @@ inline std::string unescapeURL(std::string_view input)
     return result;
 }
 
+/// A `key=value` list to walk, as forEachKeyValue() takes it.
 struct ForEachKeyValueParams
 {
+    /// The list, e.g. `a=1;b=2`.
     std::string_view text;
+    /// What separates two entries (`;` above).
     char entryDelimiter;
+    /// What separates a key from its value (`=` above).
     char assignmentDelimiter;
 
+    /// Hands each entry's key and value to @p callback in order; an entry without the assignment
+    /// delimiter has an empty value, and an empty entry is skipped.
     template <typename Callback>
         requires std::is_invocable_v<Callback, std::string_view, std::string_view>
     void operator()(Callback const& callback) noexcept(noexcept(callback(std::string_view {},

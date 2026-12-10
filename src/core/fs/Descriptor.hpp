@@ -18,6 +18,7 @@
 /// - **One file system and one descriptor serve many threads at once**, as @c IDescriptor and
 ///   @c IDescriptorFileSystem state; an @c IDirectoryStream serves one call at a time.
 
+#include <core/SecretBytes.hpp>
 #include <core/async/Task.hpp>
 #include <core/fs/AccessScope.hpp>
 #include <core/fs/FsError.hpp>
@@ -460,6 +461,34 @@ class IDescriptor
     /// @param other The descriptor to compare with.
     /// @return Whether both refer to one object.
     [[nodiscard]] virtual async::Task<FsResult<bool>> isSameObject(IDescriptor* other) = 0;
+
+    // writeSecret and appendSecret come last, after every older member, so that every older member
+    // keeps its vtable slot.
+
+    /// Writes a secret at @p offset, as @c write does, and wipes the one copy of it the call holds
+    /// (core-cpp#107). Needs `Write`.
+    ///
+    /// @c write takes a `std::vector` by value, because the bytes must outlive the caller's call
+    /// expression while the task is in flight; but that vector is freed without a wipe, and its
+    /// caller cannot reach it. Here the call holds the bytes as a @c SecretBytes, and drops them --
+    /// wiping them -- as soon as the write returns, on the thread that made it. Where the write
+    /// never runs, the task wipes them when it is destroyed: after a stop that kept it from running,
+    /// and when it is dropped before it ran.
+    ///
+    /// Pure virtual, as both @c async::IExecutor::submit overloads are: an implementation that does
+    /// not take a secret, a decorator in particular, fails to build rather than answering at run
+    /// time. An implementation keeps the bytes in the @c SecretBytes and copies them nowhere else.
+    /// @param bytes What to write.
+    /// @param offset Where.
+    /// @return How many bytes were written.
+    [[nodiscard]] virtual async::Task<FsResult<std::size_t>> writeSecret(SecretBytes bytes,
+                                                                         std::uint64_t offset) = 0;
+
+    /// Writes a secret at the end of the file, as @c append does, and wipes the one copy of it the
+    /// call holds, as @c writeSecret does. Needs `Write`.
+    /// @param bytes What to write.
+    /// @return How many bytes were written.
+    [[nodiscard]] virtual async::Task<FsResult<std::size_t>> appendSecret(SecretBytes bytes) = 0;
 };
 
 /// How two opened directories relate in the real directory tree. `Same` is zero, so a

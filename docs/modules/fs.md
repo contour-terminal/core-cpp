@@ -45,6 +45,15 @@ thread and makes the few calls that set it up (on Linux the `openat2` probe and 
   `NativeFileSystemOptions::maxReadChunk` (1 MiB by default; 0 is refused at construction), so a
   caller cannot make the host allocate what it asks for. Buffers are owned across the hop: `read`
   returns a `std::vector<std::byte>`, `write` and `append` take one by value.
+- **A secret is written with `writeSecret` or `appendSecret`** ([#107](https://github.com/contour-terminal/core-cpp/issues/107)).
+  The vector `write` takes is freed without a wipe, where its caller cannot reach it; these take a
+  `core::SecretBytes` instead, whose one copy of the bytes is wiped with `secureZero` as soon as the
+  write returns, on `blocking`; where the write never runs -- a stop before the hop, a task dropped
+  before it ran -- the task wipes it when it is destroyed. Both need what `write` and `append` need.
+  They are pure virtual, last in `IDescriptor`: every implementation, a decorator included, overrides
+  them. `SecretWrite_test.cpp` watches the wipe on every path, in memory and native, and
+  `SecretWriteMemory_test.cpp` (`fs-secret-memory`) reads every heap block freed during the call and
+  finds the key in none.
 - **A directory is read in batches.** `IDescriptor::readDirectory` opens an `IDirectoryStream` that
   holds one batch of entries at a time, never the whole listing.
 
@@ -182,7 +191,7 @@ called on must carry one of. A refusal is `NotPermitted`, before anything is tou
 |---|---|
 | nothing | `advise`, `sync`, `syncData`, `stat`, `type`, `metadataHash` |
 | `Read` | `read`, `readDirectory`, `openAt`, `statAt`, `readlinkAt`, `metadataHashAt` |
-| `Write` | `write`, `append`, `setSize` |
+| `Write` | `write`, `append`, `writeSecret`, `appendSecret`, `setSize` |
 | `Write` or `MutateDirectory` | `setTimes` (a file has only the first to offer, a directory only the second) |
 | `MutateDirectory` | `createDirectoryAt`, `setTimesAt`, `linkAt` and `renameAt` (on both directories), `removeDirectoryAt`, `symlinkAt`, `unlinkFileAt` |
 

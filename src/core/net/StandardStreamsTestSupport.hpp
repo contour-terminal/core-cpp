@@ -27,10 +27,15 @@ class OwnedHandle
     ~OwnedHandle() { reset(); }
     OwnedHandle(OwnedHandle const&) = delete;
     OwnedHandle& operator=(OwnedHandle const&) = delete;
+    /// Takes over @p other's handle, leaving it owning nothing.
+    /// @param other The owner to take from.
     OwnedHandle(OwnedHandle&& other) noexcept:
         _handle { std::exchange(other._handle, platform::InvalidHandle) }
     {
     }
+    /// Closes the handle owned so far and takes over @p other's, leaving it owning nothing.
+    /// @param other The owner to take from.
+    /// @return This owner.
     OwnedHandle& operator=(OwnedHandle&& other) noexcept
     {
         if (this != &other)

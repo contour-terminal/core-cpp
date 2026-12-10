@@ -197,6 +197,7 @@ class CORE_TUI_CORE_API Canvas
     /// Returns the underlying buffer (for advanced use).
     [[nodiscard]] Buffer& buffer() noexcept { return _buffer; }
 
+    /// Returns the underlying buffer, read-only.
     [[nodiscard]] Buffer const& buffer() const noexcept { return _buffer; }
 
   private:

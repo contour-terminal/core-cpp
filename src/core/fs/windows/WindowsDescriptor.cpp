@@ -15,6 +15,7 @@
 // A directory stream opens the directory again by its handle (detail::openAgain), so its position
 // is its own, and reads it with GetFileInformationByHandleEx(FileIdBothDirectoryInfo) into one
 // 64 KiB buffer per batch, one offload each; each record carries what its entry is.
+#include <core/SecretBytes.hpp>
 #include <core/async/IExecutor.hpp>
 #include <core/async/Offload.hpp>
 #include <core/async/Task.hpp>
@@ -706,32 +707,22 @@ namespace
 
         async::Task<FsResult<std::size_t>> write(std::vector<std::byte> bytes, std::uint64_t offset) override
         {
-            return submit([handle = handle(), flags = flags(), bytes = std::move(bytes), offset]() {
-                return checkRights(flags, Operation::Write).and_then([&]() -> FsResult<std::size_t> {
-                    if (offset > OffsetMax || bytes.size() > OffsetMax - offset)
-                        return refuse(FsErrorCode::FileTooLarge);
-                    return writeAll(handle->get(), bytes, [offset](std::size_t written) {
-                        return overlappedAt(offset + written);
-                    });
-                });
-            });
+            return writeOwned(std::move(bytes), offset);
         }
 
         async::Task<FsResult<std::size_t>> append(std::vector<std::byte> bytes) override
         {
-            return submit([appendHandle = _appendHandle, flags = flags(), bytes = std::move(bytes)]() {
-                return checkRights(flags, Operation::Append).and_then([&]() -> FsResult<std::size_t> {
-                    if (!appendHandle)
-                        return refuse(FsErrorCode::BadDescriptor);
-                    // An offset of all ones writes at the end of the file.
-                    return writeAll(appendHandle->get(), bytes, [](std::size_t) {
-                        auto overlapped = OVERLAPPED {};
-                        overlapped.Offset = 0xFFFF'FFFFU;
-                        overlapped.OffsetHigh = 0xFFFF'FFFFU;
-                        return overlapped;
-                    });
-                });
-            });
+            return appendOwned(std::move(bytes));
+        }
+
+        async::Task<FsResult<std::size_t>> writeSecret(SecretBytes bytes, std::uint64_t offset) override
+        {
+            return writeOwned(std::move(bytes), offset);
+        }
+
+        async::Task<FsResult<std::size_t>> appendSecret(SecretBytes bytes) override
+        {
+            return appendOwned(std::move(bytes));
         }
 
         async::Task<FsResult<void>> advise(std::uint64_t, std::uint64_t, Advice) override
@@ -1309,6 +1300,43 @@ namespace
         }
 
       private:
+        /// @c write, over bytes the job owns: a `std::vector`, or a @c SecretBytes that wipes them
+        /// when the job goes.
+        template <typename Bytes>
+        [[nodiscard]] async::Task<FsResult<std::size_t>> writeOwned(Bytes bytes, std::uint64_t offset) const
+        {
+            return submit([handle = handle(), flags = flags(), held = std::move(bytes), offset]() mutable {
+                auto const owned = std::move(held); // dropped, and a secret wiped, when the write returns
+                return checkRights(flags, Operation::Write).and_then([&]() -> FsResult<std::size_t> {
+                    if (offset > OffsetMax || owned.size() > OffsetMax - offset)
+                        return refuse(FsErrorCode::FileTooLarge);
+                    return writeAll(handle->get(), owned, [offset](std::size_t written) {
+                        return overlappedAt(offset + written);
+                    });
+                });
+            });
+        }
+
+        /// @c append, over bytes the job owns, as @c writeOwned.
+        template <typename Bytes>
+        [[nodiscard]] async::Task<FsResult<std::size_t>> appendOwned(Bytes bytes) const
+        {
+            return submit([appendHandle = _appendHandle, flags = flags(), held = std::move(bytes)]() mutable {
+                auto const owned = std::move(held); // dropped, and a secret wiped, when the write returns
+                return checkRights(flags, Operation::Append).and_then([&]() -> FsResult<std::size_t> {
+                    if (!appendHandle)
+                        return refuse(FsErrorCode::BadDescriptor);
+                    // An offset of all ones writes at the end of the file.
+                    return writeAll(appendHandle->get(), owned, [](std::size_t) {
+                        auto overlapped = OVERLAPPED {};
+                        overlapped.Offset = 0xFFFF'FFFFU;
+                        overlapped.OffsetHigh = 0xFFFF'FFFFU;
+                        return overlapped;
+                    });
+                });
+            });
+        }
+
         SharedHandle _appendHandle; ///< The `FILE_APPEND_DATA` handle `append` writes through.
     };
 
