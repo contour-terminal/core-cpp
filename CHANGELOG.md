@@ -29,6 +29,17 @@ workflow refuses one without a section here.
   the operating system's report (`sysctlbyname()` on macOS, `getauxval()` on Linux, `elf_aux_info()` on FreeBSD,
   `IsProcessorFeaturePresent()` on Windows); nothing elsewhere. The architecture is the compiler's, so an
   x86-64 process under Rosetta reports what Rosetta offers.
+- **A vcpkg port, as an overlay in this repository** (`packaging/vcpkg/ports`,
+  [#55](https://github.com/contour-terminal/core-cpp/issues/55)): `vcpkg install core-cpp
+  --overlay-ports=packaging/vcpkg/ports` builds core-cpp top-level with `CORE_CPP_FETCH_DEPS=OFF` and installs
+  the `core-cpp` package. The features `tui-core`, `tui`, `images`, `tls`, `tracy` and `testing` map to
+  `CORE_CPP_WITH_TUI_CORE`, `CORE_CPP_WITH_TUI`, `CORE_CPP_WITH_IMAGES`, `CORE_CPP_WITH_TLS`,
+  `CORE_CPP_WITH_TRACY` and `CORE_CPP_CATCH2_MAIN`, with libunicode, stb, OpenSSL, Tracy and Catch2 from vcpkg;
+  `tui` and `images` are the defaults, as they are core-cpp's. A dynamic triplet builds it shared. libunicode,
+  which the vcpkg registry lacks, has an overlay port beside it. `CORE_CPP_VCPKG_SOURCE_DIR` builds an unreleased
+  tree instead of the tag, which CI's new `vcpkg-port` job does on `x64-windows` before running
+  `tests/consumer-install` against the installation. Submitting the ports to microsoft/vcpkg is still to come
+  ([Installing with vcpkg](https://contour-terminal.github.io/core-cpp/getting-started/install/#installing-with-vcpkg-overlay-port)).
 
 ### Fixed
 

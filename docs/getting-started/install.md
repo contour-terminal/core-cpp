@@ -14,6 +14,9 @@ cmake --build --preset gcc-release
 cmake --install out/build/gcc-release --prefix /usr/local --component core-cpp
 ```
 
+With vcpkg, the repository's overlay port builds and installs the same package
+([below](#installing-with-vcpkg-overlay-port)).
+
 ## What is installed
 
 - Every module target this build created, as `core::<name>` (`EXPORT_NAME`; the targets are
@@ -92,3 +95,58 @@ refers to them as `core::<name>`, and the parent's package config calls
 under test into an empty prefix, builds and runs `tests/consumer-install` against it, and
 configures `tests/consumer-install-nested` with `CORE_CPP_INSTALL` on, which must generate, and
 off, which must fail as above.
+
+## Installing with vcpkg (overlay port)
+
+The repository carries a [vcpkg](https://vcpkg.io) port as an overlay, in
+[`packaging/vcpkg/ports`](https://github.com/contour-terminal/core-cpp/tree/master/packaging/vcpkg/ports):
+`core-cpp`, and beside it `libunicode`, which the vcpkg registry does not have yet. Both are in the
+one directory an overlay names:
+
+```sh
+vcpkg install core-cpp --overlay-ports=<core-cpp checkout>/packaging/vcpkg/ports
+```
+
+In manifest mode the directory goes into `vcpkg-configuration.json` (`"overlay-ports"`), and the
+consumer depends on `core-cpp`. Either way the package is the one this page describes:
+`find_package(core-cpp CONFIG REQUIRED)` through vcpkg's toolchain file.
+
+| Feature | Option | Adds | From vcpkg |
+|---|---|---|---|
+| `tui-core` | `CORE_CPP_WITH_TUI_CORE` | `core::tui_core` | libunicode (the overlay) |
+| `tui` (default) | `CORE_CPP_WITH_TUI` | `core::tui`; implies `tui-core` | |
+| `images` (default) | `CORE_CPP_WITH_IMAGES` | image decoding in `core::tui`; implies `tui` | stb |
+| `tls` | `CORE_CPP_WITH_TLS` | `core::net_tls` | openssl |
+| `tracy` | `CORE_CPP_WITH_TRACY` | Tracy instrumentation of `core::base` | tracy |
+| `testing` | `CORE_CPP_CATCH2_MAIN` | `core::testing_main` | catch2 |
+
+Every other module -- base, log, cli, codec, platform, async, net, fs, http, `core::tui_output` and
+`core::testing` -- needs no dependency and is always built. The default features are core-cpp's
+own option defaults, so `vcpkg install core-cpp` gives the targets a default source build gives;
+`core-cpp[core]` leaves the TUI and its dependencies out, and `core-cpp[core,tls]` adds TLS alone.
+
+- **Nothing is fetched.** The port configures with `CORE_CPP_FETCH_DEPS=OFF` and
+  `CORE_CPP_TESTING=OFF`, so every dependency is vcpkg's, and a missing one is a configure error.
+  libunicode's port downloads the Unicode Character Database itself (checked by hash), so
+  libunicode's own configure downloads nothing either.
+- **A dynamic triplet builds core-cpp shared** (`CORE_CPP_BUILD_SHARED`, [above](#shared-libraries)),
+  `x64-windows` among them; a static one builds it static. libunicode is static on every triplet:
+  it marks no symbol for export, so a DLL of it would export nothing.
+- **`CORE_CPP_WITH_SYSTEMD` is off.** core-cpp links libsystemd by the path pkg-config reports,
+  which an installed package cannot relocate.
+- **The source is the release tag** that equals the port's `"version"`. To build an unreleased
+  tree instead, set `CORE_CPP_VCPKG_SOURCE_DIR` to it and install with `--editable`: vcpkg hashes
+  the port, not the tree, so a binary cache would otherwise answer with a build of an earlier
+  commit. On Windows also set `VCPKG_KEEP_ENV_VARS=CORE_CPP_VCPKG_SOURCE_DIR`, or vcpkg drops the
+  variable from the port's build. The portfile refuses a tree whose `project()` version is not the
+  port's. CI's `vcpkg-port` job builds the checkout this way on `x64-windows` and runs
+  `tests/consumer-install` against the result.
+
+The tag v0.25.1 predates the port: its stb row cannot find an installed stb, so from that tag
+every feature builds but `images`, a default one. The next release is the first whose tag builds
+`vcpkg install core-cpp` as it stands.
+
+Submitting the ports to [microsoft/vcpkg](https://github.com/microsoft/vcpkg) is a maintainer's
+step, from such a release: libunicode's first, since core-cpp's depends on it, then core-cpp's,
+each with its entry in the registry's version database (`vcpkg x-add-version`). Until then the
+overlay is the port.

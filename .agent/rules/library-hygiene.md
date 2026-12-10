@@ -215,8 +215,9 @@ packagers get no new dependency. The contract is in
 
 ## Open work
 
-- **[core-cpp#55](https://github.com/contour-terminal/core-cpp/issues/55)** — a vcpkg port, now
-  that a release exports its targets.
+- **[core-cpp#55](https://github.com/contour-terminal/core-cpp/issues/55)** — submitting the vcpkg
+  port to microsoft/vcpkg, libunicode's first. The port itself is the overlay in
+  `packaging/vcpkg/ports`, built by CI's `vcpkg-port` job.
 - **[core-cpp#8](https://github.com/contour-terminal/core-cpp/issues/8)** — graduate
   fastcached's Logger, Base64, Cli Options and EnumTable when a second consumer needs them.
   Sha256 has graduated as far as contour needed it: its scalar engine and HMAC are
