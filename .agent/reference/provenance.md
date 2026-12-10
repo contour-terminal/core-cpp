@@ -177,6 +177,7 @@ others in notes.
 | `src/core/fs/AccessScope.hpp` | origin: core-cpp | - | - | 0.24.0 (P13): `AccessScope`, `AccessFacts` and `classifyAccess` |
 | `src/core/fs/AccessScope_test.cpp` | origin: core-cpp | - | - | 0.24.0 (P13) |
 | `src/core/fs/CMakeLists.txt` | origin: core-cpp | - | - | 0.24.0 (P13): the module, its per-OS error tables and its test binary |
+| `src/core/fs/ConcurrentUseTestSupport.hpp` | origin: core-cpp | - | - | unreleased (#108): test-only `ConcurrentUse`, the `[threading]` workload over one file system and its shared descriptors, and `settle`, a pool task awaited from a plain thread |
 | `src/core/fs/Descriptor.hpp` | origin: core-cpp | - | - | 0.24.0 (P13): `IDescriptorFileSystem`, `IDescriptor`, `IDirectoryStream` and their vocabulary, shaped after WASI 0.3 `wasi:filesystem` |
 | `src/core/fs/DescriptorContract_test.cpp` | origin: core-cpp | - | - | 0.24.0 (P13): what every descriptor owes its caller, per fixture kind |
 | `src/core/fs/DescriptorEscape_test.cpp` | origin: core-cpp | - | - | 0.24.0 (P13): no `*At` operation reaches outside the preopen, under both strategies and kinds; the swap race |
@@ -233,6 +234,7 @@ others in notes.
 | `src/core/fs/linux/Openat2_test.cpp` | origin: core-cpp | - | - | 0.24.0 (P13) |
 | `src/core/fs/linux/Relation_test.cpp` | origin: core-cpp | - | - | 0.24.0 (P13): relation across a mount and a bind mount |
 | `src/core/fs/posix/AccessFacts.cpp` | origin: core-cpp | - | - | 0.24.0 (P13): the access reader of OpenBSD and DragonFly, whose mode bounds every access |
+| `src/core/fs/posix/ConcurrentUse_test.cpp` | origin: core-cpp | - | - | unreleased (#108): the POSIX native file system called from many threads at once |
 | `src/core/fs/posix/ModeCappedCreation.cpp` | origin: core-cpp | - | - | 0.24.0 (P13): owner-only creation where the creating mode caps what a directory hands down |
 | `src/core/fs/posix/UnknownAccessFacts.cpp` | origin: core-cpp | - | - | 0.24.0 (P13): the access reader of NetBSD and every other POSIX system: nothing is judged |
 | `src/core/fs/posix/Ancestry.cpp` | origin: core-cpp | - | - | 0.24.0 (P13): the POSIX walker, through the kernel's own `..` |
@@ -275,6 +277,7 @@ others in notes.
 | `src/core/fs/windows/AccessFacts.hpp` | origin: core-cpp | - | - | 0.24.0 (P13): the Windows access reader |
 | `src/core/fs/windows/Ancestry.cpp` | origin: core-cpp | - | - | 0.24.0 (P13): the Windows walker, by final path and file id |
 | `src/core/fs/windows/BeneathDefault.cpp` | origin: core-cpp | - | - | 0.24.0 (P13): `Best` is the walk on Windows |
+| `src/core/fs/windows/ConcurrentUse_test.cpp` | origin: core-cpp | - | - | unreleased (#108): the Windows native file system called from many threads at once |
 | `src/core/fs/windows/DescriptorEscape_test.cpp` | origin: core-cpp | - | - | 0.24.0 (P13): junctions, mount points, backslash targets, link flavour, private reparse tags |
 | `src/core/fs/windows/DescriptorTestSupport.cpp` | origin: core-cpp | - | - | 0.24.0 (P13): `runsUnderWine` on Windows |
 | `src/core/fs/windows/DirectoryRecords.cpp` | origin: core-cpp | - | - | 0.24.0 (P13): `FILE_ID_BOTH_DIR_INFO` records, field by field, within their buffer |
