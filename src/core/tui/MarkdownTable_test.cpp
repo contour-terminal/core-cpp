@@ -463,3 +463,31 @@ TEST_CASE("MarkdownTable.stripInlineMarkdown.link_title_is_not_displayed")
     CHECK(stripInlineMarkdown(R"([Docs](https://x.com "Title"))") == "Docs");
     CHECK(stripInlineMarkdown(R"(![alt](x.png "Title"))") == "alt");
 }
+
+TEST_CASE("MarkdownTable.stripInlineMarkdown.unmatched_markers_stay_literal")
+{
+    CHECK(stripInlineMarkdown("`open") == "`open");
+    // "**" unclosed falls back to an empty "*...*" italic.
+    CHECK(stripInlineMarkdown("**open") == "open");
+    CHECK(stripInlineMarkdown("a *b") == "a *b");
+    CHECK(stripInlineMarkdown("__open") == "__open");
+    CHECK(stripInlineMarkdown("[label] (x)") == "[label] (x)");
+    CHECK(stripInlineMarkdown("wow!") == "wow!");
+}
+
+TEST_CASE("MarkdownTable.stripInlineMarkdown.html_tags_it_does_not_reduce")
+{
+    // An anchor without an href, or without its closing tag, is not a link; a closing tag and an
+    // unknown element are kept unless they also read as an autolink target.
+    CHECK(stripInlineMarkdown("<a name=x>N</a>") == "<a name=x>N</a>");
+    CHECK(stripInlineMarkdown(R"(<a href="u">open)") == R"(<a href="u">open)");
+    CHECK(stripInlineMarkdown("</a>") == "</a>");
+    CHECK(stripInlineMarkdown("<b>bold</b>") == "<b>bold</b>");
+    CHECK(stripInlineMarkdown("<img src=x.png>") == "");
+}
+
+TEST_CASE("MarkdownTable.stripInlineMarkdown.anchor_label_is_stripped_recursively")
+{
+    CHECK(stripInlineMarkdown(R"(<a href="u">**B** `c`</a> tail)") == "B c tail");
+    CHECK(stripInlineMarkdown("<mailto:me@x.org>") == "mailto:me@x.org");
+}
