@@ -62,14 +62,14 @@ TEST_CASE("utils.readFileAsString reads a file whose size is not known in advanc
     // the test, that is a failed write rather than the end of the test binary.
     auto written = std::atomic<bool> { false };
     auto const ignorePipe = IgnoredSigpipe {};
-    auto writer = std::jthread { [&] {
+    auto writer = std::thread { [&] {
         {
             auto out = std::ofstream { fifo, std::ios::binary };
             out.write(content.data(), static_cast<std::streamsize>(content.size()));
         }
         written.store(true);
     } };
-    auto const read = core::readFileAsString(fifo);
+    auto const contents = core::readFileAsString(fifo);
     // A reader that gave up early leaves the writer waiting in its open() for a reader, or about to:
     // it is let through by readers that open without waiting and close at once, until it is done.
     // After a whole read it is done already, and nothing is opened.
@@ -80,5 +80,5 @@ TEST_CASE("utils.readFileAsString reads a file whose size is not known in advanc
         std::this_thread::sleep_for(std::chrono::milliseconds { 1 });
     }
     writer.join();
-    CHECK(read == content);
+    CHECK(contents == content);
 }
