@@ -9,6 +9,16 @@ workflow refuses one without a section here.
 
 ## [Unreleased]
 
+### Added
+
+- **`core::platform::UniqueFd`** (`<core/platform/UniqueFd.hpp>`, POSIX only), part of
+  [#72](https://github.com/contour-terminal/core-cpp/issues/72): a move-only owner of one file
+  descriptor whose every member is `noexcept`. `-1` is none; `get()`, `isOpen()`, `reset()`,
+  `reset(fd)`, `release()`, and `close()`, which returns the `errno` of a failed close as a
+  `std::error_code`. A close is one `close(2)` call and is never retried on `EINTR`, which on Linux
+  could close a descriptor another thread had just been given. `BasicUniqueFd<Closer>` takes the
+  closer as a seam.
+
 ## [0.25.1] - 2026-11-30
 
 ### Fixed
