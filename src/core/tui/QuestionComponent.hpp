@@ -156,6 +156,34 @@ class CORE_TUI_CORE_API QuestionComponent: public runtime::ModalComponent<Questi
     /// @brief Returns the index of the "Other..." item, or -1 if not present.
     [[nodiscard]] int otherItemIndex() const noexcept;
 
+    /// @brief Whether the list's selected item is the "Other..." item.
+    [[nodiscard]] bool isOtherSelected() const noexcept;
+
+    /// @brief processInput() in free-text-only mode.
+    /// @param event The input event.
+    /// @return The resulting action.
+    [[nodiscard]] auto processFreeTextInput(InputEvent const& event) -> QuestionAction;
+
+    /// @brief processInput() in multi-select mode while the "Other..." field has focus.
+    /// @param event The input event.
+    /// @return The resulting action.
+    [[nodiscard]] auto processMultiSelectFieldInput(InputEvent const& event) -> QuestionAction;
+
+    /// @brief processInput() in multi-select mode while the list has focus.
+    /// @param event The input event.
+    /// @return The resulting action.
+    [[nodiscard]] auto processMultiSelectListInput(InputEvent const& event) -> QuestionAction;
+
+    /// @brief processInput() in single-select mode while the "Other..." field replaces the list.
+    /// @param event The input event.
+    /// @return The resulting action.
+    [[nodiscard]] auto processSingleSelectFieldInput(InputEvent const& event) -> QuestionAction;
+
+    /// @brief processInput() in single-select mode while the list is shown.
+    /// @param event The input event.
+    /// @return The resulting action.
+    [[nodiscard]] auto processSingleSelectListInput(InputEvent const& event) -> QuestionAction;
+
     /// @brief Returns the number of content rows (list items + optional input field).
     [[nodiscard]] int contentHeight() const noexcept;
 
