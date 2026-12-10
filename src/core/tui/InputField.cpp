@@ -11,7 +11,9 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdint>
 #include <cstdlib>
+#include <optional>
 #include <ranges>
 #include <string>
 #include <string_view>
@@ -169,6 +171,389 @@ namespace
             ghost = ghost.substr(0, pos);
         return ghost;
     }
+
+    // ------------------------------------------------------------------------
+    // Rendering helpers
+    // ------------------------------------------------------------------------
+
+    /// @brief A half-open range of buffer byte offsets; the default range is empty.
+    struct ByteRange
+    {
+        std::size_t begin = 0; ///< First byte in the range.
+        std::size_t end = 0;   ///< One past the last byte in the range.
+
+        /// @brief Tests whether a byte offset lies in the range.
+        /// @param offset The byte offset to test.
+        /// @return True if @p offset is in [begin, end).
+        [[nodiscard]] auto contains(std::size_t offset) const noexcept -> bool
+        {
+            return offset >= begin && offset < end;
+        }
+    };
+
+    /// @brief Returns the field's selection as a byte range, empty when nothing is selected.
+    /// @param field The field whose selection to read.
+    /// @return The selected byte range.
+    auto selectionRange(InputField const& field) noexcept -> ByteRange
+    {
+        if (!field.hasSelection())
+            return ByteRange {};
+        return ByteRange { .begin = field.selectionStart(), .end = field.selectionEnd() };
+    }
+
+    /// @brief One grapheme cluster of a segmented UTF-8 text.
+    struct ClusterRef
+    {
+        std::u32string_view codepoints; ///< The cluster's codepoints (for width measurement).
+        std::string_view bytes;         ///< The cluster's UTF-8 bytes.
+        std::size_t byteOffset = 0;     ///< Offset of the cluster's first byte within the text.
+        std::size_t index = 0;          ///< Index of the cluster within the text.
+    };
+
+    /// @brief Whether a cluster visitor wants the next cluster.
+    enum class Visit : std::uint8_t
+    {
+        Continue, ///< Visit the next cluster.
+        Stop,     ///< Stop iterating.
+    };
+
+    /// @brief Visits each grapheme cluster of a UTF-8 text in order.
+    /// @param text The UTF-8 text to segment.
+    /// @param visit Called with each ClusterRef; returns Visit::Stop to end the iteration early.
+    template <typename Visitor>
+    void forEachCluster(std::string_view text, Visitor const& visit)
+    {
+        auto segmenter = unicode::utf8_grapheme_segmenter(text);
+        auto const textEnd = text.data() + text.size();
+        auto index = std::size_t { 0 };
+        auto next = segmenter.begin();
+        while (next != segmenter.end())
+        {
+            auto const it = next;
+            ++next;
+            char const* const start = it._clusterStart;
+            char const* const end = (next != segmenter.end()) ? next._clusterStart : textEnd;
+            auto const cluster =
+                ClusterRef { .codepoints = *it,
+                             .bytes = std::string_view(start, static_cast<std::size_t>(end - start)),
+                             .byteOffset = static_cast<std::size_t>(start - text.data()),
+                             .index = index++ };
+            if (visit(cluster) == Visit::Stop)
+                return;
+        }
+    }
+
+    /// @brief Counts the grapheme clusters of a UTF-8 text.
+    /// @param text The UTF-8 text.
+    /// @return The number of grapheme clusters.
+    auto graphemeCount(std::string_view text) -> std::size_t
+    {
+        auto count = std::size_t { 0 };
+        forEachCluster(text, [&](ClusterRef const&) {
+            ++count;
+            return Visit::Continue;
+        });
+        return count;
+    }
+
+    /// @brief Display width of a text and of the part of it before a cursor.
+    struct ColumnMetrics
+    {
+        int totalCols = 0; ///< Display columns of the whole text.
+        int cursorCol = 0; ///< Display columns of the clusters that start before the cursor.
+    };
+
+    /// @brief Returns the display width of one cluster, or 1 when the text is masked.
+    /// @param cluster The cluster's codepoints.
+    /// @param mask The glyph every cluster is drawn as, if the text is masked.
+    /// @return The cluster's width in display columns.
+    auto clusterWidth(std::u32string_view cluster, std::optional<std::string_view> mask) -> int
+    {
+        return mask ? 1 : graphemeClusterWidth(cluster);
+    }
+
+    /// @brief Measures a text's display width and the cursor's display column within it.
+    /// @param text The UTF-8 text.
+    /// @param cursor Cursor byte offset; clusters starting before it count towards the cursor column.
+    /// @param mask The glyph every cluster is drawn as, if the text is masked (one column each).
+    /// @return The total and cursor display columns.
+    auto measureColumns(std::string_view text, std::size_t cursor, std::optional<std::string_view> mask)
+        -> ColumnMetrics
+    {
+        auto metrics = ColumnMetrics {};
+        forEachCluster(text, [&](ClusterRef const& cluster) {
+            auto const width = clusterWidth(cluster.codepoints, mask);
+            metrics.totalCols += width;
+            if (cluster.byteOffset < cursor)
+                metrics.cursorCol += width;
+            return Visit::Continue;
+        });
+        return metrics;
+    }
+
+    /// @brief Adjusts a horizontal scroll offset so the cursor is visible and no blank space
+    ///        is left on the right (keeping room for the end-of-line cursor).
+    /// @param offset The current scroll offset in display columns.
+    /// @param metrics The text's total and cursor display columns.
+    /// @param availableWidth Display columns available for the text.
+    /// @return The new scroll offset.
+    auto scrollToShowCursor(int offset, ColumnMetrics const& metrics, int availableWidth) -> int
+    {
+        if (metrics.cursorCol < offset)
+            offset = metrics.cursorCol;
+        else if (metrics.cursorCol >= offset + availableWidth)
+            offset = metrics.cursorCol - availableWidth + 1;
+        auto const maxOffset = std::max(0, metrics.totalCols + 1 - availableWidth);
+        return std::max(std::min(offset, maxOffset), 0);
+    }
+
+    /// @brief Adjusts a vertical scroll offset so the cursor's line is visible.
+    /// @param offset The current scroll offset in lines.
+    /// @param cursorLine The line the cursor is on.
+    /// @param height Rows available.
+    /// @param totalLines Lines in the buffer.
+    /// @return The new scroll offset.
+    auto scrollToShowLine(int offset, int cursorLine, int height, int totalLines) -> int
+    {
+        if (cursorLine < offset)
+            offset = cursorLine;
+        else if (cursorLine >= offset + height)
+            offset = cursorLine - height + 1;
+        return std::clamp(offset, 0, std::max(0, totalLines - 1));
+    }
+
+    /// @brief Applies the decorator's background for a display column, if it has one.
+    /// @param style The style to decorate.
+    /// @param decorator The text decorator, or nullptr.
+    /// @param displayCol The canvas display column.
+    /// @return @p style with the decorator's background applied.
+    auto decoratedBackground(Style style, TextDecorator const* decorator, int displayCol) -> Style
+    {
+        if (!decorator)
+            return style;
+        if (auto const bg = decorator->background(displayCol))
+            style.bg = *bg;
+        return style;
+    }
+
+    /// @brief Applies the decorator's foreground and underline for a grapheme, if it has them.
+    /// @param style The style to decorate.
+    /// @param decorator The text decorator, or nullptr.
+    /// @param pos The grapheme's buffer-global position.
+    /// @return @p style with the decorator's foreground and underline applied.
+    auto decoratedForeground(Style style, TextDecorator const* decorator, TextPosition pos) -> Style
+    {
+        if (!decorator)
+            return style;
+        if (auto const fg = decorator->foreground(pos))
+            style.fg = *fg;
+        if (auto const ul = decorator->underline(pos))
+        {
+            style.underlineStyle = ul->style;
+            style.underlineColor = ul->color;
+        }
+        return style;
+    }
+
+    /// @brief Clears a canvas row to spaces in a base style with the decorator's per-column background.
+    /// @param canvas The canvas to draw on.
+    /// @param row The row to clear.
+    /// @param base The style of each cell before decoration.
+    /// @param decorator The text decorator, or nullptr.
+    void fillDecoratedRow(Canvas& canvas, int row, Style const& base, TextDecorator const* decorator)
+    {
+        for (auto const col: std::views::iota(0, std::max(0, canvas.width())))
+            canvas.put(row, col, " ", decoratedBackground(base, decorator, col));
+    }
+
+    /// @brief Draws a prompt from column 0, cluster by cluster, with the decorator's per-column background.
+    /// @param canvas The canvas to draw on.
+    /// @param row The row to draw on.
+    /// @param prompt The prompt text.
+    /// @param style The prompt's style before decoration.
+    /// @param decorator The text decorator, or nullptr.
+    /// @return The display columns the prompt consumed.
+    auto renderPrompt(Canvas& canvas,
+                      int row,
+                      std::string_view prompt,
+                      Style const& style,
+                      TextDecorator const* decorator) -> int
+    {
+        auto col = 0;
+        forEachCluster(prompt, [&](ClusterRef const& cluster) {
+            if (col >= canvas.width())
+                return Visit::Stop;
+            col += canvas.putString(row, col, cluster.bytes, decoratedBackground(style, decorator, col));
+            return Visit::Continue;
+        });
+        return col;
+    }
+
+    /// @brief What a single-line render draws its text from.
+    struct SingleLineView
+    {
+        std::string_view text;                    ///< The buffer.
+        int textStartCol = 0;                     ///< Canvas column the text area starts at.
+        int scrollOffset = 0;                     ///< Horizontal scroll offset in display columns.
+        std::optional<std::string_view> mask;     ///< The glyph each cluster is drawn as, if masked.
+        ByteRange selection;                      ///< Selected bytes.
+        Style textStyle;                          ///< Style of unselected text.
+        Style selectionStyle;                     ///< Style of selected text (replaces the decorated style).
+        TextDecorator const* decorator = nullptr; ///< The text decorator, or nullptr.
+    };
+
+    /// @brief Returns the style of one single-line cluster: decorated, then selected, then the
+    ///        decorator's background at the cluster's canvas column.
+    /// @param view The single-line render's inputs.
+    /// @param cluster The cluster.
+    /// @param canvasCol The canvas column the cluster starts at (may be left of the text area).
+    /// @return The cluster's style.
+    auto singleLineClusterStyle(SingleLineView const& view, ClusterRef const& cluster, int canvasCol) -> Style
+    {
+        auto style = decoratedForeground(
+            view.textStyle,
+            view.decorator,
+            TextPosition { .graphemeIndex = cluster.index, .byteOffset = cluster.byteOffset });
+        if (view.selection.contains(cluster.byteOffset))
+            style = view.selectionStyle;
+        return decoratedBackground(style, view.decorator, std::max(view.textStartCol, canvasCol));
+    }
+
+    /// @brief Draws one cluster of a horizontally scrolled single line, clipping it to the text area.
+    /// @param canvas The canvas to draw on.
+    /// @param view The single-line render's inputs.
+    /// @param cluster The cluster.
+    /// @param visibleStart The cluster's column relative to the visible text area (negative when
+    ///        scrolled off the left).
+    /// @return Visit::Stop once a cluster lies wholly right of the canvas.
+    auto renderSingleLineCluster(Canvas& canvas,
+                                 SingleLineView const& view,
+                                 ClusterRef const& cluster,
+                                 int visibleStart) -> Visit
+    {
+        auto const width = clusterWidth(cluster.codepoints, view.mask);
+        auto const canvasCol = view.textStartCol + visibleStart;
+        if (visibleStart + width <= 0)
+            return Visit::Continue; // Fully clipped off the left.
+        if (canvasCol >= canvas.width())
+            return Visit::Stop; // Fully clipped off the right.
+
+        auto const style = singleLineClusterStyle(view, cluster, canvasCol);
+        if (visibleStart < 0)
+        {
+            // Wide cluster straddling the left edge: fill visible cells with spaces
+            // so we don't overflow the prompt area.
+            auto const fillEnd = std::min(canvasCol + width, canvas.width());
+            for (auto const col: std::views::iota(view.textStartCol, std::max(view.textStartCol, fillEnd)))
+                canvas.putString(0, col, " ", style);
+        }
+        else
+        {
+            canvas.putString(0, canvasCol, view.mask.value_or(cluster.bytes), style);
+        }
+        return Visit::Continue;
+    }
+
+    /// @brief Draws a single line's text with its horizontal scroll applied.
+    /// @param canvas The canvas to draw on.
+    /// @param view The single-line render's inputs.
+    void renderSingleLineText(Canvas& canvas, SingleLineView const& view)
+    {
+        auto textCol = 0;
+        forEachCluster(view.text, [&](ClusterRef const& cluster) {
+            auto const visit = renderSingleLineCluster(canvas, view, cluster, textCol - view.scrollOffset);
+            textCol += clusterWidth(cluster.codepoints, view.mask);
+            return visit;
+        });
+    }
+
+    /// @brief Where a single line's text sits, for its scroll continuation indicators.
+    struct ScrollIndicators
+    {
+        int textStartCol = 0;   ///< Canvas column the text area starts at.
+        int scrollOffset = 0;   ///< Horizontal scroll offset in display columns.
+        int totalCols = 0;      ///< Display columns of the whole text.
+        int availableWidth = 0; ///< Display columns of the text area.
+        int cursorCol = 0;      ///< Canvas column of the cursor (never covered by an indicator).
+        Style style;            ///< The indicators' style.
+    };
+
+    /// @brief Draws the continuation markers on top of the first/last text cell when the text
+    ///        extends beyond the visible area.
+    /// @param canvas The canvas to draw on.
+    /// @param layout Where the text sits.
+    void renderScrollIndicators(Canvas& canvas, ScrollIndicators const& layout)
+    {
+        if (layout.scrollOffset > 0)
+            canvas.putString(0, layout.textStartCol, "\xE2\x80\xB9", layout.style); // U+2039 ‹
+        if (layout.totalCols - layout.scrollOffset <= layout.availableWidth)
+            return;
+        auto const indicatorCol = canvas.width() - 1;
+        if (indicatorCol >= layout.textStartCol && indicatorCol != layout.cursorCol)
+            canvas.putString(0, indicatorCol, "\xE2\x80\xBA", layout.style); // U+203A ›
+    }
+
+    /// @brief What a multiline render draws one row from.
+    struct MultilineRow
+    {
+        int row = 0;                              ///< Canvas row.
+        std::string_view prompt;                  ///< The prompt or continuation prompt.
+        std::string_view line;                    ///< The line's content, without its newline.
+        std::size_t lineStartByte = 0;            ///< Buffer offset of the line's first byte.
+        std::size_t graphemeBase = 0;             ///< Buffer-global index of the line's first grapheme.
+        ByteRange selection;                      ///< Selected buffer bytes.
+        Style background;                         ///< Style each cell is cleared to.
+        Style textStyle;                          ///< Style of the prompt and the text.
+        TextDecorator const* decorator = nullptr; ///< The text decorator, or nullptr.
+    };
+
+    /// @brief The columns a multiline row consumed.
+    struct RowExtent
+    {
+        int promptWidth = 0;       ///< Display columns of the prompt.
+        int endCol = 0;            ///< Canvas column after the last drawn cluster.
+        std::size_t graphemes = 0; ///< Clusters drawn (clusters clipped at the right edge are not counted).
+    };
+
+    /// @brief Returns the style of one multiline cluster: decorated, inverted when selected,
+    ///        then the decorator's background at its column.
+    /// @param row The row's inputs.
+    /// @param cluster The cluster.
+    /// @param col The canvas column the cluster is drawn at.
+    /// @return The cluster's style.
+    auto multilineClusterStyle(MultilineRow const& row, ClusterRef const& cluster, int col) -> Style
+    {
+        auto const byteOffset = row.lineStartByte + cluster.byteOffset;
+        auto style = decoratedForeground(
+            row.textStyle,
+            row.decorator,
+            TextPosition { .graphemeIndex = row.graphemeBase + cluster.index, .byteOffset = byteOffset });
+        if (row.selection.contains(byteOffset))
+            style.inverse = true;
+        return decoratedBackground(style, row.decorator, col);
+    }
+
+    /// @brief Draws one multiline row: background, prompt, then the line's clusters up to the right edge.
+    /// @param canvas The canvas to draw on.
+    /// @param row The row's inputs.
+    /// @return The columns the row consumed.
+    auto renderMultilineRow(Canvas& canvas, MultilineRow const& row) -> RowExtent
+    {
+        fillDecoratedRow(canvas, row.row, row.background, row.decorator);
+        auto extent = RowExtent {};
+        extent.promptWidth = renderPrompt(canvas, row.row, row.prompt, row.textStyle, row.decorator);
+        extent.endCol = extent.promptWidth;
+        forEachCluster(row.line, [&](ClusterRef const& cluster) {
+            if (extent.endCol >= canvas.width())
+                return Visit::Stop;
+            canvas.putString(
+                row.row, extent.endCol, cluster.bytes, multilineClusterStyle(row, cluster, extent.endCol));
+            extent.endCol += graphemeClusterWidth(cluster.codepoints);
+            ++extent.graphemes;
+            return Visit::Continue;
+        });
+        return extent;
+    }
 } // namespace
 
 InputField::InputField(): InputField(defaultSteadyClock())
@@ -202,6 +587,14 @@ auto InputField::processEvent(InputEvent const& event) -> InputFieldAction
 
 // --- Component Interface Implementation ---
 
+/// @brief The text, selection and ghost styles one render resolves from the custom styles and theme.
+struct InputField::RenderStyles
+{
+    Style text;      ///< Style of unselected buffer text and of the prompt.
+    Style selection; ///< Style of selected text in single-line mode.
+    Style ghost;     ///< Style of the ghost suggestion and of the scroll indicators.
+};
+
 void InputField::render(Canvas& canvas)
 {
     auto const& theme = canvas.theme();
@@ -212,393 +605,127 @@ void InputField::render(Canvas& canvas)
         return;
 
     // Determine styles: use custom styles if set, otherwise theme defaults
-    Style const textStyle = _styles.text.value_or(focused() ? theme.inputFocused : theme.inputNormal);
-    Style selectionStyle = _styles.selection.value_or(textStyle);
+    auto styles = RenderStyles {};
+    styles.text = _styles.text.value_or(focused() ? theme.inputFocused : theme.inputNormal);
+    styles.selection = _styles.selection.value_or(styles.text);
     if (!_styles.selection.has_value())
-        selectionStyle.inverse = true;
-    Style const ghostStyle = _styles.ghost.value_or(theme.ghostText);
+        styles.selection.inverse = true;
+    styles.ghost = _styles.ghost.value_or(theme.ghostText);
 
     // Fill background if custom background style is set
     if (_styles.background.has_value())
         canvas.fill(Rect { .x = 0, .y = 0, .width = width, .height = height }, ' ', *_styles.background);
 
-    // ====================================================================
-    // Single-line mode (or single-line content)
-    // ====================================================================
     if (!_multiline || lineCount() <= 1)
-    {
-        // Fill background with decorator bg (aurora gradient or flat)
-        if (_textDecorator)
-        {
-            for (auto const c: std::views::iota(0, std::max(0, width)))
-            {
-                Style cellStyle = _styles.background.value_or(Style {});
-                if (auto bg = _textDecorator->background(c))
-                    cellStyle.bg = *bg;
-                canvas.put(0, c, " ", cellStyle);
-            }
-        }
+        renderSingleLine(canvas, styles);
+    else
+        renderMultiline(canvas, styles);
+}
 
-        int col = 0;
+void InputField::renderSingleLine(Canvas& canvas, RenderStyles const& styles)
+{
+    auto const width = canvas.width();
 
-        // Render prompt with per-column decorator background
-        if (!_prompt.empty())
-        {
-            auto promptSeg = unicode::utf8_grapheme_segmenter(_prompt);
-            auto pNext = promptSeg.begin();
-            while (pNext != promptSeg.end() && col < width)
-            {
-                auto const pIt = pNext;
-                ++pNext;
-                char const* pStart = pIt._clusterStart;
-                char const* pEnd =
-                    (pNext != promptSeg.end()) ? pNext._clusterStart : (_prompt.data() + _prompt.size());
-                Style pStyle = textStyle;
-                if (_textDecorator)
-                {
-                    if (auto bg = _textDecorator->background(col))
-                        pStyle.bg = *bg;
-                }
-                auto const pView = std::string_view(pStart, static_cast<std::size_t>(pEnd - pStart));
-                col += canvas.putString(0, col, pView, pStyle);
-            }
-        }
+    // Fill background with decorator bg (aurora gradient or flat)
+    if (_textDecorator)
+        fillDecoratedRow(canvas, 0, _styles.background.value_or(Style {}), _textDecorator);
 
-        auto const textStartCol = col;
-        auto const availableWidth = width - textStartCol;
-        if (availableWidth <= 0)
-            return;
-
-        // Measure pass: compute total text width in display columns and the cursor's
-        // column within the unscrolled text, so we can adjust the horizontal scroll
-        // offset to keep the cursor visible.
-        auto segmenter = unicode::utf8_grapheme_segmenter(_buffer);
-        int totalTextCols = 0;
-        int cursorTextCol = 0;
-        bool cursorMeasured = false;
-        auto measureIt = segmenter.begin();
-        while (measureIt != segmenter.end())
-        {
-            char const* clusterStart = measureIt._clusterStart;
-            auto const clusterByteStart = static_cast<std::size_t>(clusterStart - _buffer.data());
-            if (!cursorMeasured && _cursor <= clusterByteStart)
-            {
-                cursorTextCol = totalTextCols;
-                cursorMeasured = true;
-            }
-            int const clusterWidth = _masked ? 1 : graphemeClusterWidth(*measureIt);
-            totalTextCols += clusterWidth;
-            ++measureIt;
-        }
-        if (!cursorMeasured)
-            cursorTextCol = totalTextCols;
-
-        // Adjust horizontal scroll offset to keep cursor in view.
-        if (cursorTextCol < _hScrollOffset)
-            _hScrollOffset = cursorTextCol;
-        else if (cursorTextCol >= _hScrollOffset + availableWidth)
-            _hScrollOffset = cursorTextCol - availableWidth + 1;
-
-        // Reduce offset when content (including room for the end-of-line cursor)
-        // would otherwise leave blank space on the right.
-        int const maxOffset = std::max(0, totalTextCols + 1 - availableWidth);
-        _hScrollOffset = std::min(_hScrollOffset, maxOffset);
-        _hScrollOffset = std::max(_hScrollOffset, 0);
-
-        // Render pass with horizontal scroll applied.
-        int textCol = 0;
-        std::size_t graphemeIdx = 0;
-        auto next = segmenter.begin();
-        while (next != segmenter.end())
-        {
-            auto it = next;
-            ++next;
-            auto const clusterIndex = graphemeIdx;
-            ++graphemeIdx;
-
-            auto const& cluster = *it;
-            char const* clusterStart = it._clusterStart;
-            char const* clusterEnd =
-                (next != segmenter.end()) ? next._clusterStart : (_buffer.data() + _buffer.size());
-            auto const clusterByteStart = static_cast<std::size_t>(clusterStart - _buffer.data());
-            int const clusterWidth = _masked ? 1 : graphemeClusterWidth(cluster);
-
-            int const visibleStart = textCol - _hScrollOffset;
-            int const canvasCol = textStartCol + visibleStart;
-
-            // Fully clipped off the left.
-            if (visibleStart + clusterWidth <= 0)
-            {
-                textCol += clusterWidth;
-                continue;
-            }
-            // Fully clipped off the right.
-            if (canvasCol >= width)
-                break;
-
-            // Build style: start with text style, apply decorator, then selection.
-            Style style = textStyle;
-            if (_textDecorator)
-            {
-                auto const pos =
-                    TextPosition { .graphemeIndex = clusterIndex, .byteOffset = clusterByteStart };
-                if (auto fg = _textDecorator->foreground(pos))
-                    style.fg = *fg;
-                if (auto ul = _textDecorator->underline(pos))
-                {
-                    style.underlineStyle = ul->style;
-                    style.underlineColor = ul->color;
-                }
-            }
-            if (hasSelection())
-            {
-                auto const selStart = selectionStart();
-                auto const selEnd = selectionEnd();
-                if (clusterByteStart >= selStart && clusterByteStart < selEnd)
-                    style = selectionStyle;
-            }
-
-            // Apply background from decorator at the actual canvas column.
-            if (_textDecorator)
-            {
-                if (auto bg = _textDecorator->background(std::max(textStartCol, canvasCol)))
-                    style.bg = *bg;
-            }
-
-            if (visibleStart < 0)
-            {
-                // Wide cluster straddling the left edge: fill visible cells with spaces
-                // so we don't overflow the prompt area.
-                auto const fillEnd = std::min(canvasCol + clusterWidth, width);
-                for (auto const c: std::views::iota(textStartCol, std::max(textStartCol, fillEnd)))
-                    canvas.putString(0, c, " ", style);
-            }
-            else if (_masked)
-            {
-                canvas.putString(0, canvasCol, "*", style);
-            }
-            else
-            {
-                std::string_view const clusterView(clusterStart,
-                                                   static_cast<std::size_t>(clusterEnd - clusterStart));
-                canvas.putString(0, canvasCol, clusterView, style);
-            }
-            textCol += clusterWidth;
-        }
-
-        int const cursorDisplayCol = std::min(width - 1, textStartCol + (cursorTextCol - _hScrollOffset));
-
-        int const textEndCol = textStartCol + (totalTextCols - _hScrollOffset);
-        if (!_masked && !_ghostText.empty() && _cursor >= _buffer.size() && textEndCol < width
-            && textEndCol >= textStartCol)
-        {
-            int ghostCol = textEndCol;
-            renderGhostText(canvas, 0, ghostCol, ghostStyle);
-        }
-
-        // Scroll continuation indicators: render on top of the first/last text cell
-        // when buffer content extends beyond the visible viewport. Style uses the
-        // dim ghost style so the markers don't compete with the input itself.
-        if (_hScrollOffset > 0)
-            canvas.putString(0, textStartCol, "\xE2\x80\xB9", ghostStyle); // U+2039 ‹
-        if (totalTextCols - _hScrollOffset > availableWidth)
-        {
-            int const indicatorCol = width - 1;
-            if (indicatorCol >= textStartCol && indicatorCol != cursorDisplayCol)
-                canvas.putString(0, indicatorCol, "\xE2\x80\xBA", ghostStyle); // U+203A ›
-        }
-
-        canvas.setCursor(0, cursorDisplayCol);
+    auto const textStartCol = renderPrompt(canvas, 0, _prompt, styles.text, _textDecorator);
+    auto const availableWidth = width - textStartCol;
+    if (availableWidth <= 0)
         return;
+
+    auto const mask = _masked ? std::optional<std::string_view> { "*" } : std::nullopt;
+    auto const metrics = measureColumns(_buffer, _cursor, mask);
+    _hScrollOffset = scrollToShowCursor(_hScrollOffset, metrics, availableWidth);
+
+    renderSingleLineText(canvas,
+                         SingleLineView { .text = _buffer,
+                                          .textStartCol = textStartCol,
+                                          .scrollOffset = _hScrollOffset,
+                                          .mask = mask,
+                                          .selection = selectionRange(*this),
+                                          .textStyle = styles.text,
+                                          .selectionStyle = styles.selection,
+                                          .decorator = _textDecorator });
+
+    auto const cursorDisplayCol = std::min(width - 1, textStartCol + (metrics.cursorCol - _hScrollOffset));
+    auto const textEndCol = textStartCol + (metrics.totalCols - _hScrollOffset);
+    if (!_masked && !_ghostText.empty() && _cursor >= _buffer.size() && textEndCol < width
+        && textEndCol >= textStartCol)
+    {
+        auto ghostCol = textEndCol;
+        renderGhostText(canvas, 0, ghostCol, styles.ghost);
     }
 
-    // ====================================================================
-    // Multiline mode
-    // ====================================================================
+    renderScrollIndicators(canvas,
+                           ScrollIndicators { .textStartCol = textStartCol,
+                                              .scrollOffset = _hScrollOffset,
+                                              .totalCols = metrics.totalCols,
+                                              .availableWidth = availableWidth,
+                                              .cursorCol = cursorDisplayCol,
+                                              .style = styles.ghost });
+
+    canvas.setCursor(0, cursorDisplayCol);
+}
+
+void InputField::renderMultiline(Canvas& canvas, RenderStyles const& styles)
+{
     auto const totalLines = lineCount();
-
-    // Auto-scroll: ensure cursorLine is visible
     auto const curLine = cursorLine();
-    if (curLine < _scrollOffset)
-        _scrollOffset = curLine;
-    else if (curLine >= _scrollOffset + height)
-        _scrollOffset = curLine - height + 1;
-    _scrollOffset = std::clamp(_scrollOffset, 0, std::max(0, totalLines - 1));
+    _scrollOffset = scrollToShowLine(_scrollOffset, curLine, canvas.height(), totalLines);
 
-    // Get selection bounds once
-    auto const hasSel = hasSelection();
-    auto const selStart = selectionStart();
-    auto const selEnd = selectionEnd();
+    // Graphemes before the first visible line, so decorator positions stay buffer-global.
+    auto graphemeBase = graphemeCount(std::string_view(_buffer).substr(0, lineStartOffset(_scrollOffset)));
 
-    int cursorRow = 0;
-    int cursorDisplayCol = 0;
+    // Without an explicit continuation prompt, continuation lines are padded with spaces
+    // matching the prompt's display width, so multiline text aligns with the first line's content.
+    auto const autoContinuation =
+        std::string(static_cast<std::size_t>(measureColumns(_prompt, 0, std::nullopt).totalCols), ' ');
+    auto const continuation = _continuationPrompt.empty() ? std::string_view(autoContinuation)
+                                                          : std::string_view(_continuationPrompt);
 
-    // Compute global grapheme index for the first visible line (skip graphemes before scrollOffset)
-    std::size_t globalGraphemeBase = 0;
-    if (_scrollOffset > 0)
-    {
-        auto const prefixLen = lineStartOffset(_scrollOffset);
-        auto const prefix = std::string_view(_buffer.data(), prefixLen);
-        auto seg = unicode::utf8_grapheme_segmenter(prefix);
-        for ([[maybe_unused]] auto const& cluster: seg)
-            ++globalGraphemeBase;
-    }
-
-    // Compute auto-continuation string when no explicit continuation prompt is set.
-    // This pads continuation lines with spaces matching the prompt's display width,
-    // so multiline text aligns with the first line's content.
-    auto autoContinuation = std::string {};
-    if (_continuationPrompt.empty() && !_prompt.empty())
-    {
-        auto seg = unicode::utf8_grapheme_segmenter(_prompt);
-        int w = 0;
-        for (auto const& cluster: seg)
-            w += graphemeClusterWidth(cluster);
-        autoContinuation.assign(static_cast<std::size_t>(w), ' ');
-    }
-    auto const& effectiveContinuation = _continuationPrompt.empty() ? autoContinuation : _continuationPrompt;
-
-    auto const lastVisibleLine = std::min(totalLines, _scrollOffset + height);
+    auto const selection = selectionRange(*this);
+    auto cursorRow = 0;
+    auto cursorCol = 0;
+    auto const lastVisibleLine = std::min(totalLines, _scrollOffset + canvas.height());
     for (auto const lineIndex: std::views::iota(_scrollOffset, std::max(_scrollOffset, lastVisibleLine)))
     {
         auto const row = lineIndex - _scrollOffset;
-        auto const lineContent = lineAt(lineIndex);
+        auto const line = lineAt(lineIndex);
         auto const lineStartByte = lineStartOffset(lineIndex);
-        auto const lineEndByte = lineStartByte + lineContent.size();
+        auto const extent = renderMultilineRow(
+            canvas,
+            MultilineRow { .row = row,
+                           .prompt = lineIndex == 0 ? std::string_view(_prompt) : continuation,
+                           .line = line,
+                           .lineStartByte = lineStartByte,
+                           .graphemeBase = graphemeBase,
+                           .selection = selection,
+                           .background = _styles.background.value_or(Style {}),
+                           .textStyle = styles.text,
+                           .decorator = _textDecorator });
 
-        int col = 0;
-
-        // Fill background per cell (decorator or default)
-        for (auto const c: std::views::iota(0, std::max(0, width)))
-        {
-            Style cellStyle = _styles.background.value_or(Style {});
-            if (_textDecorator)
-            {
-                if (auto bg = _textDecorator->background(c))
-                    cellStyle.bg = *bg;
-            }
-            canvas.put(row, c, " ", cellStyle);
-        }
-
-        // Render prompt (first visible line) or continuation prompt with per-column decorator bg
-        {
-            auto const& promptStr = (lineIndex == 0) ? _prompt : effectiveContinuation;
-            if (!promptStr.empty())
-            {
-                auto promptSeg = unicode::utf8_grapheme_segmenter(promptStr);
-                auto pNext = promptSeg.begin();
-                while (pNext != promptSeg.end() && col < width)
-                {
-                    auto const pIt = pNext;
-                    ++pNext;
-                    char const* pStart = pIt._clusterStart;
-                    char const* pEnd = (pNext != promptSeg.end()) ? pNext._clusterStart
-                                                                  : (promptStr.data() + promptStr.size());
-                    Style pStyle = textStyle;
-                    if (_textDecorator)
-                    {
-                        if (auto bg = _textDecorator->background(col))
-                            pStyle.bg = *bg;
-                    }
-                    auto const pView = std::string_view(pStart, static_cast<std::size_t>(pEnd - pStart));
-                    col += canvas.putString(row, col, pView, pStyle);
-                }
-            }
-        }
-        auto const promptDisplayWidth = col; // Display columns consumed by prompt/continuation
-
-        // Determine selection range local to this line
-        auto const lineSelStart = (hasSel && selStart < lineEndByte && selEnd > lineStartByte)
-                                      ? std::max(selStart, lineStartByte) - lineStartByte
-                                      : lineContent.size();
-        auto const lineSelEnd = (hasSel && selStart < lineEndByte && selEnd > lineStartByte)
-                                    ? std::min(selEnd, lineEndByte) - lineStartByte
-                                    : lineContent.size();
-
-        // Render line content grapheme by grapheme
-        auto segmenter = unicode::utf8_grapheme_segmenter(lineContent);
-        std::size_t localByteOffset = 0;
-        std::size_t lineGraphemeCount = 0;
-
-        auto next = segmenter.begin();
-        while (next != segmenter.end() && col < width)
-        {
-            auto it = next;
-            ++next;
-            auto const clusterIndex = lineGraphemeCount;
-            ++lineGraphemeCount;
-
-            auto const& cluster = *it;
-            char const* clusterStart = it._clusterStart;
-            char const* clusterEnd =
-                (next != segmenter.end()) ? next._clusterStart : (lineContent.data() + lineContent.size());
-            localByteOffset = static_cast<std::size_t>(clusterStart - lineContent.data());
-            auto const globalByteOffset = lineStartByte + localByteOffset;
-
-            int const clusterWidth = graphemeClusterWidth(cluster);
-
-            Style style = textStyle;
-            if (_textDecorator)
-            {
-                // Both graphemeIndex and byteOffset are buffer-global.
-                auto const pos = TextPosition { .graphemeIndex = globalGraphemeBase + clusterIndex,
-                                                .byteOffset = globalByteOffset };
-                if (auto fg = _textDecorator->foreground(pos))
-                    style.fg = *fg;
-                if (auto ul = _textDecorator->underline(pos))
-                {
-                    style.underlineStyle = ul->style;
-                    style.underlineColor = ul->color;
-                }
-            }
-
-            // Selection highlighting
-            if (localByteOffset >= lineSelStart && localByteOffset < lineSelEnd)
-                style.inverse = true;
-
-            // Background from decorator
-            if (_textDecorator)
-            {
-                if (auto bg = _textDecorator->background(col))
-                    style.bg = *bg;
-            }
-
-            std::string_view const clusterView(clusterStart,
-                                               static_cast<std::size_t>(clusterEnd - clusterStart));
-            canvas.putString(row, col, clusterView, style);
-            col += clusterWidth;
-        }
-
-        // Advance global grapheme base: line graphemes + 1 for newline (except last line)
-        globalGraphemeBase += lineGraphemeCount;
-        if (lineIndex < totalLines - 1)
-            ++globalGraphemeBase; // Account for newline grapheme cluster
+        // Advance the global grapheme base: the line's graphemes, plus one for its newline.
+        auto const isLastLine = lineIndex == totalLines - 1;
+        graphemeBase += extent.graphemes + (isLastLine ? 0 : 1);
 
         // Ghost text on last line only, when cursor is at end of buffer
-        if (lineIndex == totalLines - 1 && !_ghostText.empty() && _cursor >= _buffer.size())
-            renderGhostText(canvas, row, col, ghostStyle);
+        if (isLastLine && !_ghostText.empty() && _cursor >= _buffer.size())
+        {
+            auto ghostCol = extent.endCol;
+            renderGhostText(canvas, row, ghostCol, styles.ghost);
+        }
 
-        // Track cursor position for this line
         if (lineIndex == curLine)
         {
             cursorRow = row;
-            auto const cursorInLine = _cursor - lineStartByte;
-            auto curCol = promptDisplayWidth;
-            auto seg = unicode::utf8_grapheme_segmenter(lineContent);
-            auto curIt = seg.begin();
-            while (curIt != seg.end())
-            {
-                auto const localOffset = static_cast<std::size_t>(curIt._clusterStart - lineContent.data());
-                if (localOffset >= cursorInLine)
-                    break;
-                curCol += graphemeClusterWidth(*curIt);
-                ++curIt;
-            }
-            cursorDisplayCol = curCol;
+            cursorCol =
+                extent.promptWidth + measureColumns(line, _cursor - lineStartByte, std::nullopt).cursorCol;
         }
     }
 
-    canvas.setCursor(cursorRow, cursorDisplayCol);
+    canvas.setCursor(cursorRow, cursorCol);
 }
 
 EventResult InputField::onEvent(InputEvent const& event)
