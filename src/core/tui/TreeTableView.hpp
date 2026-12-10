@@ -8,8 +8,8 @@
 /// "current node" and lets the user move a cursor, descend into a child, ascend to the
 /// parent, and re-sort — the classic ncdu / file-manager interaction, made reusable.
 /// It owns no domain data: everything it shows and every action it takes is delegated
-/// to an injected @ref TreeTableModel. A disk-usage browser, a process tree, a JSON
-/// explorer, etc. all reuse this component by implementing the model.
+/// to an injected @ref core::tui::TreeTableModel "TreeTableModel". A disk-usage browser, a process tree, a
+/// JSON explorer, etc. all reuse this component by implementing the model.
 
 #include <core/Clock.hpp>
 #include <core/Defines.hpp>
@@ -137,8 +137,9 @@ class CORE_TUI_CORE_API TreeTableView: public Component
     /// Moves the cursor by @p delta rows, clamped to the row range.
     void moveCursor(int delta);
 
-    /// Moves the cursor to the first / last row.
+    /// Moves the cursor to the first row.
     void moveToTop();
+    /// Moves the cursor to the last row.
     void moveToBottom();
 
     /// Scrolls by a page (viewport height) in @p direction (-1 up, +1 down).

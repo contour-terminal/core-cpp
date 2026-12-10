@@ -47,19 +47,32 @@ class MessageBuilder
     std::string _buffer;
 
   public:
+    /// Starts an empty message.
+    /// @param cat The category the message is written through.
+    /// @param loc Where the message is logged from.
     explicit MessageBuilder(Category const& cat, SourceLocation loc = SourceLocation::current());
 
+    /// @return The category the message is written through.
     [[nodiscard]] Category const& getCategory() const noexcept { return _category; }
+    /// @return Where the message was logged from.
     [[nodiscard]] SourceLocation const& location() const noexcept { return _location; }
 
+    /// @return The text appended so far, unformatted.
     [[nodiscard]] std::string const& text() const noexcept { return _buffer; }
 
+    /// Appends text verbatim.
+    /// @param msg The text to append.
+    /// @return This builder, for chaining.
     MessageBuilder& append(std::string_view msg)
     {
         _buffer += msg;
         return *this;
     }
 
+    /// Appends text formatted with std::format syntax.
+    /// @param fmt The format string.
+    /// @param args The values to format.
+    /// @return This builder, for chaining.
     template <typename... Ts>
     MessageBuilder& append(std::string_view fmt, Ts const&... args)
     {
@@ -67,12 +80,19 @@ class MessageBuilder
         return *this;
     }
 
+    /// Appends text verbatim; the call form of append().
+    /// @param msg The text to append.
+    /// @return This builder, for chaining.
     MessageBuilder& operator()(std::string const& msg)
     {
         _buffer += msg;
         return *this;
     }
 
+    /// Appends formatted text; the call form of append().
+    /// @param fmt The format string.
+    /// @param args The values to format.
+    /// @return This builder, for chaining.
     template <typename... Ts>
     MessageBuilder& operator()(std::string_view fmt, Ts const&... args)
     {
@@ -80,6 +100,8 @@ class MessageBuilder
         return *this;
     }
 
+    /// @return The line as the sink receives it: the category's formatter applied, or else the text
+    ///         ending in a newline (empty when nothing was appended).
     [[nodiscard]] std::string message() const;
 
     ~MessageBuilder();
@@ -92,52 +114,89 @@ class MessageBuilder
 class Category
 {
   public:
+    /// Turns a message into the line its sink writes.
     using Formatter = std::function<std::string(MessageBuilder const&)>;
+    /// Whether a category writes its messages.
     enum class State : std::uint8_t
     {
+        /// Messages are written.
         Enabled,
+        /// Messages are dropped.
         Disabled
     };
+    /// Whether a category is listed to the user, such as in a help text of available categories.
     enum class Visibility : std::uint8_t
     {
+        /// Listed.
         Public,
+        /// Not listed.
         Hidden
     };
 
+    /// Creates a category and registers it under its name, with the sink and formatter installed now.
+    /// @param name The unique name a filter selects it by, such as `net.http`; must outlive the category.
+    /// @param desc What the category logs; must outlive the category.
+    /// @param state Whether it starts enabled.
+    /// @param visibility Whether it is listed.
     Category(std::string_view name,
              std::string_view desc,
              State state = State::Disabled,
              Visibility visibility = Visibility::Public) noexcept;
     ~Category();
 
+    /// @return The name a filter selects this category by.
     [[nodiscard]] std::string_view name() const noexcept { return _name; }
+    /// @return What this category logs.
     [[nodiscard]] std::string_view description() const noexcept { return _description; }
 
+    /// @return Whether this category writes its messages.
     [[nodiscard]] bool isEnabled() const noexcept { return _state == State::Enabled; }
+    /// Enables or disables this category.
+    /// @param enabled Whether to write messages from now on.
     void enable(bool enabled = true) noexcept { _state = enabled ? State::Enabled : State::Disabled; }
+    /// Disables this category.
     void disable() noexcept { _state = State::Disabled; }
 
+    /// @return Whether this category is listed.
     [[nodiscard]] bool visible() const noexcept { return _visibility == Visibility::Public; }
+    /// Lists or hides this category.
+    /// @param visible Whether to list it.
     void setVisible(bool visible) { _visibility = visible ? Visibility::Public : Visibility::Hidden; }
 
+    /// @return Whether this category writes its messages, so `if (cat)` guards building a costly message.
     operator bool() const noexcept { return isEnabled(); }
 
+    /// @return The formatter this category's messages are rendered with.
     [[nodiscard]] Formatter const& getFormatter() const { return _formatter; }
+    /// Replaces this category's formatter.
+    /// @param formatter The new formatter.
     void setFormatter(Formatter formatter) { _formatter = std::move(formatter); }
 
+    /// Redirects this category to another sink.
+    /// @param s The sink to write to; must outlive the category or be replaced first.
     void setSink(Sink& s) { _sink = s; }
+    /// @return The sink this category writes to.
     [[nodiscard]] Sink& sink() const noexcept { return _sink.get(); }
 
+    /// Starts a message, written when the returned builder is destroyed.
+    /// @param location Where the message is logged from.
+    /// @return The message's builder.
     [[nodiscard]] MessageBuilder build(SourceLocation location = SourceLocation::current()) const
     {
         return MessageBuilder(*this, location);
     }
 
+    /// Starts a message; the call form of build().
+    /// @param location Where the message is logged from.
+    /// @return The message's builder.
     [[nodiscard]] MessageBuilder operator()(SourceLocation location = SourceLocation::current()) const
     {
         return MessageBuilder(*this, location);
     }
 
+    /// Renders a message as `[category:file:line]: text` and a newline.
+    /// @param message The message to render.
+    /// @return The rendered line.
     static std::string defaultFormatter(MessageBuilder const& message);
 
   private:
@@ -155,17 +214,31 @@ class Category
 class CORE_LOG_API Sink
 {
   public:
+    /// Writes one rendered line to the destination.
     using Writer = std::function<void(std::string_view const&)>;
 
+    /// Creates a sink writing through a callback.
+    /// @param enabled Whether the sink writes what it is given.
+    /// @param writer Receives each rendered line.
     Sink(bool enabled, Writer writer);
+    /// Creates a sink writing to a stream it does not own, flushing after each line.
+    /// @param enabled Whether the sink writes what it is given.
+    /// @param output The stream; must outlive the sink.
     Sink(bool enabled, std::ostream& output);
+    /// Creates a sink writing to a stream it shares ownership of, flushing after each line.
+    /// @param enabled Whether the sink writes what it is given.
+    /// @param f The stream.
     Sink(bool enabled, std::shared_ptr<std::ostream> f);
 
+    /// Replaces where this sink writes.
+    /// @param writer Receives each rendered line from now on.
     void setWriter(Writer writer);
 
     /// Writes given built message to this sink.
     void write(MessageBuilder const& message);
 
+    /// Enables or disables this sink.
+    /// @param enabled Whether to write what it is given from now on.
     void setEnabled(bool enabled) { _enabled = enabled; }
 
     /// @return Whether this sink writes what it is given.
@@ -384,6 +457,7 @@ inline void Sink::setWriter(Writer writer)
 /// object, so a copy per translation unit is a copy of a pointer.
 [[maybe_unused]] static Category& errorLog = errorCategory();
 
+/// Starts a message in the `error` category; `errorLog()("...")` reads like a call to a logger.
 #define errorLog() (::core::log::errorLog())
 
 } // namespace core::log

@@ -13,7 +13,9 @@ struct Point
     int x = 0; ///< Column (0-based)
     int y = 0; ///< Row (0-based)
 
+    /// Componentwise equality.
     constexpr bool operator==(Point const&) const noexcept = default;
+    /// Orders memberwise: by x, then by y.
     constexpr auto operator<=>(Point const&) const noexcept = default;
 
     /// Offset this point by the given delta.
@@ -26,9 +28,10 @@ struct Point
 /// A 2D size with width and height.
 struct Size
 {
-    int width = 0;
-    int height = 0;
+    int width = 0;  ///< Number of columns.
+    int height = 0; ///< Number of rows.
 
+    /// Componentwise equality.
     constexpr bool operator==(Size const&) const noexcept = default;
 
     /// Returns true if either dimension is zero or negative.
@@ -229,6 +232,7 @@ struct Rect
 
     // --- Comparison ---
 
+    /// Equal when both origin and size are.
     constexpr bool operator==(Rect const&) const noexcept = default;
 };
 

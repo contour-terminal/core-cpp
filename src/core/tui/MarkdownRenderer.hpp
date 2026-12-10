@@ -53,7 +53,7 @@ struct MarkdownTheme
     Style link;            ///< [link](url).
     Style listMarker;      ///< List bullet/number.
     Style blockquote;      ///< > quoted text.
-    Style thinkBlock;      ///< <think>...</think> content.
+    Style thinkBlock;      ///< `<think>...</think>` content.
     Style tableBorder;     ///< Box-drawing characters for table borders.
     Style tableHeader;     ///< Table header cell text.
     Style tableCell;       ///< Table data cell text.
@@ -64,7 +64,7 @@ struct MarkdownTheme
 /// Supports both batch rendering of complete markdown strings and streaming
 /// rendering for incremental token output (e.g. from an LLM). Handles headings,
 /// code blocks, inline code, bold, italic, links, lists, blockquotes, and
-/// <think>...</think> blocks.
+/// `<think>...</think>` blocks.
 class CORE_TUI_CORE_API MarkdownRenderer
 {
   public:

@@ -37,7 +37,7 @@ class SplitSocket final: public ISocket
     {
     }
 
-    /// **Every verb forwards the inner operation out by value, adding nothing.** A
+    /// **Every verb forwards the inner operation out by value, adding nothing**. A
     /// @c ResultAwaitable is neither copyable nor movable, so this is not a choice of style: the
     /// returned prvalue is constructed straight into the caller's frame, and the half's own arm and
     /// retire hooks point at the half. Which is exactly right — the slot being claimed is the

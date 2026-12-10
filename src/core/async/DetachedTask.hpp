@@ -43,9 +43,15 @@ namespace detail
 struct DetachedTask
 {
     DetachedTask() noexcept = default;
+    /// Copies the empty handle-less object; there is no frame to share.
     DetachedTask(DetachedTask const&) noexcept = default;
+    /// Moves the empty handle-less object.
     DetachedTask(DetachedTask&&) noexcept = default;
+    /// Copies the empty handle-less object.
+    /// @return This object.
     DetachedTask& operator=(DetachedTask const&) noexcept = default;
+    /// Moves the empty handle-less object.
+    /// @return This object.
     DetachedTask& operator=(DetachedTask&&) noexcept = default;
 
     /// Does nothing, and is defaulted out of line to make this type non-trivially destructible:
@@ -84,6 +90,7 @@ struct DetachedTask
         /// Frees the frame at the end: there is no owner to do it.
         [[nodiscard]] std::suspend_never final_suspend() const noexcept { return {}; }
 
+        /// Accepts the body's `co_return;`: a detached flow has no result to store.
         void return_void() const noexcept {}
 
         /// Ends the process: there is nowhere for an exception to go from here.
