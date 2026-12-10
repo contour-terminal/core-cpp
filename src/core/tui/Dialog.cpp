@@ -3,6 +3,7 @@
 
 #include <core/tui/Canvas.hpp>
 #include <core/tui/Theme.hpp>
+#include <core/tui/detail/Utf8.hpp>
 
 #include <algorithm>
 #include <utility>
@@ -367,11 +368,13 @@ auto InputDialog::processEvent(InputEvent const& event) -> DialogResult
 
             case KeyCode::Escape: return DialogResult::Cancelled;
 
+            // Each edit and move steps over a whole UTF-8 sequence, so the value stays UTF-8.
             case KeyCode::Backspace:
                 if (_cursor > 0)
                 {
-                    _value.erase(_cursor - 1, 1);
-                    --_cursor;
+                    auto const start = detail::prevUtf8(_value, _cursor);
+                    _value.erase(start, _cursor - start);
+                    _cursor = start;
                     return DialogResult::Changed;
                 }
                 break;
@@ -379,7 +382,7 @@ auto InputDialog::processEvent(InputEvent const& event) -> DialogResult
             case KeyCode::Delete:
                 if (_cursor < _value.size())
                 {
-                    _value.erase(_cursor, 1);
+                    _value.erase(_cursor, detail::nextUtf8(_value, _cursor) - _cursor);
                     return DialogResult::Changed;
                 }
                 break;
@@ -387,7 +390,7 @@ auto InputDialog::processEvent(InputEvent const& event) -> DialogResult
             case KeyCode::Left:
                 if (_cursor > 0)
                 {
-                    --_cursor;
+                    _cursor = detail::prevUtf8(_value, _cursor);
                     return DialogResult::Changed;
                 }
                 break;
@@ -395,7 +398,7 @@ auto InputDialog::processEvent(InputEvent const& event) -> DialogResult
             case KeyCode::Right:
                 if (_cursor < _value.size())
                 {
-                    ++_cursor;
+                    _cursor = detail::nextUtf8(_value, _cursor);
                     return DialogResult::Changed;
                 }
                 break;
@@ -405,33 +408,9 @@ auto InputDialog::processEvent(InputEvent const& event) -> DialogResult
             case KeyCode::End: _cursor = _value.size(); return DialogResult::Changed;
 
             default:
-                if (isTextProducingKey(key->key))
+                if (auto const typed = typedCodepoint(*key))
                 {
-                    // Insert character at cursor
-                    auto utf8 = std::string {};
-                    if (key->codepoint < 0x80)
-                    {
-                        utf8 += static_cast<char>(key->codepoint);
-                    }
-                    else if (key->codepoint < 0x800)
-                    {
-                        utf8 += static_cast<char>(0xC0 | (key->codepoint >> 6));
-                        utf8 += static_cast<char>(0x80 | (key->codepoint & 0x3F));
-                    }
-                    else if (key->codepoint < 0x10000)
-                    {
-                        utf8 += static_cast<char>(0xE0 | (key->codepoint >> 12));
-                        utf8 += static_cast<char>(0x80 | ((key->codepoint >> 6) & 0x3F));
-                        utf8 += static_cast<char>(0x80 | (key->codepoint & 0x3F));
-                    }
-                    else
-                    {
-                        utf8 += static_cast<char>(0xF0 | (key->codepoint >> 18));
-                        utf8 += static_cast<char>(0x80 | ((key->codepoint >> 12) & 0x3F));
-                        utf8 += static_cast<char>(0x80 | ((key->codepoint >> 6) & 0x3F));
-                        utf8 += static_cast<char>(0x80 | (key->codepoint & 0x3F));
-                    }
-
+                    auto const utf8 = detail::encodeUtf8(*typed);
                     _value.insert(_cursor, utf8);
                     _cursor += utf8.size();
                     return DialogResult::Changed;

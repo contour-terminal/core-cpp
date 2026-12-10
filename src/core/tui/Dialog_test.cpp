@@ -5,10 +5,15 @@
 #include <core/tui/Rect.hpp>
 #include <core/tui/TestHelpers.hpp>
 #include <core/tui/Theme.hpp>
+#include <core/tui/VtParser.hpp>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <catch2/generators/catch_generators_range.hpp>
 
+#include <format>
 #include <string>
+#include <string_view>
 
 using namespace core::tui;
 using core::tui::test::canvasToString;
@@ -157,4 +162,68 @@ TEST_CASE("Dialog.every_dialog_renders_on_a_terminal_narrower_than_its_border", 
 
     auto confirm = ConfirmDialog { confirmConfig() };
     CHECK_NOTHROW(confirm.render(screen.canvas()));
+}
+
+namespace
+{
+
+/// Feeds terminal input through a VtParser into an InputDialog, as a running application would.
+void type(InputDialog& dialog, std::string_view input)
+{
+    auto parser = VtParser {};
+    for (auto const& event: parser.feed(input))
+        (void) dialog.processEvent(event);
+}
+
+} // namespace
+
+TEST_CASE("Dialog.InputDialog_backspace_removes_a_whole_character", "[tui][dialog]")
+{
+    // U+1F600 is four bytes. Backspace erased one byte at a time, leaving "\xF0\x9F\x98": not UTF-8.
+    auto dialog = InputDialog { inputConfig() };
+    type(dialog, "\xF0\x9F\x98\x80");
+    REQUIRE(dialog.value() == "\xF0\x9F\x98\x80");
+
+    type(dialog, "\x7F");
+    CHECK(dialog.value().empty());
+}
+
+TEST_CASE("Dialog.InputDialog_moves_and_deletes_by_character", "[tui][dialog]")
+{
+    auto dialog = InputDialog { inputConfig() };
+    type(dialog, std::string { "a\xF0\x9F\x98\x80\xC3\xA9" } + 'b'); // a, U+1F600, U+00E9, b
+
+    type(dialog, "\033[D\033[D\033[D"); // Left x3: before U+1F600
+    type(dialog, "\033[3~");            // Delete: U+1F600 entirely
+    CHECK(dialog.value() == std::string { "a\xC3\xA9" } + 'b');
+
+    type(dialog, "\033[C\x7F"); // Right past U+00E9, Backspace: U+00E9 entirely
+    CHECK(dialog.value() == "ab");
+}
+
+TEST_CASE("Dialog.InputDialog_keypad_digit_without_NumLock_types_nothing", "[tui][dialog]")
+{
+    // With NumLock off the Kitty protocol reports keypad 0 to 9 and the decimal key (57399 to
+    // 57409) with no text, so the KeyEvent's code point is 0. InputDialog inserted it anyway: a NUL
+    // byte in the value (core-cpp#136).
+    auto const functionalCode = GENERATE(Catch::Generators::range(57399, 57410));
+    CAPTURE(functionalCode);
+    auto dialog = InputDialog { inputConfig() };
+    type(dialog, std::format("\033[{}u", functionalCode));
+    CHECK(dialog.value().empty());
+}
+
+TEST_CASE("Dialog.InputDialog_keypad_digit_with_NumLock_types_the_digit", "[tui][dialog]")
+{
+    auto dialog = InputDialog { inputConfig() };
+    type(dialog, "\033[57399;129u"); // Kp0, modifiers 1 + NumLock (128)
+    CHECK(dialog.value() == "0");
+}
+
+TEST_CASE("Dialog.InputDialog_types_no_letter_for_a_shortcut", "[tui][dialog]")
+{
+    auto dialog = InputDialog { inputConfig() };
+    type(dialog, "\x01"); // Ctrl+A, a shortcut: not the letter a
+    type(dialog, "b");
+    CHECK(dialog.value() == "b");
 }

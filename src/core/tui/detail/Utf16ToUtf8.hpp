@@ -11,8 +11,9 @@
 /// two three-byte sequences (CESU-8), which is not UTF-8 and which the parser then decoded back to
 /// two lone surrogates (core-cpp#20). Pairing needs the high surrogate kept until the low one comes.
 ///
-/// Platform-neutral on purpose, although only the Windows arm feeds it: the pairing is arithmetic,
-/// and a test of it should run wherever the suite does.
+/// Platform-neutral: the Windows terminal input feeds it, and so does `VtParser`'s decoding of
+/// Win32-input-mode sequences inside a bracketed paste, on every platform; the pairing is
+/// arithmetic, and a test of it runs wherever the suite does.
 
 #include <cstdint>
 #include <string>
@@ -23,8 +24,8 @@ namespace core::tui::detail
 /// Converts a stream of UTF-16 code units to UTF-8, pairing surrogates across calls.
 ///
 /// A surrogate that cannot be paired -- a low one with no high one before it, or a high one
-/// followed by anything but a low one -- becomes U+FFFD, the replacement character, so the output
-/// is always valid UTF-8.
+/// followed by anything but a low one -- becomes U+FFFD, the replacement character, so what it
+/// writes is always valid UTF-8.
 class Utf16ToUtf8
 {
   public:
@@ -60,6 +61,16 @@ class Utf16ToUtf8
             _pendingHigh = unit;
         else
             appendCodepoint(output, unit);
+    }
+
+    /// Ends the stream: a high surrogate still held, whose low half will never come, becomes U+FFFD.
+    /// @param output The string to append to.
+    void finish(std::string& output)
+    {
+        if (_pendingHigh == 0)
+            return;
+        _pendingHigh = 0;
+        appendCodepoint(output, Replacement);
     }
 
     /// @return Whether a high surrogate is held, waiting for its low half.

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <core/tui/VtParser.hpp>
 
+#include <core/tui/detail/Utf16ToUtf8.hpp>
+
 #include <algorithm>
 #include <array>
 #include <charconv>
@@ -347,6 +349,13 @@ namespace
         }
     }
 
+    /// @brief Tells whether a protocol parameter is a printable character (see isPrintable()).
+    /// @param value The parameter, which nothing but the protocol bounds.
+    constexpr auto isPrintableCodepoint(int value) -> bool
+    {
+        return value > 0 && isPrintable(keyCodeFromCodepoint(static_cast<char32_t>(value)));
+    }
+
     /// @brief Resolves the text codepoint for a numpad key based on modifier state.
     ///
     /// Operators always produce text. Digits/decimal produce text only when NumLock is active.
@@ -360,7 +369,7 @@ namespace
             return 0;
         if (!isNumpadOperator(key) && !hasModifier(mods, Modifier::NumLock))
             return 0;
-        return (unicodeHint >= 32) ? static_cast<char32_t>(unicodeHint) : ncp;
+        return isPrintableCodepoint(unicodeHint) ? static_cast<char32_t>(unicodeHint) : ncp;
     }
 
     /// @brief Removes Win32 input mode sequences (CSI Vk;Sc;Uc;Kd;Cs;Rc _) from a paste buffer,
@@ -368,12 +377,18 @@ namespace
     ///
     /// Windows Terminal may emit Win32 input mode sequences for newlines and other keys
     /// inside bracketed paste regions when both modes are active simultaneously.
+    ///
+    /// Each sequence's Uc is one UTF-16 code unit, so a character past the BMP takes two sequences.
+    /// The units are converted to UTF-8 with surrogates paired (core-cpp#137); a surrogate that
+    /// cannot be paired -- including a high one followed by literal text or by the end of the
+    /// paste -- and a Uc that is no code unit at all become U+FFFD, as detail::Utf16ToUtf8 does.
     /// @param buf The raw paste buffer content.
     /// @return Cleaned string with Win32 sequences replaced by their actual characters.
     auto sanitizeWin32PasteSequences(std::string_view buf) -> std::string
     {
         auto result = std::string {};
         result.reserve(buf.size());
+        auto utf16 = detail::Utf16ToUtf8 {};
 
         std::size_t i = 0;
         while (i < buf.size())
@@ -404,9 +419,11 @@ namespace
                         // Key-down with a character: emit the actual character.
                         // CR (13) → '\n' for proper line separation.
                         if (unicodeChar == '\r')
-                            result += '\n';
+                            utf16.append(result, u'\n');
+                        else if (unicodeChar <= 0xFFFF)
+                            utf16.append(result, static_cast<char16_t>(unicodeChar));
                         else
-                            result += static_cast<char>(unicodeChar);
+                            utf16.append(result, static_cast<char16_t>(detail::Utf16ToUtf8::Replacement));
                     }
                     // Key-up events (keyDown==0) and modifier-only keys (unicodeChar==0)
                     // are silently dropped.
@@ -418,10 +435,12 @@ namespace
                 // Not a Win32 input mode sequence — fall through to copy the ESC literally
             }
 
+            utf16.finish(result);
             result += buf[i];
             ++i;
         }
 
+        utf16.finish(result);
         return result;
     }
 
@@ -561,13 +580,26 @@ namespace
         return keyCodeAt(range->firstKey, keycode - range->first);
     }
 
-    /// @brief Tells whether a CSI u key code is a printable character: in the BMP, not a control,
-    /// and outside the Private Use Area, where Kitty's functional keys live.
+    /// @brief The first and last code of the BMP Private Use Area (U+E000..U+F8FF), which the
+    /// Kitty keyboard protocol reserves in its key field for functional keys: a code there is a key
+    /// or unassigned, never text.
+    constexpr auto FirstKittyFunctionalKeyCode = 57344;
+    constexpr auto LastKittyFunctionalKeyCode = 63743;
+
+    /// @brief Tells whether a CSI u key code is a printable character: any printable code point in
+    /// any plane, except the BMP Private Use Area, which is Kitty's functional keys'.
+    ///
+    /// The protocol cannot report a key that types a BMP private-use character by its key code; only
+    /// its "report associated text" field (flag 16, which this parser neither requests nor reads)
+    /// could carry it. Without "report all keys as escape codes" (flag 8) such a key's text arrives
+    /// as UTF-8, and pasted text arrives in a bracketed paste, where it is text like any other.
     /// @param keycode The key code (the first subparameter of the key field).
     /// @return Whether @p keycode is text to emit as its codepoint.
     constexpr auto isKittyText(int keycode) -> bool
     {
-        return keycode >= 32 && keycode < 0x10000 && (keycode < 57344 || keycode > 63743);
+        auto const isFunctional =
+            keycode >= FirstKittyFunctionalKeyCode && keycode <= LastKittyFunctionalKeyCode;
+        return !isFunctional && isPrintableCodepoint(keycode);
     }
 
     /// @brief Decodes a CSI u key (Kitty keyboard protocol): key[:shifted[:base]] ; modifiers u.
@@ -584,7 +616,7 @@ namespace
         // from modifiers -- matching legacy terminal behavior where Shift+3 just sends '#' with no
         // modifier info.
         auto effectiveCodepoint = keyInfo.key;
-        if (keyInfo.shiftedKey > 0 && hasModifier(modifier, Modifier::Shift))
+        if (isPrintableCodepoint(keyInfo.shiftedKey) && hasModifier(modifier, Modifier::Shift))
         {
             effectiveCodepoint = keyInfo.shiftedKey;
             modifier &= ~Modifier::Shift;
@@ -614,8 +646,9 @@ namespace
     constexpr auto win32KeyCodepoint(int vkCode, int unicodeChar, int controlKeyState)
         -> std::optional<char32_t>
     {
-        auto const reported =
-            unicodeChar >= 32 ? std::optional { static_cast<char32_t>(unicodeChar) } : std::nullopt;
+        auto const reported = isPrintableCodepoint(unicodeChar)
+                                  ? std::optional { static_cast<char32_t>(unicodeChar) }
+                                  : std::nullopt;
         if (vkCode == vk::Space)
             return U' ';
         if (vkCode >= 'A' && vkCode <= 'Z')
@@ -1008,6 +1041,9 @@ void VtParser::decodePasteStartOrKey(char finalByte, std::vector<InputEvent>& ev
         return;
     }
     _pasteBuf.clear();
+    // A Win32 high surrogate held from a key typed before the paste is dropped: the paste is input of
+    // its own, so that half must not pair with a low half typed after it (core-cpp#142).
+    _pendingHighSurrogate = char16_t { 0 };
     _state = State::PasteBody;
 }
 

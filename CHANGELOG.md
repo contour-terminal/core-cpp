@@ -11,6 +11,10 @@ workflow refuses one without a section here.
 
 ### Breaking
 
+- **`core::tui::KeyCode`'s special keys have new values** ([#69](https://github.com/contour-terminal/core-cpp/issues/69)):
+  the non-printable keys start at `0x110000` instead of `0x10000`, and the Kitty keys at `0x120000` instead of
+  `0x20000`; the names and their order within each range are unchanged. Code that names the enumerators needs no
+  change. Code that stored a `KeyCode` as a number, or compared one with a literal, re-derives it from the names.
 - **`IDescriptor` has two new pure virtuals, `writeSecret(core::SecretBytes, std::uint64_t)` and
   `appendSecret(core::SecretBytes)`** ([#107](https://github.com/contour-terminal/core-cpp/issues/107)). Migration:
   an implementation outside core-cpp, a test double or decorator included, overrides both (a decorator forwards
@@ -131,6 +135,9 @@ workflow refuses one without a section here.
 
 ### Fixed
 
+- **A Win32 high surrogate typed before a bracketed paste no longer pairs with a low one typed after it**
+  ([#142](https://github.com/contour-terminal/core-cpp/issues/142)): `VtParser` dropped a lone half when another Win32
+  key came, but held it across a paste, so the two halves made a character nobody typed. A paste's start now drops it.
 - **A sanitized build instruments the dependencies it fetches** ([#38](https://github.com/contour-terminal/core-cpp/issues/38)):
   under `CORE_CPP_SANITIZERS`, every library CPM builds from source (Catch2, libunicode, Tracy) gets the same
   sanitizer flags as core-cpp's own code. MSVC refused to link the `cl-debug-asan` tests against uninstrumented ones
@@ -154,6 +161,17 @@ workflow refuses one without a section here.
   xterm and most terminals send `ESC [ Z` for Shift+Tab when the Kitty keyboard protocol is not in effect, and it
   produced no event; it now yields `KeyEvent { Tab, Shift }`, the event the Kitty form yields, plus any modifier its
   parameter carries.
+- **A typed character reaches `InputField` whatever its code point** ([#69](https://github.com/contour-terminal/core-cpp/issues/69)).
+  `KeyCode` numbered its special keys inside the code point space (Enter at U+10000, Kitty's keys from U+20000), so
+  `isPrintable()` rejected every character past the BMP (emoji, CJK Extension B) and the Private Use Area (Nerd
+  Font and powerline glyphs), and `InputField` and `InputDialog` dropped them; worse, a typed U+10000 to U+10003
+  *was* Enter, Tab, Backspace and Delete. The special keys now lie past U+10FFFF, so `keyCodeFromCodepoint()` never
+  yields one, and `isPrintable()` accepts every scalar value that is not a control, a surrogate or a noncharacter.
+  In the Kitty keyboard protocol a key code in U+E000..U+F8FF is still a functional key or nothing, as the protocol
+  reserves that range; a code past the BMP is now text, and a shifted key or a Win32-input-mode character that is no
+  printable character is ignored rather than read as a key, a numpad key's included. `InputDialog` now moves and
+  deletes by character rather than by byte, so deleting a multi-byte character no longer leaves part of it behind.
+  The enumerators' **values** change (see **Breaking**).
 - **A focus change survives a blur handler that destroys the new focus**
   ([#70](https://github.com/contour-terminal/core-cpp/issues/70)). `Screen::setFocus()` ran the old focus's
   `onBlur()`, then told the new one it gained the focus, on freed memory when the blur had destroyed it (a field
@@ -189,6 +207,19 @@ workflow refuses one without a section here.
   defining `stb_image` itself. The row now finds an installed stb through `find_package(Stb)`, the find module
   vcpkg's stb port ships (a packager without one puts their own on `CMAKE_MODULE_PATH`), and builds `stb_image`
   over its `Stb_INCLUDE_DIR`; without one it is fetched as before. `core-cpp.system-stb` holds it.
+- **`InputDialog` no longer types a NUL byte for a keypad digit with NumLock off**
+  ([#136](https://github.com/contour-terminal/core-cpp/issues/136)). In the Kitty keyboard protocol a keypad digit
+  or the decimal key with NumLock off arrives with no text (`CSI 57399 u` for keypad 0), and `InputDialog` asked
+  only whether the key *can* type text, so it inserted the event's code point 0 into the value. The new
+  `typedCodepoint(KeyEvent)` answers whether this press types a character and which, and `InputDialog` and
+  `InputField` both ask it. Nor does it type a shortcut's letter any more (Ctrl+A typed `a`): `typedCodepoint()` refuses a press with Ctrl or Alt held, as `InputField` already did.
+- **A non-ASCII character pasted in Win32 input mode arrives as UTF-8**
+  ([#137](https://github.com/contour-terminal/core-cpp/issues/137)). With bracketed paste and Win32 input mode both
+  on, Windows Terminal can put `CSI Vk;Sc;Uc;Kd;Cs;Rc _` key sequences inside a paste, and `VtParser` replaced each
+  key-down with the low byte of its UTF-16 unit: `é` became the lone byte 0xE9, which is not UTF-8, `€` became
+  0xAC, and a character past the BMP two garbled bytes. Each unit is now converted to UTF-8 with its surrogates
+  paired, by `detail::Utf16ToUtf8`; a surrogate with no partner, and a reported value that is no UTF-16 unit,
+  become U+FFFD, so what the Win32 sequences decode to is always valid UTF-8 (literal paste bytes are copied as they are).
 
 ### Performance
 

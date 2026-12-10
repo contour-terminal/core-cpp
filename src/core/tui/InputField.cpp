@@ -5,6 +5,7 @@
 #include <core/tui/EditAction.hpp>
 #include <core/tui/Theme.hpp>
 #include <core/tui/Unicode.hpp>
+#include <core/tui/detail/Utf8.hpp>
 
 #include <libunicode/ucd.h>
 #include <libunicode/utf8_grapheme_segmenter.h>
@@ -23,58 +24,9 @@ namespace core::tui
 
 namespace
 {
-    /// @brief Encodes a Unicode codepoint as UTF-8.
-    /// @param cp The codepoint to encode.
-    /// @return UTF-8 encoded string.
-    auto encodeUtf8(char32_t cp) -> std::string
-    {
-        auto result = std::string {};
-        if (cp < 0x80)
-        {
-            result += static_cast<char>(cp);
-        }
-        else if (cp < 0x800)
-        {
-            result += static_cast<char>(0xC0 | (cp >> 6));
-            result += static_cast<char>(0x80 | (cp & 0x3F));
-        }
-        else if (cp < 0x10000)
-        {
-            result += static_cast<char>(0xE0 | (cp >> 12));
-            result += static_cast<char>(0x80 | ((cp >> 6) & 0x3F));
-            result += static_cast<char>(0x80 | (cp & 0x3F));
-        }
-        else if (cp < 0x110000)
-        {
-            result += static_cast<char>(0xF0 | (cp >> 18));
-            result += static_cast<char>(0x80 | ((cp >> 12) & 0x3F));
-            result += static_cast<char>(0x80 | ((cp >> 6) & 0x3F));
-            result += static_cast<char>(0x80 | (cp & 0x3F));
-        }
-        return result;
-    }
-
-    /// @brief Advances past one UTF-8 codepoint.
-    auto nextUtf8(std::string_view s, std::size_t pos) -> std::size_t
-    {
-        if (pos >= s.size())
-            return pos;
-        ++pos;
-        while (pos < s.size() && (static_cast<unsigned char>(s[pos]) & 0xC0) == 0x80)
-            ++pos;
-        return pos;
-    }
-
-    /// @brief Moves back one UTF-8 codepoint.
-    auto prevUtf8(std::string_view s, std::size_t pos) -> std::size_t
-    {
-        if (pos == 0)
-            return 0;
-        --pos;
-        while (pos > 0 && (static_cast<unsigned char>(s[pos]) & 0xC0) == 0x80)
-            --pos;
-        return pos;
-    }
+    using detail::encodeUtf8;
+    using detail::nextUtf8;
+    using detail::prevUtf8;
 
     /// @brief Decodes the UTF-8 codepoint that starts at the given byte offset.
     /// @param s UTF-8 encoded text.
@@ -1244,7 +1196,7 @@ auto InputField::handleKey(KeyEvent const& key) -> InputFieldAction
     // ========================================================================
     // Printable characters
     // ========================================================================
-    if (key.codepoint != 0 && !ctrl && !alt && isTextProducingKey(key.key))
+    if (auto const character = typedCodepoint(key))
     {
         // Save undo state before any changes
         saveUndoState();
@@ -1256,7 +1208,7 @@ auto InputField::handleKey(KeyEvent const& key) -> InputFieldAction
             deleteSelection();
         }
 
-        auto cp = key.codepoint;
+        auto cp = *character;
         // Handle Shift and CapsLock modifiers for letter capitalization
         // Kitty keyboard protocol sends lowercase codepoint + modifier flags
         // CapsLock XOR Shift: either one (but not both) should uppercase letters
