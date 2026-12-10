@@ -85,7 +85,8 @@ workflow refuses one without a section here.
   `Screen::flushInline`, `VtParser::dispatchCsi`, `MarkdownRenderer::renderInline` and `renderTableCompact`,
   `CompletionPopup::render`, `MarkdownTable::stripInlineMarkdown` and `QuestionComponent::processInput` went from 53
   to 110 down to 10 or below, behaviour unchanged and pinned by characterization tests. `src/core/tui/.clang-tidy`'s
-  threshold drops from 210 to 130, the largest of the nine syntax-highlighter lexers still over 50.
+  threshold drops from 210 to 140, the largest of the nine syntax-highlighter lexers still over 50 (127) with room
+  for LLVM releases to measure it differently.
 
 ### Fixed
 

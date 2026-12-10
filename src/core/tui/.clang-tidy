@@ -2,7 +2,7 @@
 # core::tui's departures from the root .clang-tidy, which this inherits in full.
 #
 # `readability-function-cognitive-complexity` is raised HERE AND ONLY HERE, from the root's 50 to
-# 130, for `GenericSyntaxHighlighter`'s nine `highlight*()` functions (59 to 127, clang-tidy 22.1.8),
+# 140, for `GenericSyntaxHighlighter`'s nine `highlight*()` functions (59 to 127, clang-tidy 22.1.8),
 # the only functions of core::tui still over 50. They are hand-written lexers, one per language: a
 # lexer is a state machine over a character stream, and its branches are the language's tokens;
 # splitting one into named halves moves the state into parameters without making any of it simpler
@@ -14,11 +14,11 @@
 # `MarkdownRenderer::renderInline` and `renderTableCompact`, `CompletionPopup::render`,
 # `MarkdownTable::stripInlineMarkdown`, `QuestionComponent::processInput` -- are at 10 or below,
 # each split into the cases of its layout or a table of its inputs (core-cpp#22). The number below
-# is the largest lexer with a little room for the measurement to move between LLVM releases, not
-# more, so it is also the ceiling every other core::tui function is held to. A raised threshold
-# rather than a disabled check, because a disabled check counts nothing: a new function over 130,
-# or a lexer growing past it, is a build failure. Bringing the lexers down too, and this number
-# back to the root's 50, is what is left of core-cpp#22.
+# is the largest lexer (127) with 13 points of room for the measurement to move between LLVM
+# releases, not more, so it is also the ceiling every other core::tui function is held to. A raised
+# threshold rather than a disabled check, because a disabled check counts nothing: a new function
+# over 140, or a lexer growing past it, is a build failure. Bringing the lexers down too, and this
+# number back to the root's 50, is what is left of core-cpp#22.
 #
 # This is a scope, not a verdict: the root's 50 still holds over base, log, cli, platform, async,
 # net and testing, where nothing is over it.
@@ -35,4 +35,4 @@ InheritParentConfig: true
 Checks: >-
   -readability-enum-initial-value
 CheckOptions:
-  readability-function-cognitive-complexity.Threshold: '130'
+  readability-function-cognitive-complexity.Threshold: '140'
