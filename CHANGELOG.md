@@ -24,6 +24,11 @@ workflow refuses one without a section here.
 
 ### Added
 
+- **Every sanitizer a build runs proves it is live** ([#146](https://github.com/contour-terminal/core-cpp/issues/146)):
+  `core-cpp.sanitizer-canary.<sanitizer>` does one thing each of AddressSanitizer, UndefinedBehaviorSanitizer and
+  ThreadSanitizer must stop, for each of them `CORE_CPP_SANITIZERS` names, and passes only on that sanitizer's
+  report. The CI legs also check that each canary they exist for is registered, so a sanitizer leg whose flag
+  went missing now fails instead of passing while checking nothing.
 - **`ListenOptions::queueDepth` asks for an accept queue that deep on every platform**
   ([#74](https://github.com/contour-terminal/core-cpp/issues/74)): `ListenOptions { .queueDepth = 4096 }` passes
   `4096` to `::listen` on POSIX, where the kernel lowers it to `somaxconn`, and `SOMAXCONN_HINT(4096)` (`-4096`)
@@ -135,6 +140,10 @@ workflow refuses one without a section here.
 
 ### Fixed
 
+- **A Win32 high surrogate no longer pairs across other user input** ([#144](https://github.com/contour-terminal/core-cpp/issues/144)):
+  a key of any encoding (ASCII, UTF-8, Alt, SS3, legacy CSI, Kitty CSI u), a mouse report or a focus change between
+  the two halves now drops the held one, as a paste and another Win32 key already did; a terminal reply between them
+  does not, so it never loses a character the user typed.
 - **A Win32 high surrogate typed before a bracketed paste no longer pairs with a low one typed after it**
   ([#142](https://github.com/contour-terminal/core-cpp/issues/142)): `VtParser` dropped a lone half when another Win32
   key came, but held it across a paste, so the two halves made a character nobody typed. A paste's start now drops it.
