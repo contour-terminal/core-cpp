@@ -124,7 +124,8 @@ TEST_CASE("listenArgumentForDepth bounds a depth to what each platform gives", "
     CHECK(listenArgumentForDepth(IntMax, ListenBacklogDialect::Posix) == IntMax);
 }
 
-TEST_CASE("ListenOptions passes the backlog as it is unless a queue depth is set", "[net][listen-backlog]")
+TEST_CASE("ListenOptions passes the backlog as it is unless it is the default or a queue depth is set",
+          "[net][listen-backlog]")
 {
     for (auto const dialect: { ListenBacklogDialect::Posix, ListenBacklogDialect::Windows })
     {
@@ -135,6 +136,11 @@ TEST_CASE("ListenOptions passes the backlog as it is unless a queue depth is set
         // Any other backlog reaches `::listen` exactly as before: a backlog of 1, and fastcached's
         // hand-spelled SOMAXCONN_HINT(4096).
         CHECK(listenArgumentOf(ListenOptions { .backlog = 1 }, dialect) == 1);
+        // Only the default itself: its neighbours pass as they are.
+        CHECK(listenArgumentOf(ListenOptions { .backlog = core::net::DefaultListenBacklog - 1 }, dialect)
+              == 127);
+        CHECK(listenArgumentOf(ListenOptions { .backlog = core::net::DefaultListenBacklog + 1 }, dialect)
+              == 129);
         CHECK(listenArgumentOf(ListenOptions { .backlog = -4096 }, dialect) == -4096);
 
         // Set, it decides, and the backlog is ignored.
@@ -146,6 +152,11 @@ TEST_CASE("ListenOptions passes the backlog as it is unless a queue depth is set
     // SOMAXCONN_HINT(200) -- and POSIX the same one.
     CHECK(listenArgumentOf(ListenOptions {}, ListenBacklogDialect::Windows) == -200);
     CHECK(listenArgumentOf(ListenOptions {}, ListenBacklogDialect::Posix) == 128);
+    // A backlog set to the default cannot be told from one left at it: the depth too, deeper, never
+    // shallower.
+    CHECK(listenArgumentOf(ListenOptions { .backlog = core::net::DefaultListenBacklog },
+                           ListenBacklogDialect::Windows)
+          == -200);
 }
 
 TEST_CASE("The depth a listener asks for is the limit the kernel records", "[net][listen-backlog][loopback]")

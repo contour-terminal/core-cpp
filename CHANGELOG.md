@@ -25,9 +25,9 @@ workflow refuses one without a section here.
   `4096` to `::listen` on POSIX, where the kernel lowers it to `somaxconn`, and `SOMAXCONN_HINT(4096)` (`-4096`)
   on Windows, which clamps it to [200, 65535]. fastcached measured a plain backlog of 128 overflowing under a
   300-connect loopback burst on Windows, and `SOMAXCONN` still overflowing, where the hint held 600 at once. A
-  depth of zero or less asks for the platform's lowest (1 on POSIX, 200 on Windows). Unset, the default,
-  `backlog` is passed as it is, so nothing changes for a caller that does not set it, fastcached's hand-spelled
-  `-4096` included. The spelling is data -- `ListenBacklogSpellings` (`<core/net/ListenBacklog.hpp>`), one row
+  depth of zero or less asks for the platform's lowest (1 on POSIX, 200 on Windows). Unset, a set `backlog`
+  is passed as it is, fastcached's hand-spelled `-4096` included; one left at its default is read as that depth
+  ([#139](https://github.com/contour-terminal/core-cpp/issues/139), under Changed). The spelling is data -- `ListenBacklogSpellings` (`<core/net/ListenBacklog.hpp>`), one row
   per `ListenBacklogDialect` -- and `listenArgumentForDepth(depth, dialect)` and `listenArgumentOf(options,
   dialect)` are the pure mappings, tested for every dialect on every host. `listenUnix()` still passes its
   backlog as it is: nothing documents `SOMAXCONN_HINT` for Windows' AF_UNIX.
@@ -114,8 +114,9 @@ workflow refuses one without a section here.
 
 - **A listener that asks for no depth gets a deep accept queue on Windows too** ([#139](https://github.com/contour-terminal/core-cpp/issues/139)):
   a `ListenOptions::backlog` left at its default, `DefaultListenBacklog` (128), with no `queueDepth`, is read as that
-  depth and spelled per platform -- the plain 128 on POSIX as before, Windows' lowest hint, `SOMAXCONN_HINT(200)`, there,
-  instead of the plain 128 a 300-connect burst overflowed (#74). Any other backlog is still passed as it is;
+  depth and spelled per platform: the plain 128 on POSIX as before, and on Windows its lowest hint,
+  `SOMAXCONN_HINT(200)`, instead of the plain 128 a 300-connect burst overflowed (#74). The positional
+  `listen(loop, host, port)` gets it too. Any other backlog is still passed as it is;
   one set to exactly 128 is read as the depth too, deeper on Windows, never shallower. `listenUnix` is unchanged.
 - **`ITcpSocket::listen(depth)` spells its depth per platform**, as `ListenOptions::queueDepth` does
   ([#74](https://github.com/contour-terminal/core-cpp/issues/74)): on Windows it now asks with `SOMAXCONN_HINT`, so

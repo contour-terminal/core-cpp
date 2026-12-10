@@ -32,6 +32,10 @@
 namespace core::net
 {
 
+/// @c ListenOptions::backlog's default. Left at it, with no @c ListenOptions::queueDepth, it is read as a
+/// depth and spelled per platform (core-cpp#139); see @c listenArgumentOf.
+inline constexpr int DefaultListenBacklog = 128;
+
 /// What one `listen` asks for.
 ///
 /// **A named descriptor rather than positional parameters**, for the reason @c DialOptions gives:
@@ -39,10 +43,6 @@ namespace core::net
 /// `port` and `backlog` gets a listener on a port it did not choose with no diagnostic at all.
 /// It is also the shape the design spec's rename map asks for, in place of each platform
 /// listener's own `Bind`.
-/// @c ListenOptions::backlog's default. Left at it, with no @c ListenOptions::queueDepth, it is read as a
-/// depth and spelled per platform (core-cpp#139); see @c listenArgumentOf.
-inline constexpr int DefaultListenBacklog = 128;
-
 struct ListenOptions
 {
     /// The bind address: "127.0.0.1", "0.0.0.0", "::". Empty means the wildcard address.
