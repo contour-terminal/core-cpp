@@ -80,8 +80,8 @@ CORE_TUI_CORE_API void constrainColumnWidths(std::vector<int>& widths, int maxTa
 
 /// @brief Strips inline markdown formatting markers from text.
 ///
-/// Removes bold (**/**), italic (*), bold (__), inline code (`), and link
-/// syntax ([text](url) -> text). Returns the text as it would appear when rendered.
+/// Removes bold (`**` and `__`), italic (`*`), inline code (backticks), and link
+/// syntax (`[text](url)` becomes `text`). Returns the text as it would appear when rendered.
 /// @param text The raw markdown text.
 /// @return The text with inline formatting markers removed.
 [[nodiscard]] CORE_TUI_CORE_API auto stripInlineMarkdown(std::string_view text) -> std::string;

@@ -679,6 +679,26 @@ TEST_CASE("CompletionPopup.render_golden_narrowDropsTheDescription")
              "size 14x4");
 }
 
+TEST_CASE("CompletionPopup.render_golden_narrowDescriptionNeedsSixColumns")
+{
+    // Both rows are too narrow for text and description; the text keeps its full width. "abcdefg"
+    // leaves 5 columns, too few for any of the description; "abcdef" leaves 6, enough for an ellipsis.
+    CompletionPopup popup;
+    popup.show({ matchedItem("abcdefg", "0123456789", {}), matchedItem("abcdef", "0123456789", {}) });
+
+    CHECK(renderFrame(popup, 14, 4)
+          == "┌────────────┐\n"
+             "│abcdefg     │\n"
+             "│abcdef     …│\n"
+             "└────────────┘\n"
+             "--\n"
+             "bbbbbbbbbbbbbb\n"
+             "bssssssssssssb\n"
+             "biiiiiiiiiiidb\n"
+             "bbbbbbbbbbbbbb\n"
+             "size 14x4");
+}
+
 TEST_CASE("CompletionPopup.render_golden_detailPanel")
 {
     CompletionPopup popup;

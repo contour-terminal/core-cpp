@@ -28,6 +28,7 @@ fastcached's) `src/Pace/Core` at `9a165df2` (the SHA-256 engines and `CpuFeature
 | `<core/Profiling.hpp>` | the `CORE_ZONE_*`, `CORE_FRAME_MARK*`, `CORE_THREAD_NAME` and `CORE_PLOT` macros; see [Profiling](../design/profiling.md) |
 | `<core/Random.hpp>` | `core::IRandom` and `core::systemRandom()`: the operating system's random source (`getentropy()` on POSIX and Emscripten, `BCryptGenRandom()` on Windows) behind an interface a test can replace; a hard failure ends the process |
 | `<core/Ranges.hpp>` | `core::findOrNull()` and `findIfOrNull()`, which answer a pointer; `core::ranges::Iota` and `FoldLeft`, the standard facility where the library has it and a fallback where it does not |
+| `<core/SecretBytes.hpp>` | `core::SecretBytes`, a move-only copy of a secret in a buffer it owns and wipes with `secureZero()` before freeing; see [Constant time](#constant-time) below |
 | `<core/Sha256.hpp>` | `core::Sha256`, SHA-256 incremental (`update()`, `finish()`) and one-shot (`hash()`), on the CPU's SHA-256 instructions where it has them; `core::hmacSha256()`; the engines (`core::Sha256Engine`, `selectSha256Engine()`, `activeSha256Engine()`, `Sha256::withEngine()`); see [SHA-256 and HMAC](#sha-256-and-hmac) below |
 | `<core/Times.hpp>` | `core::times()`, a counted range to iterate or to pipe a callable into |
 | `<core/UserInfo.hpp>` | the calling user's password-database entry (`getpwuid_r()` on POSIX and under Emscripten); none on Windows or under WASI |
@@ -161,6 +162,15 @@ barrier, so the stores survive even when the buffer is never read again.
   through it, and OpenSSL's comparison is written per architecture, in assembly where it has one, so
   it does not depend on a compiler honouring a barrier; moving it here would trade that guarantee for
   nothing. These are for code that links no TLS: a key cache, a MAC over a file.
+- **A copy that must outlive its caller is a `SecretBytes`.** `core::SecretBytes` copies a secret
+  once into a heap buffer it owns and wipes it with `secureZero()` before the buffer is freed: when
+  it is destroyed, and when a move assignment replaces it. It is move-only, and a move hands the one
+  buffer over, so a coroutine or an offloaded job that takes it by value wipes it wherever it ends.
+  `core::fs::IDescriptor::writeSecret()` and `appendSecret()` take one
+  ([#107](https://github.com/contour-terminal/core-cpp/issues/107)). Its constructor takes the wipe
+  as a function pointer, `secureZero` by default and never null, so a test can watch it. The buffer
+  is neither `mlock`ed nor kept out of core dumps: wiping shortens the time the secret is in memory,
+  nothing more.
 
 ## Paths and UTF-8
 

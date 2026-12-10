@@ -10,6 +10,7 @@
 // A directory stream opens the directory again (`.`, beneath its handle), so its position is its
 // own, and reads it a batch per offload through posix/DirectoryRead.hpp; an entry whose type the
 // system does not report is stat'ed without following, in the same job.
+#include <core/SecretBytes.hpp>
 #include <core/async/IExecutor.hpp>
 #include <core/async/Offload.hpp>
 #include <core/async/Task.hpp>
@@ -333,46 +334,22 @@ namespace
 
         async::Task<FsResult<std::size_t>> write(std::vector<std::byte> bytes, std::uint64_t offset) override
         {
-            return submit([handle = handle(), flags = flags(), bytes = std::move(bytes), offset]()
-                              -> FsResult<std::size_t> {
-                return checkRights(flags, Operation::Write).and_then([&]() -> FsResult<std::size_t> {
-                    if (offset > OffsetMax || bytes.size() > OffsetMax - offset)
-                        return refuse(FsErrorCode::FileTooLarge);
-                    auto written = std::size_t { 0 };
-                    while (written < bytes.size())
-                    {
-                        auto const count = detail::retryOnInterrupt([&] {
-                            return ::pwrite(handle->get(),
-                                            bytes.data() + written,
-                                            bytes.size() - written,
-                                            static_cast<off_t>(offset + written));
-                        });
-                        if (count < 0)
-                        {
-                            if (written > 0)
-                                break;
-                            return detail::errnoError("pwrite");
-                        }
-                        if (count == 0)
-                            break;
-                        written += static_cast<std::size_t>(count);
-                    }
-                    return written;
-                });
-            });
+            return writeOwned(std::move(bytes), offset);
         }
 
         async::Task<FsResult<std::size_t>> append(std::vector<std::byte> bytes) override
         {
-            return submit([handle = handle(),
-                           appendHandle = _appendHandle,
-                           appendLock = _appendLock,
-                           flags = flags(),
-                           bytes = std::move(bytes)]() {
-                return checkRights(flags, Operation::Append).and_then([&] {
-                    return detail::appendBytes(handle->get(), appendHandle.get(), *appendLock, bytes);
-                });
-            });
+            return appendOwned(std::move(bytes));
+        }
+
+        async::Task<FsResult<std::size_t>> writeSecret(SecretBytes bytes, std::uint64_t offset) override
+        {
+            return writeOwned(std::move(bytes), offset);
+        }
+
+        async::Task<FsResult<std::size_t>> appendSecret(SecretBytes bytes) override
+        {
+            return appendOwned(std::move(bytes));
         }
 
         async::Task<FsResult<void>> advise(std::uint64_t offset, std::uint64_t length, Advice advice) override
@@ -884,6 +861,57 @@ namespace
         }
 
       private:
+        /// @c write, over bytes the job owns: a `std::vector`, or a @c SecretBytes that wipes them
+        /// when the job goes.
+        template <typename Bytes>
+        [[nodiscard]] async::Task<FsResult<std::size_t>> writeOwned(Bytes bytes, std::uint64_t offset) const
+        {
+            return submit([handle = handle(), flags = flags(), held = std::move(bytes), offset]() mutable
+                              -> FsResult<std::size_t> {
+                auto const owned = std::move(held); // dropped, and a secret wiped, when the write returns
+                return checkRights(flags, Operation::Write).and_then([&]() -> FsResult<std::size_t> {
+                    if (offset > OffsetMax || owned.size() > OffsetMax - offset)
+                        return refuse(FsErrorCode::FileTooLarge);
+                    auto written = std::size_t { 0 };
+                    while (written < owned.size())
+                    {
+                        auto const count = detail::retryOnInterrupt([&] {
+                            return ::pwrite(handle->get(),
+                                            owned.data() + written,
+                                            owned.size() - written,
+                                            static_cast<off_t>(offset + written));
+                        });
+                        if (count < 0)
+                        {
+                            if (written > 0)
+                                break;
+                            return detail::errnoError("pwrite");
+                        }
+                        if (count == 0)
+                            break;
+                        written += static_cast<std::size_t>(count);
+                    }
+                    return written;
+                });
+            });
+        }
+
+        /// @c append, over bytes the job owns, as @c writeOwned.
+        template <typename Bytes>
+        [[nodiscard]] async::Task<FsResult<std::size_t>> appendOwned(Bytes bytes) const
+        {
+            return submit([handle = handle(),
+                           appendHandle = _appendHandle,
+                           appendLock = _appendLock,
+                           flags = flags(),
+                           held = std::move(bytes)]() mutable {
+                auto const owned = std::move(held); // dropped, and a secret wiped, when the write returns
+                return checkRights(flags, Operation::Append).and_then([&] {
+                    return detail::appendBytes(handle->get(), appendHandle.get(), *appendLock, owned);
+                });
+            });
+        }
+
         SharedHandle _appendHandle; ///< The second handle `append` writes through, where one is needed.
         /// Held by an append that finds the end itself; shared with the jobs, which may outlive the
         /// descriptor.

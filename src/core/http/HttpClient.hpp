@@ -64,6 +64,7 @@ struct Origin
     /// @return @c port, or the scheme's default when it is none.
     [[nodiscard]] std::uint16_t effectivePort() const noexcept { return port.value_or(defaultPort(scheme)); }
 
+    /// Memberwise ordering, so an origin can key the connection pool.
     auto operator<=>(Origin const&) const = default;
 };
 

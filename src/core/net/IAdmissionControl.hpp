@@ -38,8 +38,13 @@ class AdmissionLease
     AdmissionLease(AdmissionLease const&) = delete;
     AdmissionLease& operator=(AdmissionLease const&) = delete;
 
+    /// Takes over @p other's slot, leaving it holding nothing.
+    /// @param other The lease to take.
     AdmissionLease(AdmissionLease&& other) noexcept: _policy(std::exchange(other._policy, nullptr)) {}
 
+    /// Gives back the slot held so far and takes over @p other's, leaving it holding nothing.
+    /// @param other The lease to take.
+    /// @return This lease.
     AdmissionLease& operator=(AdmissionLease&& other) noexcept
     {
         if (this != &other)

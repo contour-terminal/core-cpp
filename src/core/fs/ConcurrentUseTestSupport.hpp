@@ -60,11 +60,11 @@ inline constexpr auto OperationBudget = std::chrono::seconds { 60 };
 template <typename T>
 struct Completion
 {
-    std::mutex lock;
-    std::condition_variable settled;
-    std::optional<T> value;     ///< The task's result; under @c lock.
-    std::exception_ptr failure; ///< What it threw; under @c lock.
-    bool isSettled = false;     ///< Whether either is set; under @c lock.
+    std::mutex lock;                 ///< Guards @c value and @c failure.
+    std::condition_variable settled; ///< Signalled once @c value or @c failure is set.
+    std::optional<T> value;          ///< The task's result; under @c lock.
+    std::exception_ptr failure;      ///< What it threw; under @c lock.
+    bool isSettled = false;          ///< Whether either is set; under @c lock.
 };
 
 /// Awaits @p task and hands its result or exception to @p completion. Detached, so its frame frees
@@ -132,8 +132,8 @@ template <typename T>
 }
 
 /// How many threads call the shared descriptors at once, and how many rounds each makes.
-inline constexpr std::size_t ConcurrentThreads = 8;
-inline constexpr std::size_t ConcurrentRounds = 24;
+inline constexpr std::size_t ConcurrentThreads = 8; ///< Threads calling at once.
+inline constexpr std::size_t ConcurrentRounds = 24; ///< Rounds each thread makes.
 
 /// The bytes each thread owns in `slots`, written and read back at the thread's own offset.
 inline constexpr std::size_t SlotBytes = 16;

@@ -172,33 +172,53 @@ class CORE_TUI_CORE_API VtParser
     /// @brief A decoder of one kind of CSI sequence, held in _paramBuf, that ends in @p finalByte.
     ///
     /// A decoder that finds the sequence is not the kind it decodes hands it to decodeLegacyKey().
+    /// @param finalByte The sequence's final byte.
+    /// @param events Receives the decoded events.
     using CsiDecoder = void (VtParser::*)(char finalByte, std::vector<InputEvent>& events);
 
     /// @brief Decodes a focus report (DECSET 1004): CSI I (focus-in) or CSI O (focus-out).
+    /// @param finalByte The sequence's final byte, I or O.
+    /// @param events Receives the decoded event.
     void decodeFocusReport(char finalByte, std::vector<InputEvent>& events);
 
     /// @brief Decodes an SGR mouse report (DEC 1006): CSI < button ; x ; y [; uiHandled] M or m.
+    /// @param finalByte The sequence's final byte, M (press) or m (release).
+    /// @param events Receives the decoded event, if any.
     void decodeSgrMouse(char finalByte, std::vector<InputEvent>& events);
 
     /// @brief Decodes a cursor position report: CSI row ; column R.
+    /// @param finalByte The sequence's final byte, R.
+    /// @param events Receives the decoded event.
     void decodeCursorPositionReport(char finalByte, std::vector<InputEvent>& events);
 
     /// @brief Opens a bracketed paste on CSI 200 ~, and decodes every other CSI n ~ as a key.
+    /// @param finalByte The sequence's final byte, ~.
+    /// @param events Receives the decoded event, if any.
     void decodePasteStartOrKey(char finalByte, std::vector<InputEvent>& events);
 
     /// @brief Decodes a key of the Kitty keyboard protocol: CSI key[:shifted[:base]] ; modifiers u.
+    /// @param finalByte The sequence's final byte, u.
+    /// @param events Receives the decoded event, if any.
     void decodeKittyKey(char finalByte, std::vector<InputEvent>& events);
 
     /// @brief Decodes a cell size report: CSI 6 ; height ; width t.
+    /// @param finalByte The sequence's final byte, t.
+    /// @param events Receives the decoded event.
     void decodeCellSizeReport(char finalByte, std::vector<InputEvent>& events);
 
     /// @brief Decodes a color scheme report: CSI ? 997 ; mode n.
+    /// @param finalByte The sequence's final byte, n.
+    /// @param events Receives the decoded event.
     void decodeColorSchemeReport(char finalByte, std::vector<InputEvent>& events);
 
     /// @brief Decodes a DECRQM response: CSI ? mode ; status $ y.
+    /// @param finalByte The sequence's final byte, y.
+    /// @param events Receives the decoded event.
     void decodeDecModeReport(char finalByte, std::vector<InputEvent>& events);
 
     /// @brief Decodes a Win32-input-mode key: CSI Vk ; Sc ; Uc ; Kd ; Cs ; Rc _.
+    /// @param finalByte The sequence's final byte, _.
+    /// @param events Receives the decoded event, if any.
     void decodeWin32Key(char finalByte, std::vector<InputEvent>& events);
 
     /// @brief Pairs a Win32-input-mode key's UTF-16 surrogate with the half before it.
@@ -207,9 +227,13 @@ class CORE_TUI_CORE_API VtParser
     [[nodiscard]] auto pairWin32Surrogate(char16_t unit) -> std::optional<char32_t>;
 
     /// @brief Decodes a Primary Device Attributes (DA1) response: CSI ? p1 ; p2 ; ... c.
+    /// @param finalByte The sequence's final byte, c.
+    /// @param events Receives the decoded event.
     void decodeDeviceAttributes(char finalByte, std::vector<InputEvent>& events);
 
     /// @brief Decodes a cursor or function key (CSI A, CSI 1 ; 5 D, CSI 15 ~, CSI Z, ...).
+    /// @param finalByte The sequence's final byte.
+    /// @param events Receives the decoded event, if any.
     void decodeLegacyKey(char finalByte, std::vector<InputEvent>& events);
 
     /// @brief Emits a KeyEvent for a single Unicode codepoint.
