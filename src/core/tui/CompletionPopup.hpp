@@ -199,6 +199,13 @@ class CORE_TUI_CORE_API CompletionPopup: public Component
 
     /// @brief Returns the width of the detail panel based on content.
     [[nodiscard]] int detailPanelWidth() const;
+
+    /// @brief Draws the detail panel to the right of the menu, sharing its right border, when the
+    /// selected item has detail and the canvas has room for it; widens the rendered width by it.
+    /// @param canvas The canvas the menu was drawn on.
+    /// @param menuWidth The menu's width, border included.
+    /// @param menuHeight The menu's height, border included.
+    void renderDetailPanel(Canvas& canvas, int menuWidth, int menuHeight);
 };
 
 } // namespace core::tui
