@@ -219,3 +219,11 @@ TEST_CASE("Dialog.InputDialog_keypad_digit_with_NumLock_types_the_digit", "[tui]
     type(dialog, "\033[57399;129u"); // Kp0, modifiers 1 + NumLock (128)
     CHECK(dialog.value() == "0");
 }
+
+TEST_CASE("Dialog.InputDialog_types_no_letter_for_a_shortcut", "[tui][dialog]")
+{
+    auto dialog = InputDialog { inputConfig() };
+    type(dialog, "\x01"); // Ctrl+A, a shortcut: not the letter a
+    type(dialog, "b");
+    CHECK(dialog.value() == "b");
+}

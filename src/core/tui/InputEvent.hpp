@@ -27,13 +27,16 @@ struct KeyEvent
 ///
 /// A key types text when its key code is one that can (isTextProducingKey()) AND the event carries
 /// a code point: a keypad digit or the decimal key with NumLock off is a text-producing key that
-/// this time types nothing, and arrives with a code point of 0 (core-cpp#136). Every text field
-/// asks this one question, so none of them inserts a NUL for it.
+/// this time types nothing, and arrives with a code point of 0 (core-cpp#136). Nor does a press
+/// with Ctrl or Alt held, which is a shortcut, not text: Ctrl+A arrives as `'a'` with Ctrl. AltGr
+/// still types, its Ctrl and Alt already taken off by the decoder. Every text field asks this one
+/// question, so none of them inserts a NUL, or a shortcut's letter, for it.
 /// @param key The key event.
 /// @return The code point to insert, or std::nullopt when the event types no text.
 [[nodiscard]] constexpr auto typedCodepoint(KeyEvent const& key) noexcept -> std::optional<char32_t>
 {
-    if (key.codepoint == 0 || !isTextProducingKey(key.key))
+    if (key.codepoint == 0 || !isTextProducingKey(key.key) || hasModifier(key.modifiers, Modifier::Ctrl)
+        || hasModifier(key.modifiers, Modifier::Alt))
         return std::nullopt;
     return key.codepoint;
 }

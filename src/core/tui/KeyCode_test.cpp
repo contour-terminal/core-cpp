@@ -119,3 +119,16 @@ TEST_CASE("KeyEvent.typedCodepoint_is_nothing_for_a_key_that_carries_no_characte
     CHECK(typedCodepoint(KeyEvent { .key = KeyCode::Enter, .codepoint = U'\r' }) == std::nullopt);
     CHECK(typedCodepoint(KeyEvent { .key = KeyCode::Left }) == std::nullopt);
 }
+
+TEST_CASE("KeyEvent.typedCodepoint_is_nothing_for_a_shortcut", "[tui,keycode]")
+{
+    // Ctrl+A arrives as 'a' with Ctrl: a shortcut, not text. Alt alike. Shift still types.
+    auto const a = keyCodeFromCodepoint(U'a');
+    CHECK(typedCodepoint(KeyEvent { .key = a, .modifiers = Modifier::Ctrl, .codepoint = U'a' })
+          == std::nullopt);
+    CHECK(typedCodepoint(KeyEvent { .key = a, .modifiers = Modifier::Alt, .codepoint = U'a' })
+          == std::nullopt);
+    CHECK(typedCodepoint(
+              KeyEvent { .key = keyCodeFromCodepoint(U'A'), .modifiers = Modifier::Shift, .codepoint = U'A' })
+          == U'A');
+}

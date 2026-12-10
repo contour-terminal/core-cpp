@@ -1196,7 +1196,7 @@ auto InputField::handleKey(KeyEvent const& key) -> InputFieldAction
     // ========================================================================
     // Printable characters
     // ========================================================================
-    if (auto const character = typedCodepoint(key); character && !ctrl && !alt)
+    if (auto const character = typedCodepoint(key))
     {
         // Save undo state before any changes
         saveUndoState();

@@ -860,10 +860,19 @@ TEST_CASE("VtParser.Paste.win32_characters_past_ascii_arrive_as_utf8", "[tui,vtp
              "\xF0\x9F\x98\x80");
 }
 
+TEST_CASE("VtParser.Paste.literal_bytes_around_win32_sequences_are_kept_as_they_are", "[tui,vtparser]")
+{
+    // Literal UTF-8 in the paste is copied byte for byte, in order with what the sequences decode to:
+    // not passed through the UTF-16 converter as if each byte were a code unit.
+    CHECK(pasteText("\xC3\xA9\033[0;0;8364;1;0;1_\xC3\xA9") == "\xC3\xA9\xE2\x82\xAC\xC3\xA9");
+}
+
 TEST_CASE("VtParser.Paste.win32_unpaired_surrogate_becomes_the_replacement_character", "[tui,vtparser]")
 {
-    // As detail::Utf16ToUtf8 does everywhere: a surrogate with no partner is U+FFFD, so the paste
-    // is always valid UTF-8 and the user sees that a character was lost.
+    // As detail::Utf16ToUtf8 does: a surrogate with no partner is U+FFFD, so what the Win32
+    // sequences decode to is valid UTF-8 and the user sees that a character was lost. (Outside a
+    // paste, a key event's unpaired half is dropped instead, by pairWin32Surrogate: a key press
+    // should not type a replacement character.)
     auto constexpr Replacement = std::string_view { "\xEF\xBF\xBD" };
     // A low surrogate with no high one before it.
     CHECK(pasteText("\033[0;0;56832;1;0;1_x") == std::format("{}x", Replacement));
