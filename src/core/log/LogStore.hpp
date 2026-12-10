@@ -101,7 +101,7 @@ class MessageBuilder
     }
 
     /// @return The line as the sink receives it: the category's formatter applied, or else the text
-    ///         ending in a newline.
+    ///         ending in a newline (empty when nothing was appended).
     [[nodiscard]] std::string message() const;
 
     ~MessageBuilder();

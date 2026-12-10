@@ -27,7 +27,7 @@ enum class AccessScope : std::uint8_t
     /// other mode bit, an ACL entry granting another principal, a NULL DACL, an entry not understood.
     Shared,
     /// Only the current user may: on POSIX no group or other bit and no ACL beyond the mode; on
-    /// Windows every ALLOW entry names the user, LocalSystem or BUILTIN\\Administrators.
+    /// Windows every ALLOW entry names the user, LocalSystem or `BUILTIN\Administrators`.
     OwnerOnly,
     /// Another user owns it, and so may change who reaches it at any time.
     ForeignOwner,
@@ -48,7 +48,7 @@ struct AccessEntry
     {
         Owner,          ///< The current user (Windows `TokenUser`).
         System,         ///< LocalSystem, which can reach every object anyway.
-        Administrators, ///< BUILTIN\\Administrators, which can take ownership of every object anyway.
+        Administrators, ///< `BUILTIN\Administrators`, which can take ownership of every object anyway.
         Other,          ///< Anyone else: Everyone, Users, Authenticated Users, any group or account.
     };
     /// What it grants.
@@ -78,7 +78,7 @@ struct AccessFacts
     enum class Owner : std::uint8_t
     {
         CurrentUser, ///< The effective uid; Windows' `TokenUser`.
-        Other,       ///< Anyone else, BUILTIN\\Administrators included.
+        Other,       ///< Anyone else, `BUILTIN\Administrators` included.
     };
     /// What the access control list beyond the mode is.
     enum class AclState : std::uint8_t
@@ -100,7 +100,7 @@ struct AccessFacts
 ///
 /// `ForeignOwner` where another user owns it; else `Shared` where a group or other mode bit is set,
 /// the DACL is NULL, or an entry that is not a DENY is unknown or grants any right to a principal
-/// other than the user, LocalSystem or BUILTIN\\Administrators; else `OwnerOnly`.
+/// other than the user, LocalSystem or `BUILTIN\Administrators`; else `OwnerOnly`.
 /// @param facts What the handle told.
 /// @return The scope.
 [[nodiscard]] CORE_FS_API AccessScope classifyAccess(AccessFacts const& facts) noexcept;

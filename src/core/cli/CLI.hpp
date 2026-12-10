@@ -34,7 +34,8 @@ enum class Presence : uint8_t
 struct OptionName
 {
     char shortName {}; ///< The one-letter spelling (`-x`); NUL when the option has none.
-    /// The long spelling (`--name`), also the option's key in the @c FlagStore.
+    /// The long spelling (`--name`), also the last component of the option's dotted key in the
+    /// @c FlagStore (`app.command.name`).
     std::string_view longName {};
 
     /// @param shortSpelling The one-letter spelling.
@@ -277,8 +278,8 @@ struct CORE_CLI_API HelpDisplayStyle
     static ColorMap defaultColors();
 
     std::optional<ColorMap> colors = defaultColors(); ///< The colors to draw with; none for plain text.
-    /// Whether to make URLs in the help text clickable.
-    bool hyperlink = true;                          // whether or not to enable OSC 8 (Hyperlink).
+    /// Whether to make URLs in the help text clickable, as OSC 8 hyperlinks.
+    bool hyperlink = true;
     OptionStyle optionStyle = OptionStyle::Natural; ///< How options are spelled in the help text.
 };
 

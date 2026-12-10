@@ -55,7 +55,8 @@ class CORE_CLI_API App
     /// @param argc Argument count.
     /// @param argv Argument vector (argv[0] is the program name).
     /// @return The handler's exit code, or @c EXIT_FAILURE when the command line is malformed,
-    ///         selects no linked command, or the handler throws.
+    ///         selects no linked command, or the handler throws a `std::exception`; any other
+    ///         exception propagates.
     virtual int run(int argc, char const* argv[]);
 
     /// Parses @p argv into the parameter store WITHOUT dispatching to any command handler, populating
@@ -108,7 +109,7 @@ class CORE_CLI_API App
                                                                   bool showProcessId = false);
 
   protected:
-    /// Prints every log category, sorted by name, for a `list-debug-tags` verb.
+    /// Prints every visible log category, sorted by name, for a `list-debug-tags` verb.
     static void listDebugTags();
 
   private:

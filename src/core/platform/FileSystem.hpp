@@ -78,7 +78,9 @@ class CORE_PLATFORM_API FileSystem
     /// @param path The path to test.
     /// @return True if @p path is a runnable executable file, false otherwise.
     [[nodiscard]] virtual bool isExecutableFile(std::filesystem::path const& path) const = 0;
-    /// Resolves @p path to an absolute, normalized form whose existing prefix has its symlinks resolved.
+    /// Resolves @p path to a normalized form whose longest existing prefix is canonical, with that
+    /// prefix's symlinks resolved. The result is absolute when some prefix of @p path exists; when
+    /// none does, it is @p path merely normalized, so a relative @p path stays relative.
     /// @param path The path to resolve.
     /// @return The resolved path, or @p path unchanged if it cannot be resolved.
     [[nodiscard]] virtual std::filesystem::path weaklyCanonical(std::filesystem::path const& path) const = 0;
