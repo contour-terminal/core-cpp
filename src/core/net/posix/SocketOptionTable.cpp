@@ -6,7 +6,12 @@
 /// **The `#if`s below choose constants inside the data, never a branch in logic** (P13 ruling R11):
 /// Linux doubles a buffer size it is given and reports the doubled value, the BSDs and macOS do
 /// not, and macOS spells the keepalive idle time `TCP_KEEPALIVE` where the others say
-/// `TCP_KEEPIDLE`.
+/// `TCP_KEEPIDLE`. A system that lacks a keepalive option -- Mac OS X before 10.8 has no
+/// `TCP_KEEPINTVL` or `TCP_KEEPCNT` (core-cpp#96), and a system with neither `TCP_KEEPIDLE` nor
+/// `TCP_KEEPALIVE` has no idle time -- gets no row for it, which then reads as `Unsupported`, as any
+/// option the platform lacks does. On every platform CI builds, `TcpSocket_test`'s "one row per
+/// option and family" case still requires every row, so a header that stopped defining one of these
+/// would fail there rather than silently lose the row: do not loosen that test for such a system.
 
 #include <core/net/SocketOption.hpp>
 #include <core/net/detail/SocketErrors.hpp>
@@ -43,26 +48,30 @@ namespace
     /// `MCLBYTES / (MSIZE + MCLBYTES)`: 7456540 bytes at the default 8 MiB. A documented row value
     /// rather than a runtime query, and conservative: 4 MiB stays under the default with room, at
     /// the price of clamping below a limit an administrator raised.
-    constexpr std::uint64_t BufferMaximum = 4U * 1024U * 1024U;
+    constexpr std::uint64_t BufferMaximum = std::uint64_t { 4 } * 1024U * 1024U;
 #else
     constexpr auto BufferScale = OptionScale::Identity;
 
     /// FreeBSD and the other BSDs refuse above the same scaled `kern.ipc.maxsockbuf`, whose default
     /// is 2 MiB (1864135 bytes after scaling); 1 MiB stays under it, as macOS's row does.
-    constexpr std::uint64_t BufferMaximum = 1024U * 1024U;
+    constexpr std::uint64_t BufferMaximum = std::uint64_t { 1024 } * 1024U;
 #endif
 
     /// The keepalive limits Linux enforces (`MAX_TCP_KEEPIDLE`, `MAX_TCP_KEEPINTVL`,
     /// `MAX_TCP_KEEPCNT`), which the BSDs and macOS take too: one bound for every POSIX system.
-    constexpr std::uint64_t KeepAliveTimeMaximum = 32'767;
-    constexpr std::uint64_t KeepAliveCountMaximum = 127;
+#if defined(TCP_KEEPIDLE) || defined(TCP_KEEPALIVE) || defined(TCP_KEEPINTVL)
+    constexpr std::uint64_t KeepAliveTimeMaximum = 32'767; // the idle time's and the interval's rows
+#endif
+#ifdef TCP_KEEPCNT
+    constexpr std::uint64_t KeepAliveCountMaximum = 127; // only the count's rows use it
+#endif
 
     /// A hop limit is one octet on the wire.
     constexpr std::uint64_t HopLimitMaximum = 255;
 
 #ifdef TCP_KEEPIDLE
     constexpr int KeepAliveIdle = TCP_KEEPIDLE;
-#else
+#elifdef TCP_KEEPALIVE
     constexpr int KeepAliveIdle = TCP_KEEPALIVE; // macOS: the same option, under its older name
 #endif
 
@@ -73,16 +82,28 @@ namespace
         SocketOptionRow { SocketOption::SendBufferSize,    AddressFamily::Ipv4, SOL_SOCKET,   SO_SNDBUF,         BufferScale, BufferMaximum },
         SocketOptionRow { SocketOption::UnicastHopLimit,   AddressFamily::Ipv4, IPPROTO_IP,   IP_TTL,            OptionScale::Identity, HopLimitMaximum },
         SocketOptionRow { SocketOption::KeepAliveEnabled,  AddressFamily::Ipv4, SOL_SOCKET,   SO_KEEPALIVE,      OptionScale::Flag, 1 },
+#if defined(TCP_KEEPIDLE) || defined(TCP_KEEPALIVE)
         SocketOptionRow { SocketOption::KeepAliveIdleTime, AddressFamily::Ipv4, IPPROTO_TCP,  KeepAliveIdle,     OptionScale::Seconds, KeepAliveTimeMaximum },
+#endif
+#ifdef TCP_KEEPINTVL
         SocketOptionRow { SocketOption::KeepAliveInterval, AddressFamily::Ipv4, IPPROTO_TCP,  TCP_KEEPINTVL,     OptionScale::Seconds, KeepAliveTimeMaximum },
+#endif
+#ifdef TCP_KEEPCNT
         SocketOptionRow { SocketOption::KeepAliveCount,    AddressFamily::Ipv4, IPPROTO_TCP,  TCP_KEEPCNT,       OptionScale::Identity, KeepAliveCountMaximum },
+#endif
         SocketOptionRow { SocketOption::ReceiveBufferSize, AddressFamily::Ipv6, SOL_SOCKET,   SO_RCVBUF,         BufferScale, BufferMaximum },
         SocketOptionRow { SocketOption::SendBufferSize,    AddressFamily::Ipv6, SOL_SOCKET,   SO_SNDBUF,         BufferScale, BufferMaximum },
         SocketOptionRow { SocketOption::UnicastHopLimit,   AddressFamily::Ipv6, IPPROTO_IPV6, IPV6_UNICAST_HOPS, OptionScale::Identity, HopLimitMaximum },
         SocketOptionRow { SocketOption::KeepAliveEnabled,  AddressFamily::Ipv6, SOL_SOCKET,   SO_KEEPALIVE,      OptionScale::Flag, 1 },
+#if defined(TCP_KEEPIDLE) || defined(TCP_KEEPALIVE)
         SocketOptionRow { SocketOption::KeepAliveIdleTime, AddressFamily::Ipv6, IPPROTO_TCP,  KeepAliveIdle,     OptionScale::Seconds, KeepAliveTimeMaximum },
+#endif
+#ifdef TCP_KEEPINTVL
         SocketOptionRow { SocketOption::KeepAliveInterval, AddressFamily::Ipv6, IPPROTO_TCP,  TCP_KEEPINTVL,     OptionScale::Seconds, KeepAliveTimeMaximum },
+#endif
+#ifdef TCP_KEEPCNT
         SocketOptionRow { SocketOption::KeepAliveCount,    AddressFamily::Ipv6, IPPROTO_TCP,  TCP_KEEPCNT,       OptionScale::Identity, KeepAliveCountMaximum },
+#endif
         // clang-format on
     };
 

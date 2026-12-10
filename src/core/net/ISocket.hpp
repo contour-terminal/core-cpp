@@ -326,9 +326,11 @@ class CORE_NET_API ISocket
     /// another thread races @c close, and may arm a descriptor that has just been closed (and
     /// possibly reused).
     /// @param settings The probe intervals; @c KeepAliveSettings::count is ignored on Windows.
-    /// @return Nothing on success; @c NetErrorCode::BadHandle on a closed socket; otherwise the
-    ///         classified OS error of the option the platform refused (an AF_UNIX socket has none
-    ///         to give).
+    /// @return Nothing on success; @c NetErrorCode::BadHandle on a closed socket;
+    ///         @c NetErrorCode::Unsupported where the platform has no keepalive idle, interval or
+    ///         count option (Mac OS X before 10.8 has no interval or count), the socket left
+    ///         unarmed; otherwise the classified OS error of the option the platform refused (an
+    ///         AF_UNIX socket has none to give).
     [[nodiscard]] virtual std::expected<void, NetError> armKeepAlive(KeepAliveSettings const& settings);
 
     /// @return The remote peer's printable address ("127.0.0.1", "::1"), or "" if unknown (an

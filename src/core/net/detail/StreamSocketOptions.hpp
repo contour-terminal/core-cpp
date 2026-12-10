@@ -57,7 +57,9 @@ CORE_NET_API void applyStreamSocketOptions(platform::NativeHandle socket, KeepAl
 /// POSIX; one ioctl on Windows), so no caller can leave a socket flagged but on the system default.
 /// @param socket The connected socket.
 /// @param settings The intervals to apply; @c KeepAliveSettings::count is ignored on Windows.
-/// @return Nothing on success, or the classified OS error of the option that was refused.
+/// @return Nothing on success; @c NetErrorCode::Unsupported where the platform has no keepalive
+///         idle, interval or count option (Mac OS X before 10.8), the socket left unarmed; or the
+///         classified OS error of the option that was refused.
 [[nodiscard]] CORE_NET_API std::expected<void, NetError> armKeepAlive(platform::NativeHandle socket,
                                                                       KeepAliveSettings const& settings);
 

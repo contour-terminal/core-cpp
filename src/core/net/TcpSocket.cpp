@@ -6,6 +6,7 @@
 
 #include <core/net/EventLoop.hpp>
 #include <core/net/ITcpSocket.hpp>
+#include <core/net/ListenBacklog.hpp>
 #include <core/net/Sockets.hpp>
 #include <core/net/detail/DialPrimitives.hpp>
 #include <core/net/detail/SocketEndpoint.hpp>
@@ -108,8 +109,11 @@ namespace
                     return std::unexpected(std::move(bound.error()));
 
             auto const handle = _socket->handles().socket;
-            auto const clamped = static_cast<int>(std::min<std::uint32_t>(backlog, INT_MAX));
-            if (auto listening = detail::listenTcpHandle(handle, clamped); !listening.has_value())
+            // A depth, as the interface promises: spelled for the platform, so Windows is asked
+            // with SOMAXCONN_HINT rather than handed a plain number it may hold to about 200.
+            auto const depth = static_cast<int>(std::min<std::uint32_t>(backlog, INT_MAX));
+            auto const argument = listenArgumentForDepth(depth, detail::nativeListenBacklogDialect());
+            if (auto listening = detail::listenTcpHandle(handle, argument); !listening.has_value())
                 return std::unexpected(std::move(listening.error()));
 
             // Listening from here, so it can never connect: a failure to adopt it consumes it too,
