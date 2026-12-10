@@ -122,14 +122,14 @@ class CORE_TUI_CORE_API VtParser
     std::string _oscBuf;    ///< Buffer for an OSC reply's payload.
     int _utf8Remaining = 0; ///< Expected remaining UTF-8 continuation bytes.
 
-    /// A Win32-input-mode key's high surrogate, waiting for the key that carries its low half, or 0.
-    /// The console reports a character outside the BMP as two keys, one per UTF-16 unit, and they
-    /// may arrive in two reads (core-cpp#20).
     /// Drops a held Win32 high surrogate if @p appended holds user input (a key, the mouse, a paste, a
     /// focus change): the next low half then types nothing rather than pairing across it (core-cpp#144).
     /// @param appended The events the last byte (or timeout) produced.
     void dropSurrogateAfterUserInput(std::span<InputEvent const> appended) noexcept;
 
+    /// A Win32-input-mode key's high surrogate, waiting for the key that carries its low half, or 0.
+    /// The console reports a character outside the BMP as two keys, one per UTF-16 unit, and they
+    /// may arrive in two reads (core-cpp#20).
     char16_t _pendingHighSurrogate = 0;
 
     /// @brief Abandons a sequence whose buffer has grown past its cap.

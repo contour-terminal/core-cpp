@@ -911,8 +911,9 @@ if(WIN32 AND CORE_CPP_MSVC_DRIVER AND CMAKE_BUILD_TYPE STREQUAL "Debug")
 endif()
 
 # Each sanitizer a build runs is live (core-cpp#146): tests/SanitizerCanary.cpp does one thing per sanitizer
-# that it must stop, and the case passes only on that sanitizer's own report. Registered for every sanitizer
-# CORE_CPP_SANITIZERS names, and judged by the diagnostic, never by an exit code: the line the program prints
+# that it must stop, and the case passes only on that sanitizer's own report. Registered for each of
+# AddressSanitizer, UndefinedBehaviorSanitizer and ThreadSanitizer that CORE_CPP_SANITIZERS names (`leak` has
+# no row: LeakSanitizer reports at exit, after the line this program prints when nothing stopped it), and judged by the diagnostic, never by an exit code: the line the program prints
 # when the operation RETURNED is the failure. A leg that lost its flag goes red here instead of green
 # everywhere. One row per sanitizer: its name, the canary's mode, the report that must appear, and its options:
 # halt at the report, and EXIT rather than abort, since ctest scores a process a signal ended as failed whatever

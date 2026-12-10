@@ -791,6 +791,14 @@ jobs:
       - name: Build
         run: cmake --build --preset ${{ matrix.preset }}
 
+      # cl-debug-asan exists for MSVC's AddressSanitizer: its canary must be registered (core-cpp#146).
+      - name: Sanitizer canary is registered
+        if: matrix.preset == 'cl-debug-asan'
+        shell: bash
+        run: |
+          ctest --preset ${{ matrix.preset }} -N -R '^core-cpp\.sanitizer-canary\.address$' | grep -qx 'Total Tests: 1' \
+            || { echo "::error::the address canary is not registered: the preset lost CORE_CPP_SANITIZERS"; exit 1; }
+
       - name: Test
         run: ctest --preset ${{ matrix.preset }} -LE tree-level
 
@@ -828,8 +836,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { preset: clang-asan-ubsan }
-          - { preset: clang-tsan }
+          # canaries: the sanitizer canaries the preset must register (core-cpp#146). Its
+          # CORE_CPP_SANITIZERS both adds the flags and registers them, so a preset that lost it would
+          # register none and stay green; the step before Test refuses that.
+          - { preset: clang-asan-ubsan, canaries: "address undefined" }
+          - { preset: clang-tsan, canaries: "thread" }
     env:
       TSAN_OPTIONS: halt_on_error=1
       UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
@@ -890,6 +901,17 @@ jobs:
       # would skip; with the restriction lifted, CORE_TEST_REQUIRE_USERNS makes such a skip fail.
       - name: Allow unprivileged user namespaces
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      # Each sanitizer this leg exists for must have its canary registered, counted one name at a
+      # time (core-cpp#146): `ctest -N` exits 0 whatever it lists, --no-tests=error included, so the
+      # listing's own total is what is checked.
+      - name: Sanitizer canaries are registered
+        shell: bash
+        run: |
+          for sanitizer in ${{ matrix.canaries }}; do
+            ctest --preset ${{ matrix.preset }} -N -R "^core-cpp\.sanitizer-canary\.${sanitizer}\$" | grep -qx 'Total Tests: 1' \
+              || { echo "::error::the ${sanitizer} canary is not registered: the preset lost CORE_CPP_SANITIZERS"; exit 1; }
+          done
 
       # Not under TSan: its runtime keeps a thread of its own in a forked child, and the kernel
       # refuses a user namespace to a process with more than one thread (unshare: EINVAL).

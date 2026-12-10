@@ -691,7 +691,9 @@ namespace
     /// Whether @p event is input the user made -- a key, the mouse, a paste, a focus change -- after which a
     /// Win32 high surrogate held from an earlier key must not pair with a later low one, which would make a
     /// character nobody typed (core-cpp#142, #144). A terminal's replies (reports, DCS/OSC responses) and a
-    /// resize are not: one that lands between the two halves of a real keystroke must not drop it.
+    /// resize are not: one that lands between the two halves of a real keystroke must not drop it. A focus
+    /// change is the deliberate exception to isProtocolReport(), which files it with the reports: here it is
+    /// something the user did.
     [[nodiscard]] bool endsPendingSurrogate(InputEvent const& event) noexcept
     {
         return std::visit(
@@ -706,7 +708,7 @@ namespace
 
 void VtParser::dropSurrogateAfterUserInput(std::span<InputEvent const> appended) noexcept
 {
-    if (std::ranges::any_of(appended, endsPendingSurrogate))
+    if (_pendingHighSurrogate != 0 && std::ranges::any_of(appended, endsPendingSurrogate))
         _pendingHighSurrogate = char16_t { 0 };
 }
 

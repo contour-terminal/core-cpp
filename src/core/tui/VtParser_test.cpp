@@ -1099,6 +1099,18 @@ TEST_CASE("VtParser.Win32Input.user_input_between_the_halves_drops_the_held_one"
     }
 }
 
+TEST_CASE("VtParser.Win32Input.a_bare_escape_between_the_halves_drops_the_held_one", "[tui,vtparser]")
+{
+    // A lone ESC is resolved as the Escape key by timeout(), not by feed(): it drops the held half too.
+    auto parser = VtParser {};
+    CHECK(parser.feed("\x1b[0;0;55357;1;0;1_").empty());
+    CHECK(parser.feed("\x1b").empty());
+    auto const escape = parser.timeout();
+    REQUIRE(escape.size() == 1);
+    CHECK(std::get_if<KeyEvent>(escape.data()) != nullptr);
+    CHECK(parser.feed("\x1b[0;0;56832;1;0;1_").empty());
+}
+
 TEST_CASE("VtParser.Win32Input.a_terminal_reply_between_the_halves_keeps_the_held_one", "[tui,vtparser]")
 {
     // A terminal's reply is not typed input: one that lands between the two halves of a real keystroke must
