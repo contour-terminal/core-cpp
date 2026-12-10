@@ -9,6 +9,14 @@ workflow refuses one without a section here.
 
 ## [Unreleased]
 
+### Fixed
+
+- **A focus change survives a blur handler that destroys the new focus**
+  ([#70](https://github.com/contour-terminal/core-cpp/issues/70)). `Screen::setFocus()` ran the old focus's
+  `onBlur()`, then told the new one it gained the focus, on freed memory when the blur had destroyed it (a field
+  that commits on blur, and a view rebuilt from the new state). The new focus is now told only while it still holds
+  the focus; otherwise the focus is left unset.
+
 ## [0.25.1] - 2026-11-30
 
 ### Fixed
