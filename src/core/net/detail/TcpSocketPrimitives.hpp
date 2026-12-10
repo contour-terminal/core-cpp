@@ -3,10 +3,12 @@
 
 /// @file
 /// The three OS calls an @c ITcpSocket makes that differ by platform in more than a constant:
-/// creating the socket, `bind` and `listen`. Defined in `posix/PosixTcpSocket.cpp` and
+/// creating the socket, `bind` and `listen`; and the one constant every listener needs, how the
+/// platform's `listen` reads its backlog. Defined in `posix/PosixTcpSocket.cpp` and
 /// `windows/IocpTcpSocket.cpp`; the socket's lifecycle itself is written once, in `TcpSocket.cpp`.
 
 #include <core/net/IpSocketAddress.hpp>
+#include <core/net/ListenBacklog.hpp>
 #include <core/net/NetError.hpp>
 #include <core/net/SocketAddress.hpp>
 #include <core/net/detail/DialPrimitives.hpp>
@@ -33,9 +35,14 @@ namespace core::net::detail
 [[nodiscard]] std::expected<void, NetError> bindTcpHandle(platform::NativeHandle socket,
                                                           ResolvedEndpoint const& local);
 
+/// @return How this platform's `listen` reads its backlog: @c ListenBacklogDialect::Posix or
+///         @c ListenBacklogDialect::Windows, chosen by which of the two files is built rather than
+///         by an `#ifdef`. What `listen()`, `ITcpSocket::listen` and nothing else spell a depth for.
+[[nodiscard]] ListenBacklogDialect nativeListenBacklogDialect() noexcept;
+
 /// `listen`.
 /// @param socket A bound socket.
-/// @param backlog The backlog, already clamped to `int`.
+/// @param backlog The argument, already spelled for the platform.
 /// @return Nothing, or the classified OS error.
 [[nodiscard]] std::expected<void, NetError> listenTcpHandle(platform::NativeHandle socket, int backlog);
 
