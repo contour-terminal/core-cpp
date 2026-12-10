@@ -56,6 +56,23 @@ namespace
         return 0;
     }
 
+    /// @brief Erases the @p rows rows below the cursor's, where a taller inline frame left
+    /// content behind, and returns the cursor to its row.
+    /// @param out The output to write to.
+    /// @param rows The number of rows to erase; nothing is written unless it is positive.
+    void clearRowsBelow(TerminalOutput& out, int rows)
+    {
+        if (rows <= 0)
+            return;
+        for ([[maybe_unused]] auto _: std::views::iota(0, rows))
+        {
+            out.linefeed();
+            out.carriageReturn();
+            out.clearToEndOfLine();
+        }
+        out.moveUp(rows);
+    }
+
 } // namespace
 
 Screen::Screen(ScreenSurface& surface, ScreenConfig config, IClock const& clock):
@@ -679,105 +696,12 @@ void Screen::flushInline()
 
     int const contentHeight = contentHeightOf(_current);
 
-    // Move cursor to start of content region (row 0)
-    // The cursor is currently at _previousCursorRow from the last render
-    if (_previousContentHeight > 0)
-    {
-        // Move from previous cursor position to row 0
-        if (_previousCursorRow > 0)
-            out.moveUp(_previousCursorRow);
-    }
+    // Move to the start of the content region (row 0): the cursor is still where the last
+    // render left it.
+    if (_previousContentHeight > 0 && _previousCursorRow > 0)
+        out.moveUp(_previousCursorRow);
 
-    // If content grew beyond our peak, we need to emit newlines to make room
-    // Only emit newlines when growing BEYOND the peak, not when re-showing an overlay
-    // that we already made room for.
-    if (contentHeight > _peakContentHeight)
-    {
-        if (_peakContentHeight == 0)
-        {
-            // First render: emit newlines to ensure room at the bottom of the terminal.
-            // Without this, rendering near the last row causes \n to scroll the header
-            // into scrollback, making it invisible until the next draw.
-            //
-            // However, if a previous Screen already reserved room via clearAndRelease(),
-            // the space already exists on the terminal. Emitting LFs again would push the
-            // cursor down by +1 per transition (the Ctrl+T drift bug).
-            auto const reservedRoom = out.consumeInlineRoom();
-            if (reservedRoom > 0)
-            {
-                // A previous Screen saved the cursor position — restore it exactly.
-                // This eliminates any tracking drift from relative cursor movements.
-                out.restoreCursor(); // DECRC: anchor to exact saved position
-
-                // Query cursor position after DECRC to know where content starts.
-                auto const cursor = _surface.queryCursorPosition();
-                auto const startRow =
-                    (cursor && cursor->first > 0) ? (cursor->first - 1) : (_surface.rows() - 1);
-
-                if (reservedRoom >= contentHeight)
-                {
-                    // Room already exists — skip LF emission, just adopt the peak.
-                    _peakContentHeight = contentHeight;
-                }
-                else
-                {
-                    // Room exists but insufficient — emit additional LFs for the extra rows.
-                    auto const newLines = contentHeight - reservedRoom;
-                    for ([[maybe_unused]] auto _: std::views::iota(0, newLines))
-                        out.linefeed();
-                    if (newLines > 0)
-                        out.moveUp(newLines);
-                    _totalNewlinesEmitted += newLines;
-                    _peakContentHeight = contentHeight;
-                }
-
-                // Content start: min(cursor row, bottom-aligned position).
-                _inlineContentStartRow = std::min(startRow, _surface.rows() - contentHeight);
-            }
-            else
-            {
-                // Very first render (no previous Screen) — reserve room with LFs.
-                // Query actual cursor position to compute _inlineContentStartRow accurately.
-                auto const cursor = _surface.queryCursorPosition();
-                auto const startRow =
-                    (cursor && cursor->first > 0) ? (cursor->first - 1) : (_surface.rows() - 1);
-
-                // Emit contentHeight-1 newlines (enough to ensure room without overshooting).
-                auto const newLines = std::max(0, contentHeight - 1);
-                for ([[maybe_unused]] auto _: std::views::iota(0, newLines))
-                    out.linefeed();
-                if (newLines > 0)
-                    out.moveUp(newLines);
-                _totalNewlinesEmitted += newLines;
-                _peakContentHeight = contentHeight;
-
-                // Content start: min(cursor row, bottom-aligned position).
-                // Cursor near top (row 5, rows=50, height=5): start = min(5, 45) = 5
-                // Cursor at bottom (row 49, rows=50, height=5): start = min(49, 45) = 45
-                _inlineContentStartRow = std::min(startRow, _surface.rows() - contentHeight);
-            }
-        }
-        else
-        {
-            // Content grew — emit LFs for the growth and adjust start row only for actual scrolls.
-            auto const growth = contentHeight - _peakContentHeight;
-            auto const scrollsNeeded = std::max(0, _inlineContentStartRow + contentHeight - _surface.rows());
-
-            for ([[maybe_unused]] auto _: std::views::iota(0, growth))
-                out.linefeed();
-            if (growth > 0)
-                out.moveUp(growth);
-
-            _peakContentHeight = contentHeight;
-            _totalNewlinesEmitted += growth;
-            _inlineContentStartRow -= scrollsNeeded;
-        }
-    }
-    else if (_inlineContentStartRow < 0)
-    {
-        // Haven't set start row yet but peak is already set (shouldn't happen, but handle it)
-        _inlineContentStartRow = _surface.rows() - _mainContentHeight - _totalNewlinesEmitted;
-    }
+    makeInlineRoom(contentHeight);
 
     // Track how many rows to clear if content shrank
     int const rowsToClear = (_previousContentHeight > contentHeight && contentHeight > 0)
@@ -803,41 +727,109 @@ void Screen::flushInline()
                       .rowMarks = DiffRowMarks::Emit,
                       .reflow = _config.reflow });
 
-    // Clear excess rows when content shrank (to avoid leaving garbage on screen)
-    if (rowsToClear > 0)
+    clearRowsBelow(out, rowsToClear);
+    placeInlineCursor(contentHeight);
+
+    out.flush();
+}
+
+void Screen::makeInlineRoom(int contentHeight)
+{
+    // Only content growing BEYOND the peak needs room, not an overlay re-shown into room that was
+    // already made for it.
+    if (contentHeight > _peakContentHeight)
     {
-        // We're currently at row contentHeight-1, need to clear rows below
-        for ([[maybe_unused]] auto _: std::views::iota(0, rowsToClear))
-        {
-            out.linefeed();
-            out.carriageReturn();
-            out.clearToEndOfLine();
-        }
-        // Move back up to where we were (row contentHeight-1)
-        out.moveUp(rowsToClear);
+        if (_peakContentHeight == 0)
+            reserveFirstInlineRoom(contentHeight);
+        else
+            growInlineRoom(contentHeight);
+    }
+    else if (_inlineContentStartRow < 0)
+    {
+        // Haven't set start row yet but peak is already set (shouldn't happen, but handle it)
+        _inlineContentStartRow = _surface.rows() - _mainContentHeight - _totalNewlinesEmitted;
+    }
+}
+
+void Screen::reserveFirstInlineRoom(int contentHeight)
+{
+    auto& out = _surface.output();
+
+    // First render: emit newlines to ensure room at the bottom of the terminal. Without this,
+    // rendering near the last row causes \n to scroll the header into scrollback, making it
+    // invisible until the next draw.
+    //
+    // However, if a previous Screen already reserved room via clearAndRelease(), the space already
+    // exists on the terminal. Emitting LFs again would push the cursor down by +1 per transition
+    // (the Ctrl+T drift bug), so only the rows beyond that room are added.
+    auto const reservedRoom = out.consumeInlineRoom();
+    if (reservedRoom > 0)
+    {
+        // A previous Screen saved the cursor position: restore it exactly (DECRC), which
+        // eliminates any tracking drift from relative cursor movements.
+        out.restoreCursor();
     }
 
-    // Position cursor and track its row for next render
+    auto const startRow = queriedCursorRow();
+
+    // Without reserved room, contentHeight-1 newlines are enough room without overshooting.
+    auto const newLines = std::max(0, contentHeight - (reservedRoom > 0 ? reservedRoom : 1));
+    extendInlineRoom(newLines, contentHeight);
+
+    // Content start: min(cursor row, bottom-aligned position).
+    // Cursor near top (row 5, rows=50, height=5): start = min(5, 45) = 5
+    // Cursor at bottom (row 49, rows=50, height=5): start = min(49, 45) = 45
+    _inlineContentStartRow = std::min(startRow, _surface.rows() - contentHeight);
+}
+
+void Screen::growInlineRoom(int contentHeight)
+{
+    // Content grew: emit LFs for the growth, and move the start row up only by what actually scrolled.
+    auto const scrollsNeeded = std::max(0, _inlineContentStartRow + contentHeight - _surface.rows());
+    extendInlineRoom(contentHeight - _peakContentHeight, contentHeight);
+    _inlineContentStartRow -= scrollsNeeded;
+}
+
+void Screen::extendInlineRoom(int newLines, int contentHeight)
+{
+    auto& out = _surface.output();
+    for ([[maybe_unused]] auto _: std::views::iota(0, newLines))
+        out.linefeed();
+    if (newLines > 0)
+        out.moveUp(newLines);
+    _totalNewlinesEmitted += newLines;
+    _peakContentHeight = contentHeight;
+}
+
+int Screen::queriedCursorRow()
+{
+    auto const cursor = _surface.queryCursorPosition();
+    return (cursor && cursor->first > 0) ? (cursor->first - 1) : (_surface.rows() - 1);
+}
+
+void Screen::placeInlineCursor(int contentHeight)
+{
+    auto& out = _surface.output();
+
+    // Track the cursor's row for the next render
     Point const cursor = _current.cursor();
     _previousCursorRow = cursor.y;
 
-    if (_current.cursorVisible())
-    {
-        // Move to cursor position (we're currently at row contentHeight-1)
-        int const rowsToMoveUp = contentHeight - 1 - cursor.y;
-        if (rowsToMoveUp > 0)
-            out.moveUp(rowsToMoveUp);
-        else if (rowsToMoveUp < 0)
-            out.moveDown(-rowsToMoveUp);
+    if (!_current.cursorVisible())
+        return;
 
-        out.carriageReturn();
-        if (cursor.x > 0)
-            out.moveRight(cursor.x);
+    // Move to cursor position (we're currently at row contentHeight-1)
+    int const rowsToMoveUp = contentHeight - 1 - cursor.y;
+    if (rowsToMoveUp > 0)
+        out.moveUp(rowsToMoveUp);
+    else if (rowsToMoveUp < 0)
+        out.moveDown(-rowsToMoveUp);
 
-        out.showCursor();
-    }
+    out.carriageReturn();
+    if (cursor.x > 0)
+        out.moveRight(cursor.x);
 
-    out.flush();
+    out.showCursor();
 }
 
 void Screen::flushFixed()
