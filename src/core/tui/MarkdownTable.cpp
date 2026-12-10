@@ -13,6 +13,7 @@
 #include <optional>
 #include <ranges>
 #include <string>
+#include <variant>
 
 namespace core::tui
 {
@@ -32,7 +33,9 @@ namespace
     /// @brief The displayed text of one inline span, and where in the source it ends.
     struct StrippedSpan
     {
-        std::string text;   ///< What the span displays, its markup removed.
+        /// What the span displays, its markup removed: a view into the source where it is a run of
+        /// it, and a string of its own only where its label was stripped in turn.
+        std::variant<std::string_view, std::string> text;
         std::size_t endPos; ///< Position in the source just past the span.
     };
 
@@ -45,7 +48,7 @@ namespace
         if (text[pos] != '`')
             return std::nullopt;
         return findInlineCodeEnd(text, pos).transform([](InlineCodeSpan const& span) {
-            return StrippedSpan { .text = std::string(span.content), .endPos = span.endPos };
+            return StrippedSpan { .text = span.content, .endPos = span.endPos };
         });
     }
 
@@ -66,7 +69,7 @@ namespace
             auto const contentStart = pos + delimiter.size();
             auto const close = text.find(delimiter, contentStart);
             if (close != std::string_view::npos)
-                return StrippedSpan { .text = std::string(text.substr(contentStart, close - contentStart)),
+                return StrippedSpan { .text = text.substr(contentStart, close - contentStart),
                                       .endPos = close + delimiter.size() };
         }
         return std::nullopt;
@@ -103,8 +106,7 @@ namespace
         if (!tag || tag->isClosing)
             return std::nullopt;
         if (tag->name == "img")
-            return StrippedSpan { .text =
-                                      std::string(htmlAttr(tag->attrs, "alt").value_or(std::string_view {})),
+            return StrippedSpan { .text = htmlAttr(tag->attrs, "alt").value_or(std::string_view {}),
                                   .endPos = tag->endPos };
         if (tag->name != "a" || !htmlAttr(tag->attrs, "href"))
             return std::nullopt;
@@ -130,7 +132,7 @@ namespace
         auto const inner = text.substr(pos + 1, close - pos - 1);
         if (!isAutolinkTarget(inner))
             return std::nullopt;
-        return StrippedSpan { .text = std::string(inner), .endPos = close + 1 };
+        return StrippedSpan { .text = inner, .endPos = close + 1 };
     }
 
     /// @brief Recognizes one kind of inline span at a position.
@@ -488,7 +490,7 @@ auto stripInlineMarkdown(std::string_view text) -> std::string
     {
         if (auto const span = stripInlineSpanAt(text, pos))
         {
-            result.append(span->text);
+            std::visit([&result](auto const& displayed) { result.append(displayed); }, span->text);
             pos = span->endPos;
             continue;
         }
