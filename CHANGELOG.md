@@ -115,6 +115,9 @@ workflow refuses one without a section here.
 
 ### Fixed
 
+- **A Win32 high surrogate typed before a bracketed paste no longer pairs with a low one typed after it**
+  ([#142](https://github.com/contour-terminal/core-cpp/issues/142)): `VtParser` dropped a lone half when another Win32
+  key came, but held it across a paste, so the two halves made a character nobody typed. A paste's start now drops it.
 - **`NativeFileSystem::writeFile` and `appendFile` report bytes that never reached the file**
   ([#79](https://github.com/contour-terminal/core-cpp/issues/79)). They checked the stream after `write()`, which
   for a small payload only fills its buffer; the bytes reached the file at the flush on close, in the destructor,

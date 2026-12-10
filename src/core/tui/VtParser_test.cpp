@@ -1052,6 +1052,20 @@ TEST_CASE("VtParser.Win32Input.a_surrogate_pair_is_one_codepoint", "[tui,vtparse
         REQUIRE(key != nullptr);
         CHECK(key->codepoint == U'a');
     }
+
+    SECTION("a bracketed paste between the two halves drops the held half (core-cpp#142)")
+    {
+        // The paste is its own input; a high half typed before it does not pair with a low half typed
+        // after it, which would make a character nobody typed.
+        auto parser = VtParser {};
+        CHECK(parser.feed(high).empty());
+        auto const pasted = parser.feed("\x1b[200~abc\x1b[201~");
+        REQUIRE(pasted.size() == 1);
+        auto const* paste = std::get_if<PasteEvent>(pasted.data());
+        REQUIRE(paste != nullptr);
+        CHECK(paste->text == "abc");
+        CHECK(parser.feed(low).empty());
+    }
 }
 
 TEST_CASE("VtParser.Utf8.a_four_byte_sequence_is_one_codepoint", "[tui,vtparser]")
