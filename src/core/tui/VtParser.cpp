@@ -312,6 +312,9 @@ namespace
             case 'D': return KeyEvent { .key = KeyCode::Left, .modifiers = modifier };
             case 'H': return KeyEvent { .key = KeyCode::Home, .modifiers = modifier };
             case 'F': return KeyEvent { .key = KeyCode::End, .modifiers = modifier };
+            // Shift+Tab, as xterm and most terminals send it without the Kitty keyboard protocol
+            // (core-cpp#63). The sequence is Shift by definition; a modifier parameter adds to it.
+            case 'Z': return KeyEvent { .key = KeyCode::Tab, .modifiers = modifier | Modifier::Shift };
             case '~': {
                 if (params.empty())
                     return std::nullopt;

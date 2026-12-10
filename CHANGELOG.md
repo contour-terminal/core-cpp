@@ -9,6 +9,13 @@ workflow refuses one without a section here.
 
 ## [Unreleased]
 
+### Fixed
+
+- **`VtParser` decodes the legacy Shift+Tab, `CSI Z`** ([#63](https://github.com/contour-terminal/core-cpp/issues/63)).
+  xterm and most terminals send `ESC [ Z` for Shift+Tab when the Kitty keyboard protocol is not in effect, and it
+  produced no event; it now yields `KeyEvent { Tab, Shift }`, the event the Kitty form yields, plus any modifier its
+  parameter carries.
+
 ## [0.25.1] - 2026-11-30
 
 ### Fixed
