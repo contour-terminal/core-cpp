@@ -661,8 +661,9 @@ namespace
         Style InlineStyles::* style; ///< Style of the enclosed text.
     };
 
-    /// @brief The emphasis delimiters, in the order they are tried: `**` before `*`, so that an
-    ///        unclosed `**` still reaches the italic rule.
+    /// @brief The emphasis delimiters, in the order they are tried: `**` before `*`, so that bold
+    ///        is not read as an empty italic. A delimiter left unclosed falls through to the next
+    ///        rule (renderEmphasis() moves on), which is how an unclosed `**` reaches the italic one.
     constexpr auto EmphasisRules = std::array {
         EmphasisRule { "**", &InlineStyles::bold },
         EmphasisRule { "*", &InlineStyles::italic },
