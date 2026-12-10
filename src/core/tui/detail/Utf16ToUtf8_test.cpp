@@ -65,3 +65,18 @@ TEST_CASE("Utf16ToUtf8.an_unpaired_surrogate_becomes_the_replacement_character",
           == "\xEF\xBF\xBD"
              "\xF0\x9F\x98\x80");
 }
+
+TEST_CASE("Utf16ToUtf8.finish_turns_a_held_high_surrogate_into_the_replacement_character", "[tui,utf16]")
+{
+    // The stream ends -- a bracketed paste closes -- with no low half to come (core-cpp#137).
+    auto converter = Utf16ToUtf8 {};
+    auto output = std::string {};
+    converter.append(output, char16_t { 0xD83D });
+    converter.finish(output);
+    CHECK(output == "\xEF\xBF\xBD");
+    CHECK_FALSE(converter.pending());
+
+    // With nothing held it writes nothing.
+    converter.finish(output);
+    CHECK(output == "\xEF\xBF\xBD");
+}

@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <type_traits>
 #include <variant>
@@ -21,6 +22,24 @@ struct KeyEvent
     Modifier modifiers = Modifier::None; ///< Active modifier keys.
     char32_t codepoint = 0;              ///< Original Unicode codepoint (0 for non-printable keys).
 };
+
+/// @brief The code point a key event types into a text field, if it types one.
+///
+/// A key types text when its key code is one that can (isTextProducingKey()) AND the event carries
+/// a code point: a keypad digit or the decimal key with NumLock off is a text-producing key that
+/// this time types nothing, and arrives with a code point of 0 (core-cpp#136). Nor does a press
+/// with Ctrl or Alt held, which is a shortcut, not text: Ctrl+A arrives as `'a'` with Ctrl. AltGr
+/// still types, its Ctrl and Alt already taken off by the decoder. Every text field asks this one
+/// question, so none of them inserts a NUL, or a shortcut's letter, for it.
+/// @param key The key event.
+/// @return The code point to insert, or std::nullopt when the event types no text.
+[[nodiscard]] constexpr auto typedCodepoint(KeyEvent const& key) noexcept -> std::optional<char32_t>
+{
+    if (key.codepoint == 0 || !isTextProducingKey(key.key) || hasModifier(key.modifiers, Modifier::Ctrl)
+        || hasModifier(key.modifiers, Modifier::Alt))
+        return std::nullopt;
+    return key.codepoint;
+}
 
 /// @brief Mouse input event.
 struct MouseEvent

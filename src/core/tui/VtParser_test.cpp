@@ -826,6 +826,65 @@ TEST_CASE("VtParser.Paste.win32_printable_chars_replaced", "[tui,vtparser]")
     CHECK(paste->text == "before\tafter");
 }
 
+namespace
+{
+
+/// The one PasteEvent's text for a bracketed paste of @p body, or nullopt if no such event came.
+auto pasteText(std::string_view body) -> std::optional<std::string>
+{
+    auto parser = VtParser {};
+    auto const events = parser.feed(std::format("\033[200~{}\033[201~", body));
+    if (events.size() != 1)
+        return std::nullopt;
+    if (auto const* paste = std::get_if<PasteEvent>(events.data()))
+        return paste->text;
+    return std::nullopt;
+}
+
+} // namespace
+
+TEST_CASE("VtParser.Paste.win32_characters_past_ascii_arrive_as_utf8", "[tui,vtparser]")
+{
+    // A Win32 sequence reports one UTF-16 code unit. Each used to become its low byte: U+00E9 a lone
+    // 0xE9, U+20AC 0xAC, and U+1F600 two garbled bytes from its surrogates (core-cpp#137).
+    auto const text = pasteText("\033[0;0;233;1;0;1_"   // U+00E9 key-down
+                                "\033[0;0;233;0;0;1_"   // its key-up
+                                "\033[0;0;8364;1;0;1_"  // U+20AC
+                                "\033[0;0;55357;1;0;1_" // U+1F600: high surrogate 0xD83D
+                                "\033[0;0;55357;0;0;1_" // its key-up, between the two halves
+                                "\033[0;0;56832;1;0;1_" // low surrogate 0xDE00
+                                "\033[0;0;56832;0;0;1_");
+    CHECK(text
+          == "\xC3\xA9"
+             "\xE2\x82\xAC"
+             "\xF0\x9F\x98\x80");
+}
+
+TEST_CASE("VtParser.Paste.literal_bytes_around_win32_sequences_are_kept_as_they_are", "[tui,vtparser]")
+{
+    // Literal UTF-8 in the paste is copied byte for byte, in order with what the sequences decode to:
+    // not passed through the UTF-16 converter as if each byte were a code unit.
+    CHECK(pasteText("\xC3\xA9\033[0;0;8364;1;0;1_\xC3\xA9") == "\xC3\xA9\xE2\x82\xAC\xC3\xA9");
+}
+
+TEST_CASE("VtParser.Paste.win32_unpaired_surrogate_becomes_the_replacement_character", "[tui,vtparser]")
+{
+    // As detail::Utf16ToUtf8 does: a surrogate with no partner is U+FFFD, so what the Win32
+    // sequences decode to is valid UTF-8 and the user sees that a character was lost. (Outside a
+    // paste, a key event's unpaired half is dropped instead, by pairWin32Surrogate: a key press
+    // should not type a replacement character.)
+    auto constexpr Replacement = std::string_view { "\xEF\xBF\xBD" };
+    // A low surrogate with no high one before it.
+    CHECK(pasteText("\033[0;0;56832;1;0;1_x") == std::format("{}x", Replacement));
+    // A high surrogate followed by literal text, by another key, or by the end of the paste.
+    CHECK(pasteText("\033[0;0;55357;1;0;1_x") == std::format("{}x", Replacement));
+    CHECK(pasteText("\033[0;0;55357;1;0;1_\033[0;0;97;1;0;1_") == std::format("{}a", Replacement));
+    CHECK(pasteText("\033[0;0;55357;1;0;1_\033[13;28;13;1;0;1_") == std::format("{}\n", Replacement));
+    CHECK(pasteText("x\033[0;0;55357;1;0;1_") == std::format("x{}", Replacement));
+    // A reported value that is no UTF-16 code unit at all.
+    CHECK(pasteText("\033[0;0;65536;1;0;1_") == Replacement);
+}
+
 // ============================================================================
 // Bounded buffers
 //
@@ -992,6 +1051,20 @@ TEST_CASE("VtParser.Win32Input.a_surrogate_pair_is_one_codepoint", "[tui,vtparse
         auto const* key = std::get_if<KeyEvent>(events.data());
         REQUIRE(key != nullptr);
         CHECK(key->codepoint == U'a');
+    }
+
+    SECTION("a bracketed paste between the two halves drops the held half (core-cpp#142)")
+    {
+        // The paste is its own input; a high half typed before it does not pair with a low half typed
+        // after it, which would make a character nobody typed.
+        auto parser = VtParser {};
+        CHECK(parser.feed(high).empty());
+        auto const pasted = parser.feed("\x1b[200~abc\x1b[201~");
+        REQUIRE(pasted.size() == 1);
+        auto const* paste = std::get_if<PasteEvent>(pasted.data());
+        REQUIRE(paste != nullptr);
+        CHECK(paste->text == "abc");
+        CHECK(parser.feed(low).empty());
     }
 }
 

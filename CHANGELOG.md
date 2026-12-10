@@ -115,6 +115,9 @@ workflow refuses one without a section here.
 
 ### Fixed
 
+- **A Win32 high surrogate typed before a bracketed paste no longer pairs with a low one typed after it**
+  ([#142](https://github.com/contour-terminal/core-cpp/issues/142)): `VtParser` dropped a lone half when another Win32
+  key came, but held it across a paste, so the two halves made a character nobody typed. A paste's start now drops it.
 - **`NativeFileSystem::writeFile` and `appendFile` report bytes that never reached the file**
   ([#79](https://github.com/contour-terminal/core-cpp/issues/79)). They checked the stream after `write()`, which
   for a small payload only fills its buffer; the bytes reached the file at the flush on close, in the destructor,
@@ -174,6 +177,19 @@ workflow refuses one without a section here.
   defining `stb_image` itself. The row now finds an installed stb through `find_package(Stb)`, the find module
   vcpkg's stb port ships (a packager without one puts their own on `CMAKE_MODULE_PATH`), and builds `stb_image`
   over its `Stb_INCLUDE_DIR`; without one it is fetched as before. `core-cpp.system-stb` holds it.
+- **`InputDialog` no longer types a NUL byte for a keypad digit with NumLock off**
+  ([#136](https://github.com/contour-terminal/core-cpp/issues/136)). In the Kitty keyboard protocol a keypad digit
+  or the decimal key with NumLock off arrives with no text (`CSI 57399 u` for keypad 0), and `InputDialog` asked
+  only whether the key *can* type text, so it inserted the event's code point 0 into the value. The new
+  `typedCodepoint(KeyEvent)` answers whether this press types a character and which, and `InputDialog` and
+  `InputField` both ask it. Nor does it type a shortcut's letter any more (Ctrl+A typed `a`): `typedCodepoint()` refuses a press with Ctrl or Alt held, as `InputField` already did.
+- **A non-ASCII character pasted in Win32 input mode arrives as UTF-8**
+  ([#137](https://github.com/contour-terminal/core-cpp/issues/137)). With bracketed paste and Win32 input mode both
+  on, Windows Terminal can put `CSI Vk;Sc;Uc;Kd;Cs;Rc _` key sequences inside a paste, and `VtParser` replaced each
+  key-down with the low byte of its UTF-16 unit: `é` became the lone byte 0xE9, which is not UTF-8, `€` became
+  0xAC, and a character past the BMP two garbled bytes. Each unit is now converted to UTF-8 with its surrogates
+  paired, by `detail::Utf16ToUtf8`; a surrogate with no partner, and a reported value that is no UTF-16 unit,
+  become U+FFFD, so what the Win32 sequences decode to is always valid UTF-8 (literal paste bytes are copied as they are).
 
 ### Performance
 
