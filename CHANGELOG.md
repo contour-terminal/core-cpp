@@ -20,9 +20,8 @@ workflow refuses one without a section here.
   `backlog` is passed as it is, so nothing changes for a caller that does not set it, fastcached's hand-spelled
   `-4096` included. The spelling is data -- `ListenBacklogSpellings` (`<core/net/ListenBacklog.hpp>`), one row
   per `ListenBacklogDialect` -- and `listenArgumentForDepth(depth, dialect)` and `listenArgumentOf(options,
-  dialect)` are the pure mappings, tested for every dialect on every host. `ITcpSocket::listen(depth)` now
-  spells its depth the same way, so on Windows it asks with `SOMAXCONN_HINT` and holds at least 200.
-  `listenUnix()` still passes its backlog as it is: nothing documents `SOMAXCONN_HINT` for Windows' AF_UNIX.
+  dialect)` are the pure mappings, tested for every dialect on every host. `listenUnix()` still passes its
+  backlog as it is: nothing documents `SOMAXCONN_HINT` for Windows' AF_UNIX.
 - **`core::Sha256` hashes on the CPU's SHA-256 instructions** ([#112](https://github.com/contour-terminal/core-cpp/issues/112)):
   the x86 SHA extensions (with SSSE3 and SSE4.1) in an x86-64 build, the ARMv8 SHA-256 instructions in an arm64
   one, and the portable code everywhere else. Nothing changes for a caller: a default hasher uses the process's
@@ -89,6 +88,12 @@ workflow refuses one without a section here.
   tree instead of the tag, which CI's new `vcpkg-port` job does on `x64-windows` before running
   `tests/consumer-install` against the installation. Submitting the ports to microsoft/vcpkg is still to come
   ([Installing with vcpkg](https://contour-terminal.github.io/core-cpp/getting-started/install/#installing-with-vcpkg-overlay-port)).
+
+### Changed
+
+- **`ITcpSocket::listen(depth)` spells its depth per platform**, as `ListenOptions::queueDepth` does
+  ([#74](https://github.com/contour-terminal/core-cpp/issues/74)): on Windows it now asks with `SOMAXCONN_HINT`, so
+  any depth holds at least 200 there, and on every platform a depth of 0 now asks for 1.
 
 ### Fixed
 

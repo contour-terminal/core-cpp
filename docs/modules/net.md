@@ -194,7 +194,8 @@ which the tests hold on every host, Windows' included.
 128, `.backlog = 1` still asks for 1, and a caller that spelled the hint by hand (`-4096` on
 Windows) keeps exactly the argument it had -- which `.queueDepth = 4096` now gives it without the
 platform check. When `queueDepth` is set, `backlog` is ignored. `listenArgumentOf(options, dialect)`
-is the argument a listener passes.
+is the argument a listener passes, so a test that checks what a configuration asks for should assert
+on it, not on `.backlog`, which a set `queueDepth` makes meaningless.
 
 `ITcpSocket::listen(depth)` takes a depth and spells it the same way, so on Windows it asks with
 `SOMAXCONN_HINT` and gets at least 200. `listenUnix()` passes its backlog as it is: `SOMAXCONN_HINT`

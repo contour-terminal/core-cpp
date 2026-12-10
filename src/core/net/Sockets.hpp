@@ -88,7 +88,10 @@ struct ListenOptions
     /// configured depth usually is; zero or less asks for the platform's lowest.
     ///
     /// A separate field rather than a new type for @c backlog, so that every consumer that reads
-    /// or compares @c backlog as the `int` it always was compiles unchanged.
+    /// or compares @c backlog as the `int` it always was compiles unchanged. Note that a
+    /// `std::size_t` or a `double` assigned here converts without a diagnostic, even under
+    /// `-Wconversion`: the conversion happens inside `std::optional`, in a system header. Pass an
+    /// `int`.
     std::optional<int> queueDepth {};
 };
 

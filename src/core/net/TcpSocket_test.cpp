@@ -295,7 +295,8 @@ Task<void> arrangePendingTarget(EventLoop* loop, PendingTarget* out)
 
     // Past Windows' 200: `ITcpSocket::listen` spells a depth as `SOMAXCONN_HINT` there, and Windows
     // raises any hint to 200, so a listener asked for one still holds 200. Each dial the queue has
-    // room for completes at once; only the one that finds it full waits out its bound.
+    // room for completes at once; only the one that finds it full waits out its bound, or is
+    // refused (Windows documents `WSAECONNREFUSED` for a full queue), in which case the case skips.
     constexpr auto Fill = 256;
     auto resolver = core::net::InlineAddressResolver {};
     for ([[maybe_unused]] auto const attempt: std::views::iota(0, Fill))
