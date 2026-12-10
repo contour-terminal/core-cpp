@@ -61,7 +61,11 @@ std::expected<std::unique_ptr<IListener>, NetError> listen(EventLoop& loop, List
     platform::ensureWinsockInitialized();
     if (loop.completionPort() == nullptr)
         return std::unexpected(needsCompletionPort("listen"));
-    return IocpListener::bind(loop, options.host, options.port, options.backlog, options.buffers)
+    return IocpListener::bind(loop,
+                              options.host,
+                              options.port,
+                              options.backlog.argumentFor(ListenBacklogDialect::Windows),
+                              options.buffers)
         .transform(
             [](std::unique_ptr<IocpListener> listener) -> std::unique_ptr<IListener> { return listener; });
 }
@@ -69,7 +73,7 @@ std::expected<std::unique_ptr<IListener>, NetError> listen(EventLoop& loop, List
 std::expected<std::unique_ptr<IListener>, NetError> listen(EventLoop& loop,
                                                            std::string_view host,
                                                            std::uint16_t port,
-                                                           int backlog)
+                                                           ListenBacklog backlog)
 {
     return listen(loop, ListenOptions { .host = host, .port = port, .backlog = backlog });
 }

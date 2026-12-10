@@ -5,6 +5,12 @@
 #include <core/net/posix/PosixSocket.hpp>
 
 #include <sys/socket.h>
+#if defined(__APPLE__) || defined(__FreeBSD__)
+    #include <sys/sysctl.h>
+    #include <sys/types.h>
+#endif
+
+#include <fstream>
 
 #include <unistd.h>
 
@@ -73,6 +79,26 @@ platform::NativeHandle nativeHandleOf(IListener const& listener) noexcept
     if (auto const* posix = dynamic_cast<PosixListener const*>(&listener))
         return posix->native();
     return platform::InvalidHandle;
+}
+
+std::optional<std::uint32_t> listenQueueCeiling()
+{
+    // One variant per kernel within the POSIX family, each asking for the same setting.
+#if defined(__APPLE__) || defined(__FreeBSD__)
+    auto ceiling = 0;
+    auto size = sizeof(ceiling);
+    if (::sysctlbyname("kern.ipc.somaxconn", &ceiling, &size, nullptr, 0) != 0 || ceiling <= 0)
+        return std::nullopt;
+    return static_cast<std::uint32_t>(ceiling);
+#elifdef __linux__
+    auto setting = std::ifstream { "/proc/sys/net/core/somaxconn" };
+    auto ceiling = std::uint32_t { 0 };
+    if (!(setting >> ceiling) || ceiling == 0)
+        return std::nullopt;
+    return ceiling;
+#else
+    return std::nullopt;
+#endif
 }
 
 } // namespace core::net::testing

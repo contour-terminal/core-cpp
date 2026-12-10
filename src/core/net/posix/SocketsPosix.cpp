@@ -53,8 +53,12 @@ namespace
 std::expected<std::unique_ptr<IListener>, NetError> listen(EventLoop& loop, ListenOptions options)
 {
     platform::ensureWinsockInitialized();
-    return PosixListener::bind(
-               loop, options.host, options.port, options.backlog, options.sharing, options.buffers)
+    return PosixListener::bind(loop,
+                               options.host,
+                               options.port,
+                               options.backlog.argumentFor(ListenBacklogDialect::Posix),
+                               options.sharing,
+                               options.buffers)
         .transform(
             [](std::unique_ptr<PosixListener> listener) -> std::unique_ptr<IListener> { return listener; });
 }
@@ -62,7 +66,7 @@ std::expected<std::unique_ptr<IListener>, NetError> listen(EventLoop& loop, List
 std::expected<std::unique_ptr<IListener>, NetError> listen(EventLoop& loop,
                                                            std::string_view host,
                                                            std::uint16_t port,
-                                                           int backlog)
+                                                           ListenBacklog backlog)
 {
     return listen(loop, ListenOptions { .host = host, .port = port, .backlog = backlog });
 }

@@ -94,4 +94,10 @@ platform::NativeHandle nativeHandleOf(IListener const& listener) noexcept
     return platform::InvalidHandle;
 }
 
+std::optional<std::uint32_t> listenQueueCeiling()
+{
+    // SOMAXCONN_HINT's own range tops out here; Windows has no system setting that lowers it.
+    return std::uint32_t { 65535 };
+}
+
 } // namespace core::net::testing

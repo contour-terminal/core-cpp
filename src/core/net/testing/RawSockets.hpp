@@ -16,6 +16,8 @@
 #include <core/platform/Types.hpp>
 
 #include <cstddef>
+#include <cstdint>
+#include <optional>
 #include <span>
 #include <string_view>
 
@@ -89,5 +91,12 @@ struct RawConnection
 /// @param listener A TCP listener core-cpp built.
 /// @return Its listening OS handle, or @c platform::InvalidHandle for one that has none.
 [[nodiscard]] CORE_NET_API platform::NativeHandle nativeHandleOf(IListener const& listener) noexcept;
+
+/// How deep the kernel lets any listen queue be, whatever `::listen` is asked for: the ceiling a
+/// case sizes a burst by, so that it tests the request rather than the machine's configuration.
+/// @return `kern.ipc.somaxconn` on macOS and FreeBSD, `net.core.somaxconn` on Linux, 65535 on
+///         Windows (where `SOMAXCONN_HINT` is the ceiling and no system setting lowers it), and
+///         @c std::nullopt where this does not know how to ask.
+[[nodiscard]] CORE_NET_API std::optional<std::uint32_t> listenQueueCeiling();
 
 } // namespace core::net::testing

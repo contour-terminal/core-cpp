@@ -14,6 +14,7 @@
 #include <core/net/IListener.hpp>
 #include <core/net/ISocket.hpp>
 #include <core/net/IoResult.hpp>
+#include <core/net/ListenBacklog.hpp>
 #include <core/net/NetExport.hpp>
 #include <core/net/SocketBuffers.hpp>
 #include <core/net/UdpSocket.hpp>
@@ -46,8 +47,10 @@ struct ListenOptions
     /// @c IListener::boundPort then reports.
     std::uint16_t port = 0;
 
-    /// The `::listen` backlog.
-    int backlog = 128;
+    /// The `::listen` backlog: @c ListenBacklog::depth for a queue that many connections deep on
+    /// every platform (`SOMAXCONN_HINT` on Windows), or an `int` passed to `::listen` as it is.
+    /// The default is 128 passed as it is, as it was when this field was an `int`.
+    ListenBacklog backlog = ListenBacklog::verbatim(128);
 
     /// Whether other listeners may bind the same address and port at the same time.
     ///
@@ -88,12 +91,13 @@ struct ListenOptions
 /// @param loop The loop whose backend drives accept readiness (not owned).
 /// @param host The bind address ("127.0.0.1", "0.0.0.0", "::").
 /// @param port The bind port; 0 requests an OS-assigned ephemeral port.
-/// @param backlog The listen backlog.
+/// @param backlog The listen backlog, as @c ListenOptions::backlog takes it.
 /// @return The bound listener, or a @c NetError on failure.
-[[nodiscard]] CORE_NET_API std::expected<std::unique_ptr<IListener>, NetError> listen(EventLoop& loop,
-                                                                                      std::string_view host,
-                                                                                      std::uint16_t port,
-                                                                                      int backlog = 128);
+[[nodiscard]] CORE_NET_API std::expected<std::unique_ptr<IListener>, NetError> listen(
+    EventLoop& loop,
+    std::string_view host,
+    std::uint16_t port,
+    ListenBacklog backlog = ListenBacklog::verbatim(128));
 
 /// Adopts an already-bound, already-listening handle as an @c IListener driven by @p loop.
 ///

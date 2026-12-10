@@ -9,7 +9,26 @@ workflow refuses one without a section here.
 
 ## [Unreleased]
 
+### Breaking
+
+- **`ListenOptions::backlog` is a `core::net::ListenBacklog`**, no longer an `int` ([#74](https://github.com/contour-terminal/core-cpp/issues/74)).
+  Writing it is unchanged -- an `int` converts, and is passed to `::listen` as it is -- so only a caller that READS
+  the field as an `int` breaks. Migration: `options.backlog.argumentFor(core::net::ListenBacklogDialect::Posix)` (or
+  `::Windows`) is the argument the listener passes. The positional `listen(loop, host, port, backlog)` takes a
+  `ListenBacklog` too, which changes its mangled name: rebuild against the new headers.
+
 ### Added
+
+- **`core::net::ListenBacklog::depth(n)` asks for an accept queue `n` connections deep on every platform**
+  ([#74](https://github.com/contour-terminal/core-cpp/issues/74)): `ListenOptions { .backlog = ListenBacklog::depth(4096) }`
+  passes `4096` to `::listen` on POSIX, where the kernel lowers it to `somaxconn`, and `SOMAXCONN_HINT(4096)`
+  (`-4096`) on Windows, which clamps it to [200, 65535]. fastcached measured a plain backlog of 128 overflowing
+  under a 300-connect loopback burst on Windows, and `SOMAXCONN` still overflowing, where the hint held 600 at
+  once. A depth of zero asks for one; Windows' stops at 65535. The spelling is data -- `ListenBacklogSpellings`,
+  one row per `ListenBacklogDialect` -- and `listenArgumentForDepth(depth, dialect)` is the pure mapping, tested
+  for every dialect on every host. An `int` is still passed as it is, so the default (128) and a caller that
+  spelled the hint by hand (fastcached's `-4096`) keep the argument they had. `ITcpSocket::listen` and
+  `listenUnix()` still take a plain length.
 
 - **`core::Sha256` hashes on the CPU's SHA-256 instructions** ([#112](https://github.com/contour-terminal/core-cpp/issues/112)):
   the x86 SHA extensions (with SSSE3 and SSE4.1) in an x86-64 build, the ARMv8 SHA-256 instructions in an arm64
