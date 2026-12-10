@@ -247,6 +247,8 @@ namespace
     }
 
     /// @brief Whether a span carries no colour of its own, so a block style may replace it.
+    /// @param style The span's style.
+    /// @return Whether @p style sets neither a foreground nor a background colour.
     auto hasNoColor(Style const& style) -> bool
     {
         return std::holds_alternative<std::monostate>(style.fg)
@@ -254,6 +256,8 @@ namespace
     }
 
     /// @brief Whether a span carries no foreground colour and no emphasis, so a cell style may replace it.
+    /// @param style The span's style.
+    /// @return Whether @p style sets no foreground colour and none of bold, italic and dim.
     auto hasNoEmphasis(Style const& style) -> bool
     {
         return std::holds_alternative<std::monostate>(style.fg) && !style.bold && !style.italic && !style.dim;
@@ -285,7 +289,9 @@ namespace
                                                                            &MarkdownTheme::heading2,
                                                                            &MarkdownTheme::heading3 };
 
-    /// @brief The length of a heading's marker, which is its level ("## " is level 2), or 0 for none.
+    /// @brief Detects a heading for ProseBlockRules; the marker it reports is the heading's level.
+    /// @param line The source line.
+    /// @return The heading's level ("## " is level 2), or 0 when @p line is not a heading.
     auto detectHeadingMarker(std::string_view line) -> std::size_t
     {
         return static_cast<std::size_t>(detectHeadingLevel(line));
@@ -350,6 +356,10 @@ namespace
 
     /// @brief Renders a non-empty line outside code blocks and tables: a heading, blockquote, list
     ///        item or paragraph.
+    /// @param line The source line.
+    /// @param theme The theme to style with.
+    /// @return The line as the first ProseBlockRules row that detects a marker renders it, or as a
+    ///         paragraph when none does.
     auto renderProseLine(std::string_view line, MarkdownTheme const& theme) -> StyledLine
     {
         for (auto const& rule: ProseBlockRules)
@@ -396,6 +406,10 @@ namespace
     };
 
     /// @brief The header, alignments and rows of buffered table lines, at least one of them a separator.
+    /// @param lines The buffered lines: the one before the first separator is the header row, those
+    ///              after it the data rows.
+    /// @return The table, as many columns wide as the header (none without one), each row padded or
+    ///         cut to that width.
     auto parseBufferedTable(std::span<std::string const> lines) -> ParsedTable
     {
         auto const separator =
