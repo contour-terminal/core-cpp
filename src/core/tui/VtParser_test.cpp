@@ -1061,7 +1061,9 @@ TEST_CASE("VtParser.Win32Input.a_surrogate_pair_is_one_codepoint", "[tui,vtparse
         CHECK(parser.feed(high).empty());
         auto const pasted = parser.feed("\x1b[200~abc\x1b[201~");
         REQUIRE(pasted.size() == 1);
-        CHECK(std::holds_alternative<PasteEvent>(pasted.front()));
+        auto const* paste = std::get_if<PasteEvent>(pasted.data());
+        REQUIRE(paste != nullptr);
+        CHECK(paste->text == "abc");
         CHECK(parser.feed(low).empty());
     }
 }
