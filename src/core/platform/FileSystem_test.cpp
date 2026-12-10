@@ -1244,9 +1244,9 @@ TEST_CASE("writeFile and appendFile report a write that fails when the file is f
 
     auto const written = backend.writeFile(full, "x");
     REQUIRE_FALSE(written.has_value());
-    CHECK(written.error().find(reason) != std::string::npos);
+    CHECK(written.error().contains(reason));
 
     auto const appended = backend.appendFile(full, "x");
     REQUIRE_FALSE(appended.has_value());
-    CHECK(appended.error().find(reason) != std::string::npos);
+    CHECK(appended.error().contains(reason));
 }
