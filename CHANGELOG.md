@@ -11,6 +11,10 @@ workflow refuses one without a section here.
 
 ### Added
 
+- **The API reference documents every public declaration, and a Doxygen warning fails the Docs workflow**
+  ([#10](https://github.com/contour-terminal/core-cpp/issues/10)): the 415 declarations and comments Doxygen
+  reported are documented or corrected (comments only, no code), `CORE_LIFETIMEBOUND` is predefined empty so a
+  parameter after it keeps its name, and `docs/Doxyfile` sets `WARN_AS_ERROR = FAIL_ON_WARNINGS`.
 - **`core::Sha256` hashes on the CPU's SHA-256 instructions** ([#112](https://github.com/contour-terminal/core-cpp/issues/112)):
   the x86 SHA extensions (with SSSE3 and SSE4.1) in an x86-64 build, the ARMv8 SHA-256 instructions in an arm64
   one, and the portable code everywhere else. Nothing changes for a caller: a default hasher uses the process's
