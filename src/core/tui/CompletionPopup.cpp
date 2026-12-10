@@ -11,6 +11,10 @@
 
 #include <algorithm>
 #include <ranges>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
 
 namespace core::tui
 {
@@ -58,6 +62,128 @@ namespace
         result += "...";
         return { result, cols + 3 };
     }
+
+    /// @brief truncateWithEllipsis() with a description's ellipsis: one column (U+2026), not three dots.
+    /// @return A pair of (truncated string, display width).
+    auto truncateDescription(std::string_view text, int maxWidth) -> std::pair<std::string, int>
+    {
+        auto [truncated, width] = truncateWithEllipsis(text, maxWidth);
+        if (truncated.ends_with("..."))
+        {
+            truncated.erase(truncated.size() - 3);
+            truncated += "\u2026";
+            width -= 2; // Ellipsis is 1 column instead of 3
+        }
+        return { std::move(truncated), width };
+    }
+
+    /// @brief Writes an item's text at column 1 of @p row, its fuzzy-matched graphemes highlighted.
+    /// @param canvas The canvas to draw on.
+    /// @param row The row to draw on.
+    /// @param text The text to write.
+    /// @param style The item's style.
+    /// @param matchPositions Grapheme indices to highlight; none writes the text plainly.
+    void putItemText(Canvas& canvas,
+                     int row,
+                     std::string_view text,
+                     Style const& style,
+                     std::vector<size_t> const& matchPositions)
+    {
+        if (matchPositions.empty())
+            canvas.putString(row, 1, text, style);
+        else
+            putStringWithHighlights(
+                canvas, row, 1, text, style, canvas.theme().completionMatch, matchPositions);
+    }
+
+    /// @brief Writes an item's text into a row too narrow for the text and its description: the text
+    /// keeps room for up to 10 columns of description, and is cut with an ellipsis past that.
+    /// @param canvas The canvas to draw on.
+    /// @param row The row to draw on.
+    /// @param innerWidth The row's width inside the border.
+    /// @param item The item whose text to write.
+    /// @param descWidth The display width of the item's description, 0 when it has none.
+    /// @param style The item's style.
+    /// @return The display width the text took.
+    int putNarrowItemText(Canvas& canvas,
+                          int row,
+                          int innerWidth,
+                          completer::CompletionItem const& item,
+                          int descWidth,
+                          Style const& style)
+    {
+        std::string_view const text = item.displayText.empty() ? item.text : item.displayText;
+        int maxTextWidth = innerWidth - (descWidth > 0 ? 2 + std::min(10, descWidth) : 0);
+        if (maxTextWidth < 5)
+            maxTextWidth = innerWidth;
+
+        int const textWidth = stringWidth(text);
+        if (textWidth <= maxTextWidth)
+        {
+            putItemText(canvas, row, text, style, item.matchPositions);
+            return textWidth;
+        }
+
+        // Highlighting is dropped on truncated text, whose match positions may no longer be valid.
+        auto const [truncated, truncatedWidth] = truncateWithEllipsis(text, maxTextWidth);
+        canvas.putString(row, 1, truncated, style);
+        return truncatedWidth;
+    }
+
+    /// @brief Writes a description right-aligned in what @p remaining columns the text left of the row,
+    /// cut with an ellipsis when it does not fit, and not at all when 5 columns or fewer are left.
+    /// @param canvas The canvas to draw on.
+    /// @param row The row to draw on.
+    /// @param innerWidth The row's width inside the border.
+    /// @param remaining The columns the item's text left free.
+    /// @param desc The description.
+    /// @param descWidth The description's display width; nothing is written when it is 0.
+    void putNarrowDescription(
+        Canvas& canvas, int row, int innerWidth, int remaining, std::string_view desc, int descWidth)
+    {
+        if (descWidth <= 0 || remaining <= 5)
+            return;
+
+        auto const& style = canvas.theme().completionDesc;
+        int const availableDesc = remaining - 2;
+        if (descWidth <= availableDesc)
+        {
+            canvas.putString(row, 1 + innerWidth - descWidth, desc, style);
+            return;
+        }
+
+        auto const [truncated, truncatedWidth] = truncateDescription(desc, availableDesc - 1);
+        canvas.putString(row, 1 + innerWidth - truncatedWidth, truncated, style);
+    }
+
+    /// @brief Draws one completion item's row inside the popup's border: the text on the left, the
+    /// description right-aligned, each shortened when both do not fit.
+    /// @param canvas The canvas to draw on.
+    /// @param row The row to draw on.
+    /// @param innerWidth The row's width inside the border.
+    /// @param item The item to draw.
+    /// @param style The item's style: the selected or the normal item style.
+    void renderItemRow(
+        Canvas& canvas, int row, int innerWidth, completer::CompletionItem const& item, Style const& style)
+    {
+        std::string_view const text = item.displayText.empty() ? item.text : item.displayText;
+        std::string_view const desc = item.description;
+        int const descWidth = desc.empty() ? 0 : stringWidth(desc);
+
+        canvas.fill(Rect { .x = 1, .y = row, .width = innerWidth, .height = 1 }, ' ', style);
+
+        int const textWidth = stringWidth(text);
+        if (textWidth + (descWidth > 0 ? 2 + descWidth : 0) > innerWidth)
+        {
+            int const shownTextWidth = putNarrowItemText(canvas, row, innerWidth, item, descWidth, style);
+            putNarrowDescription(canvas, row, innerWidth, innerWidth - shownTextWidth, desc, descWidth);
+            return;
+        }
+
+        putItemText(canvas, row, text, style, item.matchPositions);
+        if (descWidth > 0)
+            canvas.putString(row, 1 + innerWidth - descWidth, desc, canvas.theme().completionDesc);
+    }
 } // namespace
 
 // ============================================================================
@@ -81,170 +207,73 @@ void CompletionPopup::render(Canvas& canvas)
 
     int const innerWidth = menuWidth - 2; // Subtract borders
 
-    // Draw border using Canvas API
-    auto borderRect = Rect { .x = 0, .y = 0, .width = menuWidth, .height = menuHeight };
-    canvas.drawBox(borderRect, _border, theme.dialogBorder);
+    canvas.drawBox(
+        Rect { .x = 0, .y = 0, .width = menuWidth, .height = menuHeight }, _border, theme.dialogBorder);
 
     // Scroll indicator at top if needed
     if (_selection.scrollOffset() > 0)
-    {
         canvas.put(0, menuWidth - 2, "\u25B2", theme.textMuted);
-    }
 
-    // Draw items
     for (auto const i: std::views::iota(std::size_t { 0 }, visibleCount))
     {
         size_t const itemIndex = _selection.scrollOffset() + i;
-        auto const& item = _items[itemIndex];
-        bool const isSelected = (itemIndex == _selection.selected());
-
-        int const row = static_cast<int>(i) + 1; // +1 for top border
-
-        // Choose style based on selection
-        auto const& itemStyle = isSelected ? theme.completionSelected : theme.completionItem;
-
-        // Get display text
-        std::string_view const displayText = item.displayText.empty() ? item.text : item.displayText;
-
-        // Calculate available space for text and description
-        int textWidth = stringWidth(displayText);
-        int descWidth = 0;
-        std::string_view desc;
-
-        if (!item.description.empty())
-        {
-            desc = item.description;
-            descWidth = stringWidth(desc);
-        }
-
-        // Fill the row background (x=col, y=row, width, height)
-        canvas.fill(Rect { .x = 1, .y = row, .width = innerWidth, .height = 1 }, ' ', itemStyle);
-
-        // Calculate total content width
-        int const totalContentWidth = textWidth + (descWidth > 0 ? 2 + descWidth : 0);
-
-        // Determine if we need fuzzy match highlighting
-        bool const hasHighlights = !item.matchPositions.empty();
-        Style const& matchStyle = theme.completionMatch;
-
-        if (totalContentWidth <= innerWidth)
-        {
-            // Everything fits
-            if (hasHighlights)
-                putStringWithHighlights(
-                    canvas, row, 1, displayText, itemStyle, matchStyle, item.matchPositions);
-            else
-                canvas.putString(row, 1, displayText, itemStyle);
-
-            // Draw description right-aligned
-            if (descWidth > 0)
-            {
-                int const descCol = 1 + innerWidth - descWidth;
-                canvas.putString(row, descCol, desc, theme.completionDesc);
-            }
-        }
-        else
-        {
-            // Need to truncate
-            int maxTextWidth = innerWidth - (descWidth > 0 ? 2 + std::min(10, descWidth) : 0);
-            if (maxTextWidth < 5)
-                maxTextWidth = innerWidth;
-
-            if (textWidth > maxTextWidth)
-            {
-                // Truncate display text with ellipsis
-                // Note: For truncated text, highlighting is disabled as positions may be invalid
-                auto [truncated, truncWidth] = truncateWithEllipsis(displayText, maxTextWidth);
-                canvas.putString(row, 1, truncated, itemStyle);
-                textWidth = truncWidth;
-            }
-            else
-            {
-                if (hasHighlights)
-                    putStringWithHighlights(
-                        canvas, row, 1, displayText, itemStyle, matchStyle, item.matchPositions);
-                else
-                    canvas.putString(row, 1, displayText, itemStyle);
-            }
-
-            // Draw description if there's room
-            int const remaining = innerWidth - textWidth;
-            if (descWidth > 0 && remaining > 5)
-            {
-                int const availableDesc = remaining - 2;
-                if (descWidth > availableDesc)
-                {
-                    // Truncate description
-                    auto [truncDesc, truncDescWidth] = truncateWithEllipsis(desc, availableDesc - 1);
-                    // Replace "..." with unicode ellipsis for descriptions
-                    if (truncDesc.size() >= 3 && truncDesc.substr(truncDesc.size() - 3) == "...")
-                    {
-                        truncDesc.erase(truncDesc.size() - 3);
-                        truncDesc += "\u2026";
-                        truncDescWidth -= 2; // Ellipsis is 1 column instead of 3
-                    }
-                    int const descCol = 1 + innerWidth - truncDescWidth;
-                    canvas.putString(row, descCol, truncDesc, theme.completionDesc);
-                }
-                else
-                {
-                    int const descCol = 1 + innerWidth - descWidth;
-                    canvas.putString(row, descCol, desc, theme.completionDesc);
-                }
-            }
-        }
+        auto const& itemStyle =
+            itemIndex == _selection.selected() ? theme.completionSelected : theme.completionItem;
+        renderItemRow(
+            canvas, static_cast<int>(i) + 1, innerWidth, _items[itemIndex], itemStyle); // +1: top border
     }
 
     // Scroll indicator at bottom if needed
     if (_selection.scrollOffset() + visibleCount < _items.size())
-    {
         canvas.put(menuHeight - 1, menuWidth - 2, "\u25BC", theme.textMuted);
-    }
 
-    // ========================================================================
-    // Detail panel (side documentation popup)
-    // ========================================================================
+    renderDetailPanel(canvas, menuWidth, menuHeight);
+}
+
+void CompletionPopup::renderDetailPanel(Canvas& canvas, int menuWidth, int menuHeight)
+{
     auto const detailWidth = detailPanelWidth();
     auto const availableForDetail = canvas.width() - menuWidth;
 
-    if (!_detailContent.empty() && detailWidth > 0 && availableForDetail >= DetailMinWidth)
-    {
-        auto const panelWidth = std::min(detailWidth, availableForDetail);
-        auto const border = BorderChars::fromStyle(_border);
+    if (_detailContent.empty() || detailWidth <= 0 || availableForDetail < DetailMinWidth)
+        return;
 
-        // Replace main popup's right border with T-junctions for seamless merge
-        canvas.put(0, menuWidth - 1, border.topT, theme.dialogBorder);
-        canvas.put(menuHeight - 1, menuWidth - 1, border.bottomT, theme.dialogBorder);
+    auto const& theme = canvas.theme();
+    auto const panelWidth = std::min(detailWidth, availableForDetail);
+    auto const border = BorderChars::fromStyle(_border);
 
-        // Draw detail panel top border (from shared border to right edge)
-        for (auto const col: std::views::iota(menuWidth, std::max(menuWidth, menuWidth + panelWidth - 1)))
-            canvas.put(0, col, border.horizontal, theme.dialogBorder);
-        canvas.put(0, menuWidth + panelWidth - 1, border.topRight, theme.dialogBorder);
+    // Replace main popup's right border with T-junctions for seamless merge
+    canvas.put(0, menuWidth - 1, border.topT, theme.dialogBorder);
+    canvas.put(menuHeight - 1, menuWidth - 1, border.bottomT, theme.dialogBorder);
 
-        // Draw detail panel bottom border
-        for (auto const col: std::views::iota(menuWidth, std::max(menuWidth, menuWidth + panelWidth - 1)))
-            canvas.put(menuHeight - 1, col, border.horizontal, theme.dialogBorder);
-        canvas.put(menuHeight - 1, menuWidth + panelWidth - 1, border.bottomRight, theme.dialogBorder);
+    // Draw detail panel top border (from shared border to right edge)
+    for (auto const col: std::views::iota(menuWidth, std::max(menuWidth, menuWidth + panelWidth - 1)))
+        canvas.put(0, col, border.horizontal, theme.dialogBorder);
+    canvas.put(0, menuWidth + panelWidth - 1, border.topRight, theme.dialogBorder);
 
-        // Draw right border
-        for (auto const row: std::views::iota(1, std::max(1, menuHeight - 1)))
-            canvas.put(row, menuWidth + panelWidth - 1, border.vertical, theme.dialogBorder);
+    // Draw detail panel bottom border
+    for (auto const col: std::views::iota(menuWidth, std::max(menuWidth, menuWidth + panelWidth - 1)))
+        canvas.put(menuHeight - 1, col, border.horizontal, theme.dialogBorder);
+    canvas.put(menuHeight - 1, menuWidth + panelWidth - 1, border.bottomRight, theme.dialogBorder);
 
-        // Fill detail panel interior with background
-        auto const detailInnerWidth = panelWidth - 2; // minus shared border and right border
-        for (auto const row: std::views::iota(1, std::max(1, menuHeight - 1)))
-            canvas.fill(Rect { .x = menuWidth, .y = row, .width = detailInnerWidth, .height = 1 },
-                        ' ',
-                        theme.completionDetail);
+    // Draw right border
+    for (auto const row: std::views::iota(1, std::max(1, menuHeight - 1)))
+        canvas.put(row, menuWidth + panelWidth - 1, border.vertical, theme.dialogBorder);
 
-        // Render styled detail content into a subcanvas
-        auto const detailInnerHeight = menuHeight - 2;
-        auto detailCanvas = canvas.subcanvas(
-            Rect { .x = menuWidth, .y = 1, .width = detailInnerWidth, .height = detailInnerHeight });
-        _detailContent.renderTo(detailCanvas, _detailScrollOffset, detailInnerHeight);
+    // Fill detail panel interior with background
+    auto const detailInnerWidth = panelWidth - 2; // minus shared border and right border
+    for (auto const row: std::views::iota(1, std::max(1, menuHeight - 1)))
+        canvas.fill(Rect { .x = menuWidth, .y = row, .width = detailInnerWidth, .height = 1 },
+                    ' ',
+                    theme.completionDetail);
 
-        _renderedWidth = menuWidth + panelWidth;
-    }
+    // Render styled detail content into a subcanvas
+    auto const detailInnerHeight = menuHeight - 2;
+    auto detailCanvas = canvas.subcanvas(
+        Rect { .x = menuWidth, .y = 1, .width = detailInnerWidth, .height = detailInnerHeight });
+    _detailContent.renderTo(detailCanvas, _detailScrollOffset, detailInnerHeight);
+
+    _renderedWidth = menuWidth + panelWidth;
 }
 
 EventResult CompletionPopup::onEvent(InputEvent const& event)
