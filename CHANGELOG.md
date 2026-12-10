@@ -29,6 +29,95 @@ workflow refuses one without a section here.
   the operating system's report (`sysctlbyname()` on macOS, `getauxval()` on Linux, `elf_aux_info()` on FreeBSD,
   `IsProcessorFeaturePresent()` on Windows); nothing elsewhere. The architecture is the compiler's, so an
   x86-64 process under Rosetta reports what Rosetta offers.
+- **`core::tui::cutToDisplayWidth(text, width)`**: the longest prefix of whole grapheme clusters that fits in a
+  number of display columns.
+- **`core::fs` states its thread-safety guarantee** ([#108](https://github.com/contour-terminal/core-cpp/issues/108)).
+  `IDescriptor` and `IDescriptorFileSystem` now document that one descriptor and one file system may be called
+  from any number of threads at once, every operation included, with their tasks in flight together; that one
+  `IDirectoryStream` takes one call at a time while each `readDirectory()` has a position of its own; that nothing
+  is ordered between concurrent calls beyond the system call each makes (the in-memory model orders them by its
+  lock); and that destroying a descriptor or file system during a call on it stays the caller's to prevent. The
+  native POSIX and Windows file systems and the in-memory model already behaved so; a `[threading]` case per
+  implementation now holds them to it under ThreadSanitizer. No code changed.
+- **`core::cli`: options among the operands, and option names with their prefix only, per command**
+  ([#106](https://github.com/contour-terminal/core-cpp/issues/106)). `Command::optionPlacement =
+  OptionPlacement::Anywhere` reads a known option wherever it stands until a `--` (`compile in.wat -o out.wasm`);
+  `Command::optionNames = OptionNameSpelling::PrefixRequired` takes an option only as `-NAME` or `--NAME`, so a
+  bare word equal to an option's name is an operand. The defaults are the behaviour so far.
+- **`core::async::post(executor, fn)`** (`<core/async/Post.hpp>`,
+  [#56](https://github.com/contour-terminal/core-cpp/issues/56)): runs a callable on any `IExecutor` --
+  `ThreadPoolExecutor`, `EventLoop`, `Strand`, `testing::ManualExecutor` -- in one allocation, a minimal
+  coroutine frame that holds the callable by value and is handed over as `ParkedWork`. It runs once, or,
+  where the executor abandons queued work (a strand's `close()`, a loop's teardown), is destroyed uncalled
+  with its captures released. What the callable throws takes the way a `Strand` task's throw takes. A free
+  function, so `IExecutor` and the `post` members of `Strand` and `EventLoop` are unchanged.
+- **`core-cpp.await-in-assertions`**, a `tree-level` check with a self-test
+  (`scripts/check-await-in-assertions.py`, run by the `style` job), refusing a `co_await` or `co_yield`
+  inside a Catch2 assertion macro (`REQUIRE`, `CHECK`, their `_FALSE`, `_THAT`, `_THROWS*` and
+  `STATIC_` forms, `INFO`, `CAPTURE` and the rest of its table) under `src/` or `tests/`
+  ([#78](https://github.com/contour-terminal/core-cpp/issues/78)). Under GCC, Catch2 also passes the
+  expression to `__builtin_constant_p`, which evaluates it a second time, so the await runs twice; it
+  hung contour's `vthost_test` on GCC 15. Await into a local, then assert on the local
+  (`.agent/rules/testing.md`). `AsyncBufferedReader_test.cpp`'s one such assertion now does.
+- **`core::platform::UniqueFd`** (`<core/platform/UniqueFd.hpp>`, POSIX only), part of
+  [#72](https://github.com/contour-terminal/core-cpp/issues/72): a move-only owner of one file
+  descriptor whose every member is `noexcept`. `-1` is none; `get()`, `isOpen()`, `reset()`,
+  `reset(fd)`, `release()`, and `close()`, which returns the `errno` of a failed close as a
+  `std::error_code`. A close is one `close(2)` call and is never retried on `EINTR`, which on Linux
+  could close a descriptor another thread had just been given. `BasicUniqueFd<Closer>` takes the
+  closer as a seam.
+
+### Fixed
+
+- **`NativeFileSystem::writeFile` and `appendFile` report bytes that never reached the file**
+  ([#79](https://github.com/contour-terminal/core-cpp/issues/79)). They checked the stream after `write()`, which
+  for a small payload only fills its buffer; the bytes reached the file at the flush on close, in the destructor,
+  where a full disk (ENOSPC), a quota (EDQUOT) or a network file system's refusal was discarded and both returned
+  success. They now close the stream before the check and name the operating system's reason.
+- **`core::readFileAsString` reads files whose size is not known in advance**
+  ([#72](https://github.com/contour-terminal/core-cpp/issues/72), part 1). It read `file_size()` bytes, so the files of
+  `/proc` and `/sys`, FIFOs and character devices, which report a size of 0 and make their bytes when read, came back
+  empty with no sign of it. It now reads to the end, with the size only a hint for the capacity.
+- **`VtParser` decodes the legacy Shift+Tab, `CSI Z`** ([#63](https://github.com/contour-terminal/core-cpp/issues/63)).
+  xterm and most terminals send `ESC [ Z` for Shift+Tab when the Kitty keyboard protocol is not in effect, and it
+  produced no event; it now yields `KeyEvent { Tab, Shift }`, the event the Kitty form yields, plus any modifier its
+  parameter carries.
+- **A focus change survives a blur handler that destroys the new focus**
+  ([#70](https://github.com/contour-terminal/core-cpp/issues/70)). `Screen::setFocus()` ran the old focus's
+  `onBlur()`, then told the new one it gained the focus, on freed memory when the blur had destroyed it (a field
+  that commits on blur, and a view rebuilt from the new state). The new focus is now told only while it still holds
+  the focus; otherwise the focus is left unset.
+- **A component that is no longer drawn takes no clicks** ([#67](https://github.com/contour-terminal/core-cpp/issues/67)).
+  A component whose area, clipped to its parent, is empty kept the screen bounds of the last frame that drew it, so
+  a click on cells that now show something else still reached it. It now has empty bounds until it is drawn again.
+- **Box titles and list labels are measured and cut in display columns** ([#68](https://github.com/contour-terminal/core-cpp/issues/68)).
+  `Canvas::drawBox` cut its title by bytes and centred it by its byte count, so a multi-byte title lost characters,
+  sat off-centre, or vanished; `List::render` shortened a label by bytes and could write a lone UTF-8 lead byte
+  before the ellipsis. Both now cut at grapheme-cluster boundaries in display columns.
+- **`core::tui::displayWidth()` counts display columns, and `truncate()` cuts at grapheme clusters.**
+  `displayWidth()` counted code points, so a wide character (CJK, most emoji) counted one column instead of two;
+  `truncate()` could cut inside a cluster. Code that laid text out with them now gets the columns the terminal
+  draws. `truncateToDisplayWidth()` (`MarkdownTable.hpp`) no longer pops bytes, which could leave a partial UTF-8
+  sequence.
+- **In the inline viewport, an overlay below the main content gets its mouse events**
+  ([#66](https://github.com/contour-terminal/core-cpp/issues/66)). Events below the main content were dropped
+  before hit testing, and the main content's height is measured before overlays are drawn, so the lower rows of an
+  overlay reaching below it took no click, scroll or hover. The tooltip stays excluded.
+- **`AcceptLoopHealth` delivers its changes one at a time, in record order** ([#61](https://github.com/contour-terminal/core-cpp/issues/61)).
+  The listener ran outside the lock with nothing serialising it, so a listener that read `snapshot()` and acted on
+  it could be overtaken by another loop's report: a recovery's "clear" landed after a degradation's "raise", and the
+  consumer read all-serving while a surface was degraded. A delivery lock, apart from the state lock, now holds each
+  report from its change until the listener and the forward are told; the listener may still read `snapshot()`, and
+  must not `record()` into the same registry.
+
+### Performance
+
+- **Arming a readiness registration no longer walks every registration** ([#76](https://github.com/contour-terminal/core-cpp/issues/76)).
+  `EpollBackend::arm` and `KqueueBackend::arm` looked for a second registration on the same descriptor by scanning
+  all of them, once per accepted connection, so the cost grew with the connections a loop held (in morph's
+  10,000-user benchmark, 37 % of the I/O thread). They now keep an index of the armed descriptors. kqueue on an
+  M1 Max, attach + arm + disarm + detach of one more descriptor (`core-cpp-bench-readiness-arm`): 36.5 µs with
+  10,000 armed before, 0.84 µs after, flat in the count.
 
 ### Fixed
 

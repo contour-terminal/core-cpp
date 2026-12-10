@@ -420,6 +420,7 @@ core_cpp_add_test(net
         ConnectFlow_test.cpp
         Connector_test.cpp
         EventLoop_test.cpp
+        EventLoopPost_test.cpp
         ExecutorAddressResolver_test.cpp
         HealthProbe_test.cpp
         HttpServer_test.cpp

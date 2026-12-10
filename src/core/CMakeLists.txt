@@ -143,5 +143,8 @@ core_cpp_add_test(base
         Times_test.cpp
         Utf8Path_test.cpp
         Utils_test.cpp
+    # A FIFO, the POSIX stand-in for a /proc file: a size of 0, and bytes made when read.
+    SOURCES_POSIX
+        PosixUtils_test.cpp
     SOURCES_WINDOWS
         WideString_test.cpp)

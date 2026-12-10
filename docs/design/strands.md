@@ -76,7 +76,7 @@ drain slot for ever, and the loop's own `dispatchBatch` would bound nothing.
   pump, and a replacement pump takes over the queue first. The dead pump's frame is left suspended
   at its final point by the exception, and must not be freed until the `resume()` that threw has
   returned; only the thread it threw on can know when that is, so it is freed by the next death on
-  that thread or at thread exit (`detail::DeadPumpReaper`). Under MSVC's `cl` this path is not
+  that thread or at thread exit (`detail::DeadFrameReaper`). Under MSVC's `cl` this path is not
   asserted: an exception crossing coroutine frames is the unwinding interaction `Task_test.cpp`
   already skips for, and on `cl-release` it was measured corrupting the scope chain and crashing
   the harness, while `cl-debug` and `clang-cl` pass.

@@ -233,17 +233,41 @@ namespace detail
     /// @return The pump, suspended.
     inline StrandPump runStrandPump(std::shared_ptr<StrandCore> strand);
 
-    /// Hands @p dead to the calling thread's reaper, which keeps the frame of a pump that ended by
-    /// exception until it is safe to free.
+    /// Hands @p dead to the calling thread's reaper, which keeps the frame of a coroutine that ended
+    /// by exception until it is safe to free: a strand's pump, or a callable `core::async::post`
+    /// carried (`Post.hpp`).
     ///
     /// A coroutine whose `resume()` throws is left suspended at its final point, and nothing may
     /// free it until that `resume()` has returned -- the compiler still marks the frame on the way
     /// out. The thread it threw on is the one thread that knows when that is: the next time it
-    /// buries one, or when it exits, the previous one is long finished. So at most one dead pump
+    /// buries one, or when it exits, the previous one is long finished. So at most one dead frame
     /// per thread is ever held. The reaper is a thread-local with a destructor, defined in the
     /// library so that every image shares one per thread.
-    /// @param dead A pump whose `resume()` is throwing on this thread right now.
-    CORE_ASYNC_API void buryDeadPump(std::coroutine_handle<> dead) noexcept;
+    /// @param dead A coroutine whose `resume()` is throwing on this thread right now.
+    CORE_ASYNC_API void buryDeadFrame(std::coroutine_handle<> dead) noexcept;
+
+#if defined(_MSC_VER) && !defined(__clang__)
+    /// Ends the process for a task that threw out of `resume()`, or a posted call that threw,
+    /// under MSVC's `cl`: a strand's task, and a callable `core::async::post` carried.
+    ///
+    /// A compiler workaround, not platform logic: under `cl` an exception thrown out of a
+    /// coroutine's `resume()` and on through the frames above it was measured corrupting the
+    /// thread's executor scope chain (cl-release; cl-debug and clang-cl are fine), after which
+    /// nothing about the thread can be trusted. So it ends the process at the first frame that
+    /// sees it, with a message saying why.
+    /// @param who Who ran the task, as the message names it: `core::async::Strand` or
+    ///        `core::async::post`.
+    [[noreturn]] inline void taskThrewUnderMsvc(char const* who) noexcept
+    {
+        std::fputs(who, stderr);
+        std::fputs(": a task threw out of resume() (or a posted call threw); under MSVC's cl that "
+                   "exception cannot cross coroutine frames safely, so the process ends (see "
+                   "Strand's documentation)\n",
+                   stderr);
+        std::fflush(stderr);
+        std::terminate();
+    }
+#endif
 
     /// Marks the calling thread as freeing work a refused hand-off abandoned, for as long as it
     /// lives: a submit the freed frames' destructors make to the same strand -- or, for a keyed
@@ -970,7 +994,7 @@ namespace detail
             }
             catch (...)
             {
-                taskThrewUnderMsvc();
+                taskThrewUnderMsvc("core::async::Strand");
             }
 #else
             runTaskAround(entry);
@@ -989,19 +1013,6 @@ namespace detail
             around.call(around.context, RunTask { entry });
             assert(entry.empty() && "an around-task hook must run the task it is given");
         }
-
-#if defined(_MSC_VER) && !defined(__clang__)
-        /// Ends the process for a task that threw out of `resume()`, under MSVC's `cl`.
-        [[noreturn]] static void taskThrewUnderMsvc() noexcept
-        {
-            std::fputs("core::async::Strand: a task threw out of resume() (or a posted call threw); under "
-                       "MSVC's cl that exception cannot cross the strand's coroutine frames safely, so "
-                       "the process ends (see Strand's documentation)\n",
-                       stderr);
-            std::fflush(stderr);
-            std::terminate();
-        }
-#endif
 
         /// The pump's suspension between turns: queued again on the base if work is waiting, idle
         /// if not, and ended if the strand closed or retired.
@@ -1235,13 +1246,13 @@ namespace detail
             // The replacement could not be made or queued, or its first turn ran inline and threw
             // too: that exception is the one that leaves, and this frame is still buried rather
             // than leaked.
-            buryDeadPump(self);
+            buryDeadFrame(self);
             throw;
         }
         // AFTER queuing the replacement: an inline base runs it inside the call above, and a
         // replacement that died too would bury its own frame, freeing this one while it still
         // unwinds. Buried now, it is freed only once this thread next buries one or exits.
-        buryDeadPump(self);
+        buryDeadFrame(self);
         throw;
     }
 
