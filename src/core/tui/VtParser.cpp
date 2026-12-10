@@ -558,11 +558,31 @@ namespace
         return keyCodeAt(range->firstKey, keycode - range->first);
     }
 
-    /// @brief Tells whether a CSI u key code is a printable character: in the BMP, not a control,
-    /// and outside the Private Use Area, where Kitty's functional keys live.
+    /// @brief Tells whether a protocol parameter is a printable character (see isPrintable()).
+    /// @param value The parameter, which nothing but the protocol bounds.
+    constexpr auto isPrintableCodepoint(int value) -> bool
+    {
+        return value > 0 && isPrintable(keyCodeFromCodepoint(static_cast<char32_t>(value)));
+    }
+
+    /// @brief The first and last code of the BMP Private Use Area (U+E000..U+F8FF), which the
+    /// Kitty keyboard protocol reserves in its key field for functional keys: a code there is a key
+    /// or unassigned, never text.
+    constexpr auto FirstKittyFunctionalKeyCode = 57344;
+    constexpr auto LastKittyFunctionalKeyCode = 63743;
+
+    /// @brief Tells whether a CSI u key code is a printable character: any printable code point in
+    /// any plane, except the BMP Private Use Area, which is Kitty's functional keys'.
+    ///
+    /// The protocol cannot report a key that types a BMP private-use character by its key code; only
+    /// its "report associated text" field (flag 16, which this parser neither requests nor reads)
+    /// could carry it. Without "report all keys as escape codes" (flag 8) such a key's text arrives
+    /// as UTF-8, and pasted text arrives in a bracketed paste, where it is text like any other.
     constexpr auto isKittyText(int keycode) -> bool
     {
-        return keycode >= 32 && keycode < 0x10000 && (keycode < 57344 || keycode > 63743);
+        auto const isFunctional =
+            keycode >= FirstKittyFunctionalKeyCode && keycode <= LastKittyFunctionalKeyCode;
+        return !isFunctional && isPrintableCodepoint(keycode);
     }
 
     /// @brief Decodes a CSI u key (Kitty keyboard protocol): key[:shifted[:base]] ; modifiers u.
@@ -579,7 +599,7 @@ namespace
         // from modifiers -- matching legacy terminal behavior where Shift+3 just sends '#' with no
         // modifier info.
         auto effectiveCodepoint = keyInfo.key;
-        if (keyInfo.shiftedKey > 0 && hasModifier(modifier, Modifier::Shift))
+        if (isPrintableCodepoint(keyInfo.shiftedKey) && hasModifier(modifier, Modifier::Shift))
         {
             effectiveCodepoint = keyInfo.shiftedKey;
             modifier &= ~Modifier::Shift;
@@ -609,8 +629,9 @@ namespace
     constexpr auto win32KeyCodepoint(int vkCode, int unicodeChar, int controlKeyState)
         -> std::optional<char32_t>
     {
-        auto const reported =
-            unicodeChar >= 32 ? std::optional { static_cast<char32_t>(unicodeChar) } : std::nullopt;
+        auto const reported = isPrintableCodepoint(unicodeChar)
+                                  ? std::optional { static_cast<char32_t>(unicodeChar) }
+                                  : std::nullopt;
         if (vkCode == vk::Space)
             return U' ';
         if (vkCode >= 'A' && vkCode <= 'Z')

@@ -6,9 +6,12 @@
 #include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
+#include <cstdint>
+#include <format>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -985,6 +988,37 @@ TEST_CASE("VtParser.Utf8.a_four_byte_sequence_is_one_codepoint", "[tui,vtparser]
     CHECK(key->codepoint == U'\U0001F600');
 }
 
+TEST_CASE("VtParser.Utf8.a_typed_codepoint_is_never_a_special_key", "[tui,vtparser]")
+{
+    // U+10001 used to be KeyCode::Tab by its value, U+10000 Enter, U+10002 Backspace, U+10003 Delete
+    // (core-cpp#69). A typed character is reported as itself, whatever its code point.
+    auto const [utf8, cp] =
+        GENERATE(std::pair { std::string_view { "\xF0\x90\x80\x80" }, char32_t { 0x10000 } },
+                 std::pair { std::string_view { "\xF0\x90\x80\x81" }, char32_t { 0x10001 } },
+                 std::pair { std::string_view { "\xF0\x90\x80\x82" }, char32_t { 0x10002 } },
+                 std::pair { std::string_view { "\xF0\x90\x80\x83" }, char32_t { 0x10003 } },
+                 std::pair { std::string_view { "\xF0\x9F\x98\x80" }, char32_t { 0x1F600 } },
+                 std::pair { std::string_view { "\xEE\x82\xB0" }, char32_t { 0xE0B0 } });
+    CAPTURE(static_cast<std::uint32_t>(cp));
+    auto const key = parseKey(utf8);
+    REQUIRE(key.has_value());
+    CHECK(key->codepoint == cp);
+    CHECK(key->key == keyCodeFromCodepoint(cp));
+    CHECK(key->key != KeyCode::Enter);
+    CHECK(key->key != KeyCode::Tab);
+    CHECK(key->key != KeyCode::Backspace);
+    CHECK(key->key != KeyCode::Delete);
+    CHECK(isTextProducingKey(key->key));
+}
+
+TEST_CASE("VtParser.Utf8.a_typed_tab_is_still_the_tab_key", "[tui,vtparser]")
+{
+    auto const key = parseKey("\t");
+    REQUIRE(key.has_value());
+    CHECK(key->key == KeyCode::Tab);
+    CHECK(key->codepoint == 0);
+}
+
 TEST_CASE("VtParser.Utf8.what_is_not_a_scalar_value_is_dropped", "[tui,vtparser]")
 {
     // Each of these decodes, by arithmetic alone, to something no UTF-8 decoder may produce: an
@@ -1367,13 +1401,16 @@ TEST_CASE("VtParser.CSIu.functional_keys_in_the_private_use_area", "[tui,vtparse
 
 TEST_CASE("VtParser.CSIu.codes_without_a_key_are_dropped", "[tui,vtparser]")
 {
-    // A gap inside Kitty's functional range, the rest of the PUA, a code past the BMP, a control.
+    // A gap inside Kitty's functional range, the rest of the PUA, a surrogate, a code past U+10FFFF
+    // (where KeyCode numbers its special keys: CSI 1114112 u must not be Enter), a control.
     auto const seq = GENERATE(std::string_view { "\033[57364u" },
                               std::string_view { "\033[57375u" },
                               std::string_view { "\033[57344u" },
                               std::string_view { "\033[57500u" },
                               std::string_view { "\033[63743u" },
-                              std::string_view { "\033[65536u" },
+                              std::string_view { "\033[55357u" },
+                              std::string_view { "\033[1114112u" },
+                              std::string_view { "\033[1179648u" },
                               std::string_view { "\033[1u" });
     CAPTURE(seq);
     CHECK(parseAll(seq).empty());
@@ -1383,6 +1420,39 @@ TEST_CASE("VtParser.CSIu.the_first_codepoint_past_the_PUA_is_printable", "[tui,v
 {
     auto const key = parseOne<KeyEvent>("\033[63744u");
     CHECK(key.codepoint == U'豈');
+}
+
+TEST_CASE("VtParser.CSIu.a_codepoint_past_the_BMP_is_text_not_a_special_key", "[tui,vtparser]")
+{
+    // Kitty reports a text key by its code point, which may lie past the BMP. U+10000 and U+10001
+    // used to be KeyCode::Enter and KeyCode::Tab (core-cpp#69).
+    auto const cp = GENERATE(char32_t { 0x10000 }, char32_t { 0x10001 }, char32_t { 0x1F600 });
+    CAPTURE(static_cast<std::uint32_t>(cp));
+    auto const key = parseOne<KeyEvent>(std::format("\033[{}u", static_cast<std::uint32_t>(cp)));
+    CHECK(key.codepoint == cp);
+    CHECK(key.key == keyCodeFromCodepoint(cp));
+    CHECK(key.key != KeyCode::Enter);
+    CHECK(key.key != KeyCode::Tab);
+}
+
+TEST_CASE("VtParser.CSIu.a_shifted_key_that_is_not_a_character_is_ignored", "[tui,vtparser]")
+{
+    // CSI 97:1114112;2u: a shifted-key field past U+10FFFF, where KeyCode numbers Enter. It is no
+    // character, so it does not replace the key: the event stays Shift+a, never Enter.
+    auto const key = parseOne<KeyEvent>("\033[97:1114112;2u");
+    CHECK(key.key == keyCodeFromCodepoint(U'a'));
+    CHECK(key.codepoint == U'a');
+    CHECK(key.modifiers == Modifier::Shift);
+}
+
+TEST_CASE("VtParser.Win32Input.a_reported_character_past_U10FFFF_is_not_a_key", "[tui,vtparser]")
+{
+    // VK 'A' with a bogus reported character of 1114112, KeyCode::Enter's value: the letter types
+    // itself instead; a key with no letter of its own types nothing.
+    auto const key = parseOne<KeyEvent>("\033[65;30;1114112;1;0;1_");
+    CHECK(key.key == keyCodeFromCodepoint(U'a'));
+    CHECK(key.codepoint == U'a');
+    CHECK(parseAll("\033[186;0;1114112;1;0;1_").empty());
 }
 
 TEST_CASE("VtParser.Win32Input.a_key_without_a_character_is_dropped", "[tui,vtparser]")

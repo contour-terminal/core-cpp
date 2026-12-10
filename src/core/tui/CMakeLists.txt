@@ -276,6 +276,7 @@ core_cpp_add_test(tui NAME tui_core
         HeadlessSurface_test.cpp
         InputField_test.cpp
         KeyBindings_test.cpp
+        KeyCode_test.cpp
         MarkdownHtml_test.cpp
         MarkdownRenderer_test.cpp
         MarkdownTable_test.cpp

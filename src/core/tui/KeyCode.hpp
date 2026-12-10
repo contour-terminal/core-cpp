@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
+#include <array>
 #include <cstdint>
 
 namespace core::tui
@@ -8,17 +9,22 @@ namespace core::tui
 
 /// @brief Key codes for keyboard events.
 ///
-/// Printable characters use their Unicode codepoint directly (cast to KeyCode).
-/// Non-printable keys use values in the 0x10000+ range to avoid collision.
-/// Kitty-specific keys use values in the 0x20000+ range.
+/// A typed character is its Unicode code point, cast to KeyCode: every value from 0 to U+10FFFF
+/// is a character and nothing else. The keys that are not characters are numbered past the code
+/// point space, so no character can ever be mistaken for one (core-cpp#69):
+/// - 0x110000 onwards: the non-printable keys (Enter, Tab, the cursor keys, F1 to F12).
+/// - 0x120000 onwards: the keys only the Kitty keyboard protocol reports, in Kitty's own order.
+///
+/// The values are not a wire format: Kitty's functional keys arrive as Private Use Area codes
+/// (57344 to 63743) and VtParser translates them; a KeyCode never is one.
 enum class KeyCode : std::uint32_t
 {
     /// Sentinel for "no key" (also the null Unicode codepoint). Used when a
     /// KeyEvent/KeyChord carries its value in the codepoint field instead.
     None = 0,
 
-    // Non-printable keys (above Unicode BMP to avoid collision with codepoints)
-    Enter = 0x10000,
+    // Non-printable keys, past U+10FFFF so that no code point is one of them.
+    Enter = 0x110000,
     Tab,
     Backspace,
     Delete,
@@ -46,12 +52,13 @@ enum class KeyCode : std::uint32_t
     F12,
 
     // ========================================================================
-    // Kitty keyboard protocol special keys (0x20000+ range)
-    // These correspond to Kitty's Private Use Area keycodes (57344-63743)
+    // Kitty keyboard protocol special keys (0x120000+ range)
+    // Kitty reports these as Private Use Area codes (57344-63743); they follow Kitty's order, so
+    // that VtParser maps each run of Kitty codes to a run of enumerators by an offset.
     // ========================================================================
 
     // Lock/System keys
-    CapsLock = 0x20000,
+    CapsLock = 0x120000,
     ScrollLock,
     NumLock,
     PrintScreen,
@@ -157,23 +164,52 @@ enum class KeyCode : std::uint32_t
            || (key >= KeyCode::LeftShift && key <= KeyCode::IsoLevel5Shift); // Modifier keys
 }
 
+/// @brief The last Unicode code point; KeyCode numbers its non-character keys past it.
+constexpr auto MaxCodepoint = char32_t { 0x10FFFF };
+
+// Each range of non-character keys starts past the code point space, and past the range before it.
+static_assert(static_cast<char32_t>(KeyCode::Enter) > MaxCodepoint);
+static_assert(KeyCode::CapsLock > KeyCode::F12);
+
+/// @brief A run of code points, inclusive, that a user cannot type as text.
+struct CodepointRange
+{
+    char32_t first; ///< The first code point of the run.
+    char32_t last;  ///< The last code point of the run, inclusive.
+};
+
+/// @brief The code points below U+10FFFF that are not printable characters: the C0 controls, DEL
+/// and the C1 controls, the UTF-16 surrogates, and the noncharacters of the Arabic Presentation
+/// Forms-A block. The two noncharacters that end every plane (U+xxFFFE, U+xxFFFF) are a rule, not
+/// a run, and isPrintable() tests them by their low bits.
+constexpr auto NonPrintableCodepoints = std::array {
+    CodepointRange { .first = 0x0000, .last = 0x001F },
+    CodepointRange { .first = 0x007F, .last = 0x009F },
+    CodepointRange { .first = 0xD800, .last = 0xDFFF },
+    CodepointRange { .first = 0xFDD0, .last = 0xFDEF },
+};
+
 /// @brief Checks whether a key code represents a printable Unicode character.
 /// @param key The key code to test.
-/// @return True if the key code is a printable codepoint.
-///
-/// Excludes Kitty's Private Use Area (57344-63743) which is used for special keys
-/// like CapsLock, NumLock, modifier keys, keypad keys, and media keys.
+/// @return True if the key code is a Unicode scalar value that is neither a control nor a
+///         noncharacter -- whatever its plane, the Private Use Area included (Nerd Font and
+///         powerline glyphs live there). False for every special key, all of which lie past
+///         U+10FFFF.
 [[nodiscard]] constexpr auto isPrintable(KeyCode key) noexcept -> bool
 {
-    auto const value = static_cast<std::uint32_t>(key);
-    // Printable if: >= 32 (space) AND below special key range (0x10000)
-    // AND not in Kitty PUA range (57344-63743)
-    return value >= 32 && value < 0x10000 && (value < 57344 || value > 63743);
+    auto const value = static_cast<char32_t>(key);
+    if (value > MaxCodepoint || (value & 0xFFFE) == 0xFFFE)
+        return false;
+    for (auto const& range: NonPrintableCodepoints)
+        if (value >= range.first && value <= range.last)
+            return false;
+    return true;
 }
 
 /// @brief Converts a Unicode codepoint to a KeyCode.
 /// @param codepoint The Unicode codepoint.
-/// @return The corresponding KeyCode.
+/// @return The corresponding KeyCode: the code point itself, which for a code point up to U+10FFFF
+///         is never a special key.
 [[nodiscard]] constexpr auto keyCodeFromCodepoint(char32_t codepoint) noexcept -> KeyCode
 {
     return static_cast<KeyCode>(codepoint);

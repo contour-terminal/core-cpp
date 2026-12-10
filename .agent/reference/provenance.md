@@ -895,7 +895,8 @@ others in notes.
 | `src/core/tui/KeyBindings.cpp` | contour-terminal/endo | `src/tui/KeyBindings.cpp` | `f774a210ce989e5947b8f61d715068b1dc96088c` | - |
 | `src/core/tui/KeyBindings.hpp` | contour-terminal/endo | `src/tui/KeyBindings.hpp` | `f774a210ce989e5947b8f61d715068b1dc96088c` | - |
 | `src/core/tui/KeyBindings_test.cpp` | contour-terminal/endo | `src/tui/KeyBindings_test.cpp` | `f774a210ce989e5947b8f61d715068b1dc96088c` | - |
-| `src/core/tui/KeyCode.hpp` | contour-terminal/endo | `src/tui/KeyCode.hpp` | `f774a210ce989e5947b8f61d715068b1dc96088c` | the upstream `NOLINT(readability-enum-initial-value)` on `enum class KeyCode` is gone -- `src/core/tui/.clang-tidy` disables the check for this directory instead; `isPrintable()`'s private-use test is rewritten by De Morgan |
+| `src/core/tui/KeyCode.hpp` | contour-terminal/endo | `src/tui/KeyCode.hpp` | `f774a210ce989e5947b8f61d715068b1dc96088c` | the upstream `NOLINT(readability-enum-initial-value)` on `enum class KeyCode` is gone -- `src/core/tui/.clang-tidy` disables the check for this directory instead; the non-character keys are renumbered past U+10FFFF (0x110000, Kitty's from 0x120000) and `isPrintable()` accepts every printable scalar value, private-use and past-BMP ones included (core-cpp#69) |
+| `src/core/tui/KeyCode_test.cpp` | origin: core-cpp | - | - | the numbering and `isPrintable()` (core-cpp#69) |
 | `src/core/tui/List.cpp` | contour-terminal/endo | `src/tui/List.cpp` | `f774a210ce989e5947b8f61d715068b1dc96088c` | - |
 | `src/core/tui/List.hpp` | contour-terminal/endo | `src/tui/List.hpp` | `f774a210ce989e5947b8f61d715068b1dc96088c` | - |
 | `src/core/tui/LogPanel.cpp` | contour-terminal/endo | `src/tui/LogPanel.cpp` | `f774a210ce989e5947b8f61d715068b1dc96088c` | spells the constants `LogPanel.hpp` renames |

@@ -6,11 +6,14 @@
 #include <core/tui/InputField.hpp>
 #include <core/tui/TextDecorator.hpp>
 #include <core/tui/Theme.hpp>
+#include <core/tui/VtParser.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
 #include <ranges>
+#include <string>
+#include <string_view>
 #include <type_traits>
 
 using core::ManualClock;
@@ -63,6 +66,33 @@ TEST_CASE("InputField.insert_characters")
 
     CHECK(field.text() == "hello");
     CHECK(field.cursor() == 5);
+}
+
+TEST_CASE("InputField.typed_characters_past_the_BMP_and_in_the_PUA_are_text")
+{
+    // a, U+1F600, U+E0B0 (a powerline glyph, in the Private Use Area), b -- as the terminal sends
+    // them, through VtParser. Both middle characters used to be dropped (core-cpp#69).
+    auto const typed = std::string { "a\xF0\x9F\x98\x80\xEE\x82\xB0" } + 'b';
+    auto parser = VtParser {};
+    InputField field;
+    for (auto const& event: parser.feed(typed))
+        (void) field.processEvent(event);
+
+    CHECK(field.text() == typed);
+}
+
+TEST_CASE("InputField.typed_codepoints_that_used_to_be_special_keys_are_text")
+{
+    // U+10000 .. U+10003 were KeyCode::Enter, Tab, Backspace and Delete by their value (core-cpp#69):
+    // typing them must insert them, not submit, complete or delete.
+    auto parser = VtParser {};
+    InputField field;
+    auto const typed =
+        std::string_view { "x\xF0\x90\x80\x80\xF0\x90\x80\x81\xF0\x90\x80\x82\xF0\x90\x80\x83" };
+    for (auto const& event: parser.feed(typed))
+        CHECK(field.processEvent(event) != InputFieldAction::Submit);
+
+    CHECK(field.text() == typed);
 }
 
 TEST_CASE("InputField.backspace")

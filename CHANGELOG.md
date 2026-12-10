@@ -9,6 +9,13 @@ workflow refuses one without a section here.
 
 ## [Unreleased]
 
+### Breaking
+
+- **`core::tui::KeyCode`'s special keys have new values** ([#69](https://github.com/contour-terminal/core-cpp/issues/69)):
+  the non-printable keys start at `0x110000` instead of `0x10000`, and the Kitty keys at `0x120000` instead of
+  `0x20000`; the names and their order within each range are unchanged. Code that names the enumerators needs no
+  change. Code that stored a `KeyCode` as a number, or compared one with a literal, re-derives it from the names.
+
 ### Added
 
 - **`core::Sha256` hashes on the CPU's SHA-256 instructions** ([#112](https://github.com/contour-terminal/core-cpp/issues/112)):
@@ -102,6 +109,15 @@ workflow refuses one without a section here.
   xterm and most terminals send `ESC [ Z` for Shift+Tab when the Kitty keyboard protocol is not in effect, and it
   produced no event; it now yields `KeyEvent { Tab, Shift }`, the event the Kitty form yields, plus any modifier its
   parameter carries.
+- **A typed character reaches `InputField` whatever its code point** ([#69](https://github.com/contour-terminal/core-cpp/issues/69)).
+  `KeyCode` numbered its special keys inside the code point space (Enter at U+10000, Kitty's keys from U+20000), so
+  `isPrintable()` rejected every character past the BMP (emoji, CJK Extension B) and the Private Use Area (Nerd
+  Font and powerline glyphs), and `InputField`, `Dialog` and `List` dropped them; worse, a typed U+10000 to U+10003
+  *was* Enter, Tab, Backspace and Delete. The special keys now lie past U+10FFFF, so `keyCodeFromCodepoint()` never
+  yields one, and `isPrintable()` accepts every scalar value that is not a control, a surrogate or a noncharacter.
+  In the Kitty keyboard protocol a key code in U+E000..U+F8FF is still a functional key or nothing, as the protocol
+  reserves that range; a code past the BMP is now text, and a shifted key or a Win32-input-mode character that is no
+  printable character is ignored rather than read as a key. The enumerators' **values** change (see **Breaking**).
 - **A focus change survives a blur handler that destroys the new focus**
   ([#70](https://github.com/contour-terminal/core-cpp/issues/70)). `Screen::setFocus()` ran the old focus's
   `onBlur()`, then told the new one it gained the focus, on freed memory when the blur had destroyed it (a field

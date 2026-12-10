@@ -24,8 +24,8 @@
 # net and testing, where nothing is over it.
 #
 # `readability-enum-initial-value` is off, for `core::tui::KeyCode`: an enumeration whose
-# enumerators are grouped into numbered ranges (Unicode codepoints, then 0x10000 for the
-# non-printable keys, then 0x20000 for Kitty's) initializes the first of each range and lets the
+# enumerators are grouped into numbered ranges (Unicode codepoints, then 0x110000 for the
+# non-printable keys, then 0x120000 for Kitty's) initializes the first of each range and lets the
 # rest follow. The check reads that as inconsistent, and its two options
 # (AllowExplicitZeroFirstInitialValue, AllowExplicitSequentialInitialValues) do not cover it.
 # Satisfying it would mean spelling out a hundred values, where the point is that they are
