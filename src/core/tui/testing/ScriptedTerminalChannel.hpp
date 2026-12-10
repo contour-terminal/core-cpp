@@ -44,8 +44,8 @@ enum class TerminalPresence : std::uint8_t
 /// @brief A scripted terminal: its answers, and a record of what it was sent.
 struct ScriptedTerminal
 {
-    TerminalPresence presence = TerminalPresence::Present;
-    ChannelAccess access = ChannelAccess::ReadWrite;
+    TerminalPresence presence = TerminalPresence::Present; ///< Whether opening the terminal succeeds.
+    ChannelAccess access = ChannelAccess::ReadWrite;       ///< What the opened channel reports as its access.
     std::optional<int> decModeStatus;          ///< Answer to `CSI ? 5522 $ p`; nullopt: no answer.
     bool answersDeviceAttributes = true;       ///< Whether `CSI c` (DA1) is answered.
     std::optional<std::string> writeStatus;    ///< OSC 5522 status (`DONE`, `EPERM`, ...); nullopt: none.

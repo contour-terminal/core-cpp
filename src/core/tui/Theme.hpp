@@ -44,7 +44,7 @@ struct ColorPalette
 struct Theme
 {
     // Color palette
-    ColorPalette colors;
+    ColorPalette colors; ///< The general palette.
 
     // Common styles
     Style textNormal; ///< Normal text style.
@@ -110,7 +110,7 @@ struct Theme
         RgbColor badge;          ///< Badge background color.
         RgbColor badgeText;      ///< Badge text color.
         RgbColor clock;          ///< Clock text color.
-    } promptColors;
+    } promptColors;              ///< Colors of the prompt.
 
     // Syntax highlighting palette
     /// @brief Colors used by the syntax highlighter for different token categories.
@@ -127,7 +127,7 @@ struct Theme
         RgbColor type;        ///< Type names.
         RgbColor function;    ///< Shell builtins (cd, export, etc.).
         RgbColor defaultText; ///< Default/unclassified text.
-    } syntaxColors;
+    } syntaxColors;           ///< Colors of shell syntax highlighting.
 
     // Agent mode color palette
     /// @brief Colors used by the agent mode UI (input bar, spinner, status).
@@ -141,10 +141,10 @@ struct Theme
         RgbColor executeModeText;   ///< "execute" mode indicator color (red).
         RgbColor pathGradientStart; ///< Path gradient start color (blue).
         RgbColor pathGradientEnd;   ///< Path gradient end color (teal).
-    } agentColors;
+    } agentColors;                  ///< Colors of the agent mode UI.
 
     // Border style
-    BorderStyle borderStyle = BorderStyle::Rounded;
+    BorderStyle borderStyle = BorderStyle::Rounded; ///< The box-drawing style of borders.
 };
 
 /// @brief Returns the default dark theme.

@@ -28,8 +28,9 @@ enum class CaseRule : std::uint8_t
     Insensitive, ///< They name one (Windows; ASCII letters are folded).
 };
 
-/// Whether a name may end in a dot or a space, which Windows strips from a name it opens, so that
-/// `x.` and `x` would name one file.
+/// Whether a name may end in a dot or a space.
+///
+/// Windows strips both from a name it opens, so that `x.` and `x` would name one file.
 enum class TrailingDotsAndSpaces : std::uint8_t
 {
     Allowed, ///< An ordinary character at the end, too (POSIX).
@@ -64,11 +65,13 @@ struct PathPolicy
 /// @return The rules of the operating system this was built for, chosen by the build.
 [[nodiscard]] CORE_FS_API PathPolicy const& nativePathPolicy() noexcept;
 
-/// Whether a symbolic link's @p target names a root rather than a place relative to the link: it
-/// starts with one of @p policy's target separators (`/etc`; under the Windows rules also `\x`,
-/// `\\server\share` and `\\?\C:\`), or its first component holds one of its volume separators
-/// (`C:`, `C:x`, `C:\x`). Under the POSIX rules `\x` and `C:x` are relative names. A relative target
-/// that climbs out of a root (`../x`) is not rooted; resolution refuses it where it leaves.
+/// Whether a symbolic link's @p target names a root rather than a place relative to the link.
+///
+/// It does when it starts with one of @p policy's target separators (`/etc`; under the Windows
+/// rules also `\x`, `\\server\share` and `\\?\C:\x`), or its first component holds one of its
+/// volume separators (`C:`, `C:x`, `C:\x`). Under the POSIX rules `\x` and `C:x` are relative
+/// names. A relative target that climbs out of a root (`../x`) is not rooted; resolution refuses it
+/// where it leaves.
 /// Every link a walk follows and every `symlinkAt` asks this, so the rule has one definition.
 /// A bool: the name asks the question.
 /// @param target The link's target, as stored.

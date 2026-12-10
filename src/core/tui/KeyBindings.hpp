@@ -88,8 +88,8 @@ struct CORE_TUI_CORE_API KeyChord
 /// Info about a bindable edit action (name + short description).
 struct EditActionInfo
 {
-    std::string_view name;
-    std::string_view description;
+    std::string_view name;        ///< The action's name, as key-binding configuration spells it.
+    std::string_view description; ///< What the action does, for help and command listings.
 };
 
 /// Returns all bindable edit actions with their descriptions.

@@ -29,6 +29,7 @@ using core::fs::test::bytesOf;
 using core::fs::test::DescriptorFixture;
 using core::fs::test::Outcome;
 using core::fs::test::outcomeOf;
+using core::fs::test::secretOf;
 using core::fs::test::SymlinkSupport;
 using core::fs::test::textOf;
 
@@ -67,6 +68,14 @@ constexpr auto ParkRows = std::to_array<ParkRow>({
     { "append",
       [](ParkContext c) -> core::async::Task<Outcome> {
           co_return outcomeOf(co_await c.file->append(bytesOf("x")));
+      } },
+    { "writeSecret",
+      [](ParkContext c) -> core::async::Task<Outcome> {
+          co_return outcomeOf(co_await c.file->writeSecret(secretOf("x"), 0));
+      } },
+    { "appendSecret",
+      [](ParkContext c) -> core::async::Task<Outcome> {
+          co_return outcomeOf(co_await c.file->appendSecret(secretOf("x")));
       } },
     { "advise",
       [](ParkContext c) -> core::async::Task<Outcome> {
