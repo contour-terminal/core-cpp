@@ -39,6 +39,7 @@
 #include <array>
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <expected>
 #include <filesystem>
 #include <memory>
@@ -55,6 +56,14 @@ struct CertKeyPem
 {
     std::string certPem; ///< The X.509 certificate in PEM.
     std::string keyPem;  ///< The private key in PEM (unencrypted).
+};
+
+/// How @c SelfSignedOptions::subjectNames become subjectAltName entries.
+enum class SubjectNameEntries : std::uint8_t
+{
+    ByForm = 0, ///< An IP entry for a name that parses as an address literal, a DNS entry otherwise.
+    DnsOnly,    ///< A DNS entry for every name, an address literal included: a certificate that names
+                ///< an address only as text, which a test of a client's IP-literal check needs.
 };
 
 /// What a generated self-signed certificate says, and for how long.
@@ -79,6 +88,9 @@ struct SelfSignedOptions
     /// certificate is labelled. A name containing a comma is refused: it is the separator of the
     /// list OpenSSL parses, so it would silently add an entry nobody asked for.
     std::vector<std::string> subjectNames {};
+
+    /// How @c subjectNames are written: by their form, unless a test needs an address as text.
+    SubjectNameEntries subjectNameEntries = SubjectNameEntries::ByForm;
 
     /// How long the certificate is valid for, from now.
     std::chrono::seconds validity = DefaultValidity;

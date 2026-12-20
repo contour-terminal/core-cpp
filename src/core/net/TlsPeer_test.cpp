@@ -239,7 +239,9 @@ TEST_CASE("Tls.ipLiteralAuthority", "[net][tls][tlspeer]")
         // "127.0.0.1" as a dNSName is text, not an address: an IP literal is matched against the
         // iPAddress entries alone, so this certificate does not name the peer.
         auto const material = core::net::generateSelfSignedCertificate(
-            { .commonName = "dns-only", .subjectNames = { "localhost" } });
+            { .commonName = "dns-only",
+              .subjectNames = { "127.0.0.1" },
+              .subjectNameEntries = core::net::SubjectNameEntries::DnsOnly });
         REQUIRE(material.has_value());
         auto loopback = makeTlsLoopback(StrictTlsPeer::server(*material));
         auto const context = clientTrusting(material->certPem);

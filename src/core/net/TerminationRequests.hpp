@@ -14,9 +14,17 @@
 ///
 /// **Windows** installs a console control handler (`SetConsoleCtrlHandler`) that records the request
 /// and wakes the loop through a @c platform::Wakeup. Ctrl-C and Ctrl-Break are @c Interrupt; closing
-/// the console, logging off and shutting down are @c ConsoleClose. The system ends the process when
-/// the handler of a close returns, so that one is a notice rather than a request a program can
-/// serve to completion.
+/// the console, logging off and shutting down are @c ConsoleClose. The system ends the process as
+/// soon as the handler of a close returns, so for those the handler does not return at once: it
+/// holds the system's thread until the owner calls @c ITerminationRequests::acknowledge -- having
+/// done what it does before it ends -- or the object is destroyed, and for at most
+/// @c ConsoleCloseGrace, inside the few seconds Windows grants before it ends the process anyway.
+///
+/// **Inherited by a forked child (POSIX).** `fork` copies the handler and the pipe: until the child
+/// calls `exec` -- which resets a caught signal to its default and closes the close-on-exec pipe --
+/// a SIGINT or SIGTERM sent to the child is written into the PARENT's pipe, and the parent's next
+/// wait answers it. A child that runs on without `exec` sets the dispositions it wants first. A
+/// Windows child process inherits neither.
 ///
 /// **One per process, and a partition with @c platform::SignalHandler.** Signal dispositions are
 /// process-wide, so the factory claims SIGINT and SIGTERM through @c platform::SignalClaim and refuses
@@ -29,6 +37,7 @@
 #include <core/net/NetError.hpp>
 #include <core/net/NetExport.hpp>
 
+#include <chrono>
 #include <cstdint>
 #include <expected>
 #include <memory>
@@ -68,11 +77,20 @@ enum class TerminationSetupError : std::uint8_t
     SystemError,        ///< The operating system refused the pipe, the handler or the wakeup.
 };
 
+/// How long, at most, the Windows console handler holds a @c TerminationRequest::ConsoleClose for
+/// @c ITerminationRequests::acknowledge: under the five seconds Windows waits on a closed console
+/// before it ends the process regardless.
+inline constexpr auto ConsoleCloseGrace = std::chrono::milliseconds { 4500 };
+
 /// The termination requests made to this process, one at a time.
+///
+/// **Destroy it on its loop's thread**, or with the loop not running: destruction tells the loop
+/// that the channel a wait may be parked on is closing, which only the loop's own thread may do.
 class ITerminationRequests
 {
   public:
     ITerminationRequests() = default;
+    /// Restores the dispositions the factory found; on the loop's thread, or with it not running.
     virtual ~ITerminationRequests() = default;
     ITerminationRequests(ITerminationRequests const&) = delete;
     ITerminationRequests& operator=(ITerminationRequests const&) = delete;
@@ -88,6 +106,13 @@ class ITerminationRequests
     /// @return The request; or a @c NetError if the loop refused to watch the channel.
     /// @throws async::OperationCancelled when the awaiting flow's stop token is triggered.
     [[nodiscard]] virtual async::Task<std::expected<TerminationRequest, NetError>> waitForRequest() = 0;
+
+    /// Says that the requests answered so far have been acted on, as far as the program will before
+    /// it ends: on Windows, the held @c TerminationRequest::ConsoleClose handler returns, and the
+    /// system ends the process. Call it once the shutdown a close asks for has done what must be
+    /// done; without it, a close ends the process after @c ConsoleCloseGrace. Nothing waits for it
+    /// on POSIX, where it does nothing. Callable from any thread.
+    virtual void acknowledge() noexcept = 0;
 };
 
 /// Starts receiving termination requests for this process.

@@ -11,6 +11,8 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <sys/wait.h>
+
 #include <atomic>
 #include <chrono>
 #include <csignal>
@@ -18,11 +20,13 @@
 #include <future>
 #include <memory>
 #include <optional>
+#include <string>
 #include <thread>
 #include <tuple>
 #include <vector>
 
 #include <pthread.h>
+#include <spawn.h>
 
 using core::net::EventLoop;
 using core::net::ITerminationRequests;
@@ -71,6 +75,23 @@ core::async::Task<void> raiseLater(EventLoop* loop, int signal)
 /// A handler with nothing to do, whose address says "the disposition the test installed".
 extern "C" void sentinelHandler(int /*signal*/)
 {
+}
+
+/// Runs posix/ExitWithClaimsChild.cpp in @p mode and waits for it.
+/// @return Its exit code; empty if it did not start or did not exit normally (a signal: an abort).
+[[nodiscard]] std::optional<int> exitCodeOfChild(std::string mode)
+{
+    auto path = std::string { CORE_CPP_EXIT_WITH_CLAIMS_CHILD };
+    auto arguments = std::array<char*, 3> { path.data(), mode.data(), nullptr };
+    // No environment: the child reads none, and `environ` is declared differently on every system.
+    auto environment = std::array<char*, 1> { nullptr };
+    auto child = pid_t {};
+    if (::posix_spawn(&child, path.c_str(), nullptr, nullptr, arguments.data(), environment.data()) != 0)
+        return std::nullopt;
+    auto status = 0;
+    if (::waitpid(child, &status, 0) != child || !WIFEXITED(status))
+        return std::nullopt;
+    return WEXITSTATUS(status);
 }
 
 /// @return The handler @p signal is disposed to now.
@@ -204,4 +225,20 @@ TEST_CASE("TerminationRequests.destroyedWhileWaiting", "[net][termination]")
         RequestDeadline);
     CHECK(finished);
     CHECK(cancelled);
+}
+
+TEST_CASE("TerminationRequests.exitWhileHeld", "[net][termination]")
+{
+    // A process that returns from main still holding signals -- an `std::exit` with a live Shell,
+    // whose ~Shell is what calls SignalHandler::restore() -- releases its claim during static
+    // destruction, after the claim registry would have been destroyed were it an ordinary static.
+    SECTION("a SignalHandler never restored")
+    {
+        CHECK(exitCodeOfChild("signal-handler") == 0);
+    }
+
+    SECTION("termination requests still alive")
+    {
+        CHECK(exitCodeOfChild("termination-requests") == 0);
+    }
 }

@@ -494,6 +494,23 @@ TEST_CASE("FreeBSD trust rows", "[net][tls][truststore]")
         files.addFile("/usr/local/share/certs/ca-root-nss.crt", pem(0) + pem(1));
         CHECK(anchorCount(loadFileStore(files, FakeEnvironment {})) == 2);
     }
+    SECTION("an empty directory is absent, and the package bundle behind it is read")
+    {
+        // A jail whose certctl found nothing to trust, or untrusted all of it, leaves the directory
+        // with no <hash>.<n> entry; the package bundle must still be found.
+        auto files = InMemoryFileSystem {};
+        files.addDirectory("/etc/ssl/certs");
+        files.addFile("/usr/local/share/certs/ca-root-nss.crt", pem(0) + pem(1));
+        CHECK(anchorCount(loadFileStore(files, FakeEnvironment {})) == 2);
+    }
+
+    SECTION("a directory with no hashed entry is absent too")
+    {
+        auto files = InMemoryFileSystem {};
+        files.addFile("/etc/ssl/certs/README", "not a certificate");
+        files.addFile("/usr/local/share/certs/ca-root-nss.crt", pem(0));
+        CHECK(anchorCount(loadFileStore(files, FakeEnvironment {})) == 1);
+    }
 }
 
 TEST_CASE("every table row, alone on a machine, is what the store reads", "[net][tls][truststore]")
@@ -723,6 +740,10 @@ TEST_CASE("a verifier is asked for the name as the certificate check reads it",
         { .given = "127.0.0.1", .checked = "127.0.0.1", .sni = "" },
         { .given = "[::1]", .checked = "::1", .sni = "" },
         { .given = "fe80::1%eth0", .checked = "fe80::1", .sni = "" },
+        // An address in any spelling reaches the verifier canonical, as inet_ntop writes it: the
+        // platform verifiers compare text, and "0:0::1" is no spelling of a certificate's ::1 there.
+        { .given = "0:0::1", .checked = "::1", .sni = "" },
+        { .given = "[0:0:0:0:0:0:0:1]", .checked = "::1", .sni = "" },
     };
     for (auto const& row: rows)
     {

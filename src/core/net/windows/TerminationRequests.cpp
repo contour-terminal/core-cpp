@@ -5,7 +5,8 @@
 //
 // The system runs a console control handler on a thread of its own, so the queue it appends to is
 // guarded by a mutex rather than kept in lock-free atomics: unlike a POSIX signal handler, that
-// thread may take a lock.
+// thread may take a lock -- and may block, which a close needs: the system ends the process when the
+// handler of a close returns, so that handler waits for the owner's acknowledge(), bounded.
 #include <core/net/TerminationRequests.hpp>
 
 #include <core/async/Task.hpp>
@@ -15,13 +16,16 @@
 #include <core/platform/Wakeup.hpp>
 
 #include <array>
+#include <condition_variable>
 #include <csignal>
+#include <cstdint>
 #include <deque>
 #include <expected>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <stdexcept>
+#include <tuple>
 #include <utility>
 
 #include <windows.h>
@@ -31,20 +35,39 @@ namespace core::net
 
 namespace
 {
-    /// One console control event, and the request it is.
+    /// When the console handler returns for an event.
+    enum class HandlerReturn : std::uint8_t
+    {
+        AtOnce = 0,       ///< The process lives on after the handler returns: nothing to wait for.
+        WhenAcknowledged, ///< The system ends the process when the handler returns: it waits for
+                          ///< acknowledge() or destruction, for at most ConsoleCloseGrace.
+    };
+
+    /// One console control event, the request it is, and when its handler returns.
     struct ControlRow
     {
         DWORD control;
         TerminationRequest request;
+        HandlerReturn handlerReturn;
     };
 
     /// The console control events termination requests answer. A new one is a row here.
     constexpr auto ControlRows = std::array {
-        ControlRow { .control = CTRL_C_EVENT, .request = TerminationRequest::Interrupt },
-        ControlRow { .control = CTRL_BREAK_EVENT, .request = TerminationRequest::Interrupt },
-        ControlRow { .control = CTRL_CLOSE_EVENT, .request = TerminationRequest::ConsoleClose },
-        ControlRow { .control = CTRL_LOGOFF_EVENT, .request = TerminationRequest::ConsoleClose },
-        ControlRow { .control = CTRL_SHUTDOWN_EVENT, .request = TerminationRequest::ConsoleClose },
+        ControlRow { .control = CTRL_C_EVENT,
+                     .request = TerminationRequest::Interrupt,
+                     .handlerReturn = HandlerReturn::AtOnce },
+        ControlRow { .control = CTRL_BREAK_EVENT,
+                     .request = TerminationRequest::Interrupt,
+                     .handlerReturn = HandlerReturn::AtOnce },
+        ControlRow { .control = CTRL_CLOSE_EVENT,
+                     .request = TerminationRequest::ConsoleClose,
+                     .handlerReturn = HandlerReturn::WhenAcknowledged },
+        ControlRow { .control = CTRL_LOGOFF_EVENT,
+                     .request = TerminationRequest::ConsoleClose,
+                     .handlerReturn = HandlerReturn::WhenAcknowledged },
+        ControlRow { .control = CTRL_SHUTDOWN_EVENT,
+                     .request = TerminationRequest::ConsoleClose,
+                     .handlerReturn = HandlerReturn::WhenAcknowledged },
     };
 
     /// The signal numbers claimed, so that a platform::SignalHandler -- whose console handler is its
@@ -56,13 +79,20 @@ namespace
     struct SharedState
     {
         std::mutex mutex;
+        std::condition_variable acknowledged;    ///< Notified by acknowledge() and by destruction.
         std::deque<TerminationRequest> requests; ///< Not yet answered, oldest first.
         platform::Wakeup* wakeup = nullptr;      ///< The live object's, or null.
+        std::uint64_t held = 0;                  ///< Requests whose handler waits for acknowledge().
+        std::uint64_t acknowledgedThrough = 0;   ///< The value of @c held at the last acknowledge().
     };
 
+    /// @return The state, which is never destroyed: an object alive when the process exits is
+    ///         destroyed during static destruction, after an ordinary static would have been, and the
+    ///         console handler's thread may still run then.
     [[nodiscard]] SharedState& sharedState()
     {
-        static auto state = SharedState {};
+        // Leaked on purpose, the one way to outlive every user; the process's end reclaims it.
+        static auto& state = *new SharedState {};
         return state;
     }
 
@@ -73,11 +103,20 @@ namespace
             if (row.control != control)
                 continue;
             auto& state = sharedState();
-            auto const lock = std::scoped_lock { state.mutex };
+            auto lock = std::unique_lock { state.mutex };
             if (state.wakeup == nullptr)
                 return FALSE;
             state.requests.push_back(row.request);
             state.wakeup->signal();
+            if (row.handlerReturn == HandlerReturn::WhenAcknowledged)
+            {
+                // Returning ends the process: hold it until the owner has acted on this request, the
+                // object is gone, or the grace Windows allows is nearly spent.
+                auto const mine = ++state.held;
+                std::ignore = state.acknowledged.wait_for(lock, ConsoleCloseGrace, [&state, mine] {
+                    return state.acknowledgedThrough >= mine || state.wakeup == nullptr;
+                });
+            }
             return TRUE;
         }
         return FALSE;
@@ -107,7 +146,10 @@ namespace
                 auto const lock = std::scoped_lock { state.mutex };
                 state.wakeup = nullptr;
                 state.requests.clear();
+                state.acknowledgedThrough = state.held;
             }
+            // A held close handler returns now: nobody is left to acknowledge it.
+            sharedState().acknowledged.notify_all();
             // A parked wait unwinds by OperationCancelled, without re-entering a member.
             _loop->notifyHandleClosing(_wakeup->nativeHandle(), FdWakePolicy::Cancel);
         }
@@ -127,6 +169,16 @@ namespace
                     co_return std::unexpected(failure.reason);
                 }
             }
+        }
+
+        void acknowledge() noexcept override
+        {
+            auto& state = sharedState();
+            {
+                auto const lock = std::scoped_lock { state.mutex };
+                state.acknowledgedThrough = state.held;
+            }
+            state.acknowledged.notify_all();
         }
 
       private:

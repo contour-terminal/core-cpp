@@ -535,6 +535,15 @@ if(NOT EMSCRIPTEN)
         set(_coreCppNetTerminationDefinitions
             "CORE_CPP_TERMINATION_CHILD=\"$<TARGET_FILE:core-cpp-termination-child>\"")
     endif()
+    # A process that returns from main still holding its signals must exit cleanly; the POSIX cases
+    # run posix/ExitWithClaimsChild.cpp and read its exit code.
+    if(NOT WIN32 AND CORE_CPP_TESTING)
+        add_executable(core-cpp-exit-with-claims-child posix/ExitWithClaimsChild.cpp)
+        target_link_libraries(core-cpp-exit-with-claims-child PRIVATE core::net)
+        core_cpp_apply_toolchain(core-cpp-exit-with-claims-child)
+        set(_coreCppNetTerminationDefinitions
+            "CORE_CPP_EXIT_WITH_CLAIMS_CHILD=\"$<TARGET_FILE:core-cpp-exit-with-claims-child>\"")
+    endif()
     core_cpp_add_test(net NAME net_termination
         SOURCES TerminationRequests_test.cpp
         SOURCES_POSIX posix/TerminationRequests_test.cpp
@@ -543,6 +552,9 @@ if(NOT EMSCRIPTEN)
         TIMEOUT 60)
     if(TARGET core-cpp-termination-child AND TARGET core-cpp-net_termination-test)
         add_dependencies(core-cpp-net_termination-test core-cpp-termination-child)
+    endif()
+    if(TARGET core-cpp-exit-with-claims-child AND TARGET core-cpp-net_termination-test)
+        add_dependencies(core-cpp-net_termination-test core-cpp-exit-with-claims-child)
     endif()
 endif()
 

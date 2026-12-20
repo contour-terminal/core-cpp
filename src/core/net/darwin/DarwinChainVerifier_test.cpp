@@ -50,10 +50,18 @@ TEST_CASE("the macOS chain verifier checks an IP literal against the leaf's IP s
     auto const byName = core::net::generateSelfSignedCertificate({ .commonName = "core-test",
                                                                    .subjectNames = { "localhost" },
                                                                    .validity = std::chrono::days { 365 } });
+    // "127.0.0.1" as a dNSName: text, not an address.
+    auto const byText = core::net::generateSelfSignedCertificate(
+        { .commonName = "core-test",
+          .subjectNames = { "127.0.0.1" },
+          .subjectNameEntries = core::net::SubjectNameEntries::DnsOnly,
+          .validity = std::chrono::days { 365 } });
     REQUIRE(byAddress.has_value());
     REQUIRE(byName.has_value());
+    REQUIRE(byText.has_value());
     auto const address = derOf(byAddress->certPem);
     auto const name = derOf(byName->certPem);
+    auto const text = derOf(byText->certPem);
 
     CHECK(core::net::detail::evaluateAgainstAnchor({ address }, "127.0.0.1", address).has_value());
     CHECK(core::net::detail::evaluateAgainstAnchor({ address }, "::1", address).has_value());
@@ -64,7 +72,7 @@ TEST_CASE("the macOS chain verifier checks an IP literal against the leaf's IP s
     auto const otherAddress = core::net::detail::evaluateAgainstAnchor({ address }, "127.0.0.2", address);
     REQUIRE_FALSE(otherAddress.has_value());
     CHECK(otherAddress.error().kind == core::net::TlsFailureKind::Certificate);
-    auto const dnsOnly = core::net::detail::evaluateAgainstAnchor({ name }, "127.0.0.1", name);
+    auto const dnsOnly = core::net::detail::evaluateAgainstAnchor({ text }, "127.0.0.1", text);
     REQUIRE_FALSE(dnsOnly.has_value());
     CHECK(dnsOnly.error().kind == core::net::TlsFailureKind::Certificate);
 }

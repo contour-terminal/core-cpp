@@ -24,6 +24,7 @@
 #include <expected>
 #include <memory>
 #include <optional>
+#include <ranges>
 #include <thread>
 #include <utility>
 
@@ -96,10 +97,11 @@ namespace
         errno = savedErrno;
     }
 
-    /// Puts back the dispositions of the first @p count rows of @c SignalRows.
+    /// Puts back the dispositions of the first @p count rows of @c SignalRows, last installed first,
+    /// so a teardown unwinds the setup as a stack does.
     void restoreDispositions(Dispositions const& previous, std::size_t count) noexcept
     {
-        for (auto const index: std::views::iota(std::size_t { 0 }, count))
+        for (auto const index: std::views::iota(std::size_t { 0 }, count) | std::views::reverse)
             ::sigaction(SignalRows.at(index).signal, &previous.at(index), nullptr);
     }
 
@@ -164,6 +166,9 @@ namespace
                 }
             }
         }
+
+        /// Nothing waits for it here: a signal handler has already returned, and the process lives on.
+        void acknowledge() noexcept override {}
 
       private:
         EventLoop* _loop;             ///< Where waits park.

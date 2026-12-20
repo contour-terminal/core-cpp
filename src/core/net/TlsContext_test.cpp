@@ -150,6 +150,21 @@ TEST_CASE("A generated certificate is valid for the names it was given, and no o
     CHECK(core::net::testing::certificateCommonName(pem) == "core-test");
 }
 
+TEST_CASE("DnsOnly writes every subject name as a DNS entry, an address included", "[net][tls][context]")
+{
+    // What a test of a client's IP-literal check needs: a certificate that carries the address only
+    // as text, which an address check must not find.
+    auto const material = core::net::generateSelfSignedCertificate(
+        SelfSignedOptions { .commonName = "core-test",
+                            .subjectNames = { "127.0.0.1", "::1" },
+                            .subjectNameEntries = core::net::SubjectNameEntries::DnsOnly });
+    REQUIRE(material.has_value());
+    auto const& pem = material->certPem;
+    CHECK(core::net::testing::certificateMatchesHost(pem, "127.0.0.1"));
+    CHECK_FALSE(core::net::testing::certificateMatchesIp(pem, "127.0.0.1"));
+    CHECK_FALSE(core::net::testing::certificateMatchesIp(pem, "::1"));
+}
+
 TEST_CASE("With no subject names, a certificate is valid for its common name", "[net][tls][context]")
 {
     auto const material =

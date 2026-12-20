@@ -131,8 +131,11 @@ namespace
             for (auto const& location: Locations)
             {
                 auto const path = std::filesystem::path { location.path };
+                // A directory with no hashed entry is absent rather than empty: a FreeBSD jail whose
+                // certctl trusted nothing keeps /etc/ssl/certs, and the package bundle behind it must
+                // still be found. One that SSL_CERT_DIR names is chosen, and refused when empty.
                 auto const present = location.kind == TrustBundleKind::Bundle ? _files->isRegularFile(path)
-                                                                              : _files->isDirectory(path);
+                                                                              : holdsHashedEntry(path);
                 if (present)
                     return read(std::string { location.path },
                                 location.kind,
@@ -177,6 +180,20 @@ namespace
             return boundedSize(path, limit)
                 .and_then([&](std::uintmax_t /*size*/) { return _files->readFile(path); })
                 .and_then([](std::string const& pem) { return trustAnchorsFromPem(pem); });
+        }
+
+        /// @return Whether @p path is a directory with at least one `<hash>.<n>` entry.
+        [[nodiscard]] bool holdsHashedEntry(std::filesystem::path const& path) const
+        {
+            if (!_files->isDirectory(path))
+                return false;
+            auto const entries = _files->listDirectory(path);
+            // A listing that fails is present: reading it reports why, rather than a fallback hiding it.
+            if (!entries)
+                return true;
+            return std::ranges::any_of(*entries, [](auto const& entry) {
+                return !entry.isDirectory && isHashedCertificateName(core::pathToUtf8(entry.path.filename()));
+            });
         }
 
         [[nodiscard]] std::expected<TrustAnchors, std::string> readHashedDirectory(

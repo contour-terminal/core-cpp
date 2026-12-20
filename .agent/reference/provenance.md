@@ -643,6 +643,7 @@ others in notes.
 | `src/core/net/posix/StreamSocketOptions.cpp` | origin: core-cpp | - | - | v0.2.0; `armKeepAlive` and `wholeSeconds` moved here unchanged from `posix/DialPrimitives.cpp`; P13 Task 9: `armKeepAlive` and the keepalive half of the report go through the option table's rows, which own the `TCP_KEEPALIVE`/`TCP_KEEPIDLE` spelling |
 | `src/core/net/posix/TerminationRequests.cpp` | origin: core-cpp | - | - | P14b Task 3: a `sigaction` handler and a self-pipe |
 | `src/core/net/posix/TerminationRequests_test.cpp` | origin: core-cpp | - | - | P14b Task 3 |
+| `src/core/net/posix/ExitWithClaimsChild.cpp` | origin: core-cpp | - | - | P14b review: the child that exits still holding its signals |
 | `src/core/net/windows/StreamSocketOptions.cpp` | origin: core-cpp | - | - | v0.2.0; `armKeepAlive` moved here unchanged from `windows/DialPrimitives.cpp` |
 | `src/core/net/windows/TerminationRequests.cpp` | origin: core-cpp | - | - | P14b Task 3: a console control handler and a loop wake |
 | `src/core/net/windows/TerminationRequestsChild.cpp` | origin: core-cpp | - | - | P14b Task 3: the child the Ctrl-Break case signals |

@@ -19,9 +19,14 @@ namespace
         std::set<int> claimed;
     };
 
+    /// @return The registry, which is never destroyed. A claim may outlive every ordinary static: a
+    ///         @c SignalHandler never restored, or termination requests alive when the process exits,
+    ///         release theirs during static destruction, in an order no translation unit controls, and
+    ///         a destroyed registry's mutex refuses the lock (`mutex lock failed`, an abort at exit).
     [[nodiscard]] Registry& registry()
     {
-        static auto instance = Registry {};
+        // Leaked on purpose, the one way to outlive every claim; the process's end reclaims it.
+        static auto& instance = *new Registry {};
         return instance;
     }
 } // namespace

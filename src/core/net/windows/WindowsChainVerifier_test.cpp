@@ -38,7 +38,9 @@ TEST_CASE("the Windows chain verifier checks an IP literal against the leaf's IP
 {
     // The verifier hands CryptoAPI's SSL policy the literal as the server name. With an unknown root
     // accepted, the name check is all that can refuse: the address the certificate carries as an
-    // iPAddress verifies; another address, and an address written only as a dNSName, do not.
+    // iPAddress verifies; another address does not, and nor does an address against a certificate
+    // whose only entry is the dNSName `localhost`. An address spelled AS a dNSName is not asked here:
+    // a verifier context checks the leaf's name itself before any verifier runs (TrustStore_test.cpp).
     auto const derOf = [](std::string const& pem) {
         auto anchors = core::net::trustAnchorsFromPem(pem);
         REQUIRE(anchors.has_value());
