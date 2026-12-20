@@ -416,7 +416,7 @@ TEST_CASE("an empty store, an unreadable file or a malformed bundle is a refusal
     }
 }
 
-TEST_CASE("the trust-source table names each location once, every bundle before any directory",
+TEST_CASE("the trust-source table names each location once, every Linux bundle before any directory",
           "[net][tls][truststore]")
 {
     auto const rows = core::net::trustBundleLocations();
@@ -435,12 +435,65 @@ TEST_CASE("the trust-source table names each location once, every bundle before 
                                 "/etc/ssl/certs" })
         CHECK(paths.contains(required));
 
-    // A hashed directory is the fallback, never ahead of a bundle: on Debian `/etc/ssl/certs` exists
-    // beside the bundle in it, and reading its links instead would read the same anchors slower.
+    // A hashed directory is the fallback, never ahead of a Linux bundle: on Debian `/etc/ssl/certs`
+    // exists beside the bundle in it, and reading its links instead would read the same anchors
+    // slower. The one bundle after it is FreeBSD's package bundle, which the next case explains.
     auto const firstDirectory =
         std::ranges::find(rows, TrustBundleKind::HashedDirectory, &core::net::TrustBundleLocation::kind);
-    CHECK(std::ranges::none_of(std::ranges::subrange { firstDirectory, rows.end() },
-                               [](auto const& row) { return row.kind == TrustBundleKind::Bundle; }));
+    CHECK(std::ranges::none_of(std::ranges::subrange { firstDirectory, rows.end() }, [](auto const& row) {
+        return row.kind == TrustBundleKind::Bundle && row.path != "/usr/local/share/certs/ca-root-nss.crt";
+    }));
+}
+
+TEST_CASE("FreeBSD trust rows", "[net][tls][truststore]")
+{
+    // FreeBSD's OpenSSL looks in /etc/ssl/cert.pem, then in the hashed /etc/ssl/certs that certctl
+    // keeps from the base system's trust store -- honouring `certctl untrust` -- and never in the
+    // ca_root_nss package's own bundle. A system without the package has no cert.pem, so the
+    // directory must be read; the package bundle is the last resort, behind the directory.
+    auto const rows = core::net::trustBundleLocations();
+    auto const indexOf = [&rows](std::string_view path) {
+        return std::ranges::distance(rows.begin(),
+                                     std::ranges::find(rows, path, &core::net::TrustBundleLocation::path));
+    };
+    auto const certPem = indexOf("/etc/ssl/cert.pem");
+    auto const directory = indexOf("/etc/ssl/certs");
+    auto const package = indexOf("/usr/local/share/certs/ca-root-nss.crt");
+    REQUIRE(package < std::ranges::ssize(rows));
+    CHECK(certPem < directory);
+    CHECK(directory < package);
+
+    SECTION("a root with only the hashed directory reads it")
+    {
+        auto files = InMemoryFileSystem {};
+        files.addFile("/etc/ssl/certs/0123abcd.0", pem(0));
+        CHECK(anchorCount(loadFileStore(files, FakeEnvironment {})) == 1);
+    }
+
+    SECTION("the directory wins over the package bundle")
+    {
+        auto files = InMemoryFileSystem {};
+        files.addFile("/etc/ssl/certs/0123abcd.0", pem(0));
+        files.addFile("/etc/ssl/certs/89abcdef.0", pem(1));
+        files.addFile("/usr/local/share/certs/ca-root-nss.crt", pem(2));
+        CHECK(anchorCount(loadFileStore(files, FakeEnvironment {})) == 2);
+    }
+
+    SECTION("cert.pem wins over both")
+    {
+        auto files = InMemoryFileSystem {};
+        files.addFile("/etc/ssl/cert.pem", pem(0) + pem(1) + pem(2));
+        files.addFile("/etc/ssl/certs/0123abcd.0", pem(0));
+        files.addFile("/usr/local/share/certs/ca-root-nss.crt", pem(2));
+        CHECK(anchorCount(loadFileStore(files, FakeEnvironment {})) == 3);
+    }
+
+    SECTION("the package bundle alone is read")
+    {
+        auto files = InMemoryFileSystem {};
+        files.addFile("/usr/local/share/certs/ca-root-nss.crt", pem(0) + pem(1));
+        CHECK(anchorCount(loadFileStore(files, FakeEnvironment {})) == 2);
+    }
 }
 
 TEST_CASE("every table row, alone on a machine, is what the store reads", "[net][tls][truststore]")

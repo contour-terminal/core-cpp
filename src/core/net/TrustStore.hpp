@@ -69,9 +69,11 @@ struct TrustBundleLocation
     TrustBundleKind kind = TrustBundleKind::Bundle; ///< A bundle file or a hashed directory.
 };
 
-/// The trust locations @c makeFileTrustStore looks in, in the order it looks. Every bundle comes
-/// before any directory: where a system has both (Debian's `/etc/ssl/certs` holds its bundle), the
-/// bundle is the one file to read.
+/// The trust locations @c makeFileTrustStore looks in, in the order it looks. Every Linux bundle
+/// comes before the hashed directory: where a system has both (Debian's `/etc/ssl/certs` holds its
+/// bundle), the bundle is the one file to read. FreeBSD's rows follow its OpenSSL: `/etc/ssl/cert.pem`,
+/// then the hashed `/etc/ssl/certs` certctl keeps, then `/usr/local/share/certs/ca-root-nss.crt`,
+/// the ca_root_nss package's own bundle, last.
 /// @return The table; static, and the same on every OS.
 [[nodiscard]] CORE_NET_TLS_API std::span<TrustBundleLocation const> trustBundleLocations() noexcept;
 

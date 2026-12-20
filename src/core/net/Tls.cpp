@@ -1905,6 +1905,17 @@ std::expected<CertKeyPem, std::string> generateSelfSignedCertificate(SelfSignedO
     if (added != 1)
         return std::unexpected("adding the subjectAltName extension: " + opensslError());
 
+    // Both TLS purposes, stated: Security.framework's SSL policy refuses a leaf that names none
+    // ("not permitted for this usage"), where OpenSSL accepts one without the extension.
+    auto* const usage =
+        X509V3_EXT_conf_nid(nullptr, &extensionContext, NID_ext_key_usage, "serverAuth,clientAuth");
+    if (usage == nullptr)
+        return std::unexpected("building the extendedKeyUsage extension: " + opensslError());
+    auto const usageAdded = X509_add_ext(cert.get(), usage, -1);
+    X509_EXTENSION_free(usage);
+    if (usageAdded != 1)
+        return std::unexpected("adding the extendedKeyUsage extension: " + opensslError());
+
     if (X509_sign(cert.get(), key.get(), EVP_sha256()) == 0)
         return std::unexpected("X509_sign failed: " + opensslError());
 

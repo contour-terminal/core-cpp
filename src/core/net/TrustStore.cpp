@@ -27,8 +27,8 @@ namespace core::net
 
 namespace
 {
-    /// Every place a system keeps its anchors, bundles first. A row is a fact about a distribution,
-    /// so a new one is a line here and nothing else.
+    /// Every place a system keeps its anchors, every Linux bundle before the hashed directory. A row is a
+    /// fact about a distribution, so a new one is a line here and nothing else.
     constexpr auto Locations = std::array {
         TrustBundleLocation { .path = "/etc/ssl/certs/ca-certificates.crt",
                               .distribution = "Debian, Ubuntu, Arch, Gentoo",
@@ -44,12 +44,15 @@ namespace
         TrustBundleLocation { .path = "/etc/ssl/cert.pem",
                               .distribution = "Alpine, FreeBSD with ca_root_nss, OpenBSD",
                               .kind = TrustBundleKind::Bundle },
-        TrustBundleLocation { .path = "/usr/local/share/certs/ca-root-nss.crt",
-                              .distribution = "FreeBSD's ca_root_nss package",
-                              .kind = TrustBundleKind::Bundle },
+        // FreeBSD's OpenSSL order: cert.pem above, then the directory certctl keeps from the base
+        // system's trust store (honouring `certctl untrust`), and only then the ca_root_nss package's
+        // own bundle, which a system without the package's /etc/ssl/cert.pem link may still hold.
         TrustBundleLocation { .path = "/etc/ssl/certs",
                               .distribution = "FreeBSD's certctl, and any hashed system directory",
                               .kind = TrustBundleKind::HashedDirectory },
+        TrustBundleLocation { .path = "/usr/local/share/certs/ca-root-nss.crt",
+                              .distribution = "FreeBSD's ca_root_nss package",
+                              .kind = TrustBundleKind::Bundle },
     };
 
     /// The environment variables OpenSSL reads, in the order they decide.

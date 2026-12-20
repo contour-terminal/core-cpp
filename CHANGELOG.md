@@ -135,6 +135,14 @@ workflow refuses one without a section here.
 
 ### Changed
 
+- **FreeBSD's trust locations follow its OpenSSL** (`trustBundleLocations()`): `/etc/ssl/cert.pem`, then the hashed
+  `/etc/ssl/certs` directory certctl keeps from the base system's trust store, and only then
+  `/usr/local/share/certs/ca-root-nss.crt`, the ca_root_nss package's own bundle, which used to come before the
+  directory. A FreeBSD system without the package's `/etc/ssl/cert.pem` now reads what `certctl` trusts --
+  `certctl untrust` included -- rather than the package bundle. Every Linux bundle still comes before the directory.
+- **`generateSelfSignedCertificate()` states both TLS purposes**: the certificate carries extendedKeyUsage
+  `serverAuth, clientAuth`. OpenSSL accepted one without it; Security.framework's SSL policy refuses such a leaf
+  ("not permitted for this usage"), so a generated certificate trusted on macOS could not be verified there.
 - **A listener that asks for no depth gets a deep accept queue on Windows too** ([#139](https://github.com/contour-terminal/core-cpp/issues/139)):
   a `ListenOptions::backlog` left at its default, `DefaultListenBacklog` (128), with no `queueDepth`, is read as that
   depth and spelled per platform: the plain 128 on POSIX as before, and on Windows its lowest hint,
