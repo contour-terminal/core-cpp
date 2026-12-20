@@ -24,6 +24,20 @@ workflow refuses one without a section here.
 
 ### Added
 
+- **Termination requests as an awaitable** (`<core/net/TerminationRequests.hpp>`): `makeTerminationRequests(loop)`
+  answers an `ITerminationRequests` whose `waitForRequest()` completes with the next `TerminationRequest`
+  (`Interrupt`, `Terminate`, `ConsoleClose`) made to the process, for a server that stops on SIGINT or SIGTERM or
+  at a closed Windows console. On POSIX a `sigaction` handler (`SA_RESTART`) writes one byte per request into a
+  self-pipe the loop watches, async-signal-safely, so a signal the kernel delivers to any thread -- one created
+  before the factory included -- is received; on Windows a console control handler wakes the loop through a
+  `platform::Wakeup`. Requests made while nothing waits are kept, oldest first. At most one is alive per process,
+  and it answers `TerminationSetupError::AlreadyHandled` while a `platform::SignalHandler` holds SIGINT;
+  destruction restores the previous dispositions.
+- **`platform::SignalClaim`** (`<core/platform/SignalClaim.hpp>`): process-wide ownership of signals, all or none,
+  so two handlers for one signal are refused rather than silently replacing each other, and
+  **`SignalHandler::holds(signal)`**. `SignalHandler::initialize()` now claims the signals it handles and takes
+  SIGINT only when nothing else holds it; while termination requests are alive it keeps its job-control signals
+  and neither installs nor resets SIGINT.
 - **Every sanitizer a build runs proves it is live** ([#146](https://github.com/contour-terminal/core-cpp/issues/146)):
   `core-cpp.sanitizer-canary.<sanitizer>` does one thing each of AddressSanitizer, UndefinedBehaviorSanitizer and
   ThreadSanitizer must stop, for each of them `CORE_CPP_SANITIZERS` names, and passes only on that sanitizer's

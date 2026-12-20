@@ -95,6 +95,16 @@ class CORE_PLATFORM_API SignalHandler
     /// Clears the pending SIGCONT flag.
     static void clearPendingSigcont() noexcept;
 
+    /// Whether the handler holds @p signal, through its @c SignalClaim.
+    ///
+    /// While initialized it holds SIGCHLD, SIGTSTP and SIGCONT (POSIX), and SIGINT when nothing else
+    /// held SIGINT at @c initialize: termination requests (`core::net::makeTerminationRequests`) own
+    /// SIGINT while they are alive, and refuse to start while the handler holds it. A signal the
+    /// handler does not hold, it neither installs nor resets.
+    /// @param signal A signal number (`SIGINT`, ...).
+    /// @return Whether the handler holds it; false before @c initialize and after @c restore.
+    [[nodiscard]] static bool holds(int signal) noexcept;
+
     /// Checks if SIGINT was received (works on all platforms).
     [[nodiscard]] static bool hasPendingSigint() noexcept;
 

@@ -1,0 +1,207 @@
+// SPDX-License-Identifier: Apache-2.0
+//
+// Termination requests on POSIX, with real signals: raised in this thread, sent to a thread that
+// existed before the factory ran, and the dispositions put back afterwards.
+#include <core/async/Cancellation.hpp>
+#include <core/async/Task.hpp>
+#include <core/net/EventLoop.hpp>
+#include <core/net/IoBackend.hpp>
+#include <core/net/TerminationRequests.hpp>
+#include <core/net/testing/CoroTestSupport.hpp>
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <atomic>
+#include <chrono>
+#include <csignal>
+#include <expected>
+#include <future>
+#include <memory>
+#include <optional>
+#include <thread>
+#include <tuple>
+#include <vector>
+
+#include <pthread.h>
+
+using core::net::EventLoop;
+using core::net::ITerminationRequests;
+using core::net::NetError;
+using core::net::TerminationRequest;
+
+namespace
+{
+/// How long a case waits for a request a signal has already been sent for.
+constexpr auto RequestDeadline = std::chrono::seconds { 5 };
+
+/// A loop over the platform's default backend, kept alive with it.
+struct Loop
+{
+    std::unique_ptr<core::net::IoBackend> backend = core::net::makeDefaultBackend();
+    EventLoop loop { *backend };
+};
+
+/// Awaits one request into @p out.
+core::async::Task<void> awaitInto(ITerminationRequests* requests,
+                                  std::optional<std::expected<TerminationRequest, NetError>>* out)
+{
+    auto answer = co_await requests->waitForRequest();
+    *out = std::move(answer);
+}
+
+/// Waits, bounded by @c RequestDeadline, for the next request.
+/// @return The request; empty if none came in time or the wait failed.
+[[nodiscard]] std::optional<TerminationRequest> nextRequest(EventLoop& loop, ITerminationRequests& requests)
+{
+    auto answer = std::optional<std::expected<TerminationRequest, NetError>> {};
+    auto const finished =
+        core::net::testing::blockOnWithin(loop, awaitInto(&requests, &answer), RequestDeadline);
+    if (!finished || !answer.has_value() || !answer->has_value())
+        return std::nullopt;
+    return **answer;
+}
+
+/// Raises @p signal once the wait has parked, a turn later.
+core::async::Task<void> raiseLater(EventLoop* loop, int signal)
+{
+    co_await loop->delay(std::chrono::milliseconds { 10 });
+    std::ignore = ::raise(signal);
+}
+
+/// A handler with nothing to do, whose address says "the disposition the test installed".
+extern "C" void sentinelHandler(int /*signal*/)
+{
+}
+
+/// @return The handler @p signal is disposed to now.
+[[nodiscard]] void (*currentHandler(int signal))(int)
+{
+    struct sigaction current {};
+    ::sigaction(signal, nullptr, &current);
+    return current.sa_handler;
+}
+} // namespace
+
+TEST_CASE("TerminationRequests.raisedSignals", "[net][termination]")
+{
+    auto loop = Loop {};
+    auto requests = core::net::makeTerminationRequests(loop.loop);
+    REQUIRE(requests.has_value());
+
+    SECTION("SIGINT raised while a wait is parked is an interrupt")
+    {
+        auto answer = std::optional<std::expected<TerminationRequest, NetError>> {};
+        auto const finished = core::net::testing::blockOnWithin(
+            loop.loop,
+            core::net::testing::allOf(awaitInto(requests->get(), &answer), raiseLater(&loop.loop, SIGINT)),
+            RequestDeadline);
+        REQUIRE(finished);
+        REQUIRE(answer.has_value());
+        REQUIRE(answer->has_value());
+        CHECK(**answer == TerminationRequest::Interrupt);
+    }
+
+    SECTION("SIGTERM is a termination")
+    {
+        REQUIRE(::raise(SIGTERM) == 0);
+        CHECK(nextRequest(loop.loop, **requests) == TerminationRequest::Terminate);
+    }
+
+    SECTION("requests made while nothing waits are kept, oldest first")
+    {
+        REQUIRE(::raise(SIGTERM) == 0);
+        REQUIRE(::raise(SIGINT) == 0);
+        CHECK(nextRequest(loop.loop, **requests) == TerminationRequest::Terminate);
+        CHECK(nextRequest(loop.loop, **requests) == TerminationRequest::Interrupt);
+    }
+}
+
+TEST_CASE("TerminationRequests.threadCreatedBeforeTheFactory", "[net][termination][threading]")
+{
+    // The kernel delivers a process-directed signal to any thread that does not block it, and a
+    // thread a program made before it asked for termination requests blocks nothing. Whatever
+    // mechanism the factory chose must catch a signal arriving THERE: a signalfd with the mask set in
+    // the calling thread alone leaves this thread on the default action, which ends the process.
+    auto release = std::promise<void> {};
+    auto const released = release.get_future().share();
+    auto started = std::promise<pthread_t> {};
+    auto worker = std::thread { [&started, released] {
+        started.set_value(::pthread_self());
+        released.wait();
+    } };
+    auto const workerId = started.get_future().get();
+
+    auto loop = Loop {};
+    auto requests = core::net::makeTerminationRequests(loop.loop);
+    if (!requests.has_value())
+    {
+        release.set_value();
+        worker.join();
+    }
+    REQUIRE(requests.has_value());
+
+    auto const sent = ::pthread_kill(workerId, SIGINT);
+    auto const request = nextRequest(loop.loop, **requests);
+    release.set_value();
+    worker.join();
+    REQUIRE(sent == 0);
+    CHECK(request == TerminationRequest::Interrupt);
+}
+
+TEST_CASE("TerminationRequests.restoresDispositions", "[net][termination]")
+{
+    struct sigaction sentinel {};
+    sentinel.sa_handler = &sentinelHandler;
+    sigemptyset(&sentinel.sa_mask);
+    struct sigaction interruptBefore {};
+    struct sigaction terminateBefore {};
+    REQUIRE(::sigaction(SIGINT, &sentinel, &interruptBefore) == 0);
+    REQUIRE(::sigaction(SIGTERM, &sentinel, &terminateBefore) == 0);
+
+    {
+        auto loop = Loop {};
+        auto requests = core::net::makeTerminationRequests(loop.loop);
+        REQUIRE(requests.has_value());
+        CHECK(currentHandler(SIGINT) != &sentinelHandler);
+        CHECK(currentHandler(SIGTERM) != &sentinelHandler);
+    }
+
+    auto const interruptAfter = currentHandler(SIGINT);
+    auto const terminateAfter = currentHandler(SIGTERM);
+    ::sigaction(SIGINT, &interruptBefore, nullptr);
+    ::sigaction(SIGTERM, &terminateBefore, nullptr);
+    CHECK(interruptAfter == &sentinelHandler);
+    CHECK(terminateAfter == &sentinelHandler);
+}
+
+TEST_CASE("TerminationRequests.destroyedWhileWaiting", "[net][termination]")
+{
+    // A wait parked when its object dies ends with OperationCancelled rather than touching it.
+    auto loop = Loop {};
+    auto requests = core::net::makeTerminationRequests(loop.loop);
+    REQUIRE(requests.has_value());
+
+    auto cancelled = false;
+    auto parked = [](ITerminationRequests* source, bool* out) -> core::async::Task<void> {
+        try
+        {
+            auto const answer = co_await source->waitForRequest();
+            std::ignore = answer;
+        }
+        catch (core::async::OperationCancelled const&)
+        {
+            *out = true;
+        }
+    };
+    auto destroyLater = [](EventLoop* on,
+                           std::unique_ptr<ITerminationRequests>* owner) -> core::async::Task<void> {
+        co_await on->delay(std::chrono::milliseconds { 10 });
+        owner->reset();
+    };
+    auto const finished = core::net::testing::blockOnWithin(
+        loop.loop,
+        core::net::testing::allOf(parked(requests->get(), &cancelled), destroyLater(&loop.loop, &*requests)),
+        RequestDeadline);
+    CHECK(finished);
+    CHECK(cancelled);
+}
