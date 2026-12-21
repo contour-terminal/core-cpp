@@ -26,8 +26,8 @@ namespace
 
     /// The URL Standard's forbidden domain code points beside the C0 controls and DEL.
     constexpr std::string_view ForbiddenDomainPunctuation = " #%/:<>?@[\\]^|";
-    constexpr char LastC0Control = 0x1F;
-    constexpr char Delete = 0x7F;
+    constexpr unsigned char LastC0Control = 0x1F;
+    constexpr unsigned char Delete = 0x7F;
 
     [[nodiscard]] constexpr unicode::Idna_Flag flagOf(Check check) noexcept
     {
@@ -70,9 +70,12 @@ namespace
         return found->domainName;
     }
 
+    /// Compares the byte, not the char: char is unsigned on aarch64, where a `c >= 0` test is always
+    /// true and GCC's -Wtype-limits says so.
     [[nodiscard]] constexpr bool isForbiddenDomainCodePoint(char c) noexcept
     {
-        return (c >= 0 && c <= LastC0Control) || c == Delete || ForbiddenDomainPunctuation.contains(c);
+        auto const byte = static_cast<unsigned char>(c);
+        return byte <= LastC0Control || byte == Delete || ForbiddenDomainPunctuation.contains(c);
     }
 
     /// The DNS length (UTS #46, section 4.2, step 4), over the ASCII result, with the root label of a

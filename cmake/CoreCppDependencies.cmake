@@ -252,8 +252,9 @@ core_cpp_dependency(OpenSSL
 # asked to be shared. A libunicode found rather than fetched is whatever that installation is.
 #
 # A first configure with CORE_CPP_WITH_TUI_CORE on and no installed libunicode fetches it from GitHub,
-# and libunicode's own configure then downloads UCD.zip from www.unicode.org -- the one fetch this
-# build makes outside GitHub (docs/getting-started/building.md).
+# and libunicode's own configure then downloads UCD.zip and idna/IdnaMappingTable.txt from
+# www.unicode.org -- the only host this build fetches from outside GitHub
+# (docs/getting-started/building.md).
 #
 # Under WASI, LIBUNICODE_SIMD_IMPLEMENTATION none: libunicode's default for a processor it does not know is
 # std::experimental::simd, which wasi-sdk's libc++ does not have. A WASI build takes the tables a native
@@ -301,14 +302,15 @@ function(core_cpp_libunicode_without_simd name)
     endif()
 endfunction()
 # core::text needs libunicode's UTS #46 (libunicode/idna.h), which no release has yet: the row pins the
-# commit of libunicode's feat/uts46-idna branch that adds it. Before core-cpp merges this, that branch
-# must be a libunicode release, and the row (FIND_PACKAGE and CPM) must name it.
+# commit of libunicode's feat/uts46-idna branch that adds it, which is to be released as 0.10.0 (an ABI
+# break: codepoint_properties grew). Before core-cpp merges this, 0.10.0 must be released, and the row's
+# GIT_TAG must name its tag.
 core_cpp_dependency(libunicode
     WHEN CORE_CPP_NEEDS_LIBUNICODE
     TARGETS unicode::unicode
-    FIND_PACKAGE libunicode 0.9.6
-    CPM NAME libunicode VERSION 0.9.6 GITHUB_REPOSITORY contour-terminal/libunicode
-        GIT_TAG 15e479204dd972537379b18b2837947a41cf6288
+    FIND_PACKAGE libunicode 0.10.0
+    CPM NAME libunicode VERSION 0.10.0 GITHUB_REPOSITORY contour-terminal/libunicode
+        GIT_TAG 21dace7636097dd04c86b3155f10d30f1b2c69e3
         EXCLUDE_FROM_ALL YES SYSTEM YES
         OPTIONS "LIBUNICODE_TESTING OFF" "LIBUNICODE_BENCHMARK OFF" "LIBUNICODE_TOOLS OFF"
                 "LIBUNICODE_EXAMPLES OFF" "PEDANTIC_COMPILER OFF" "PEDANTIC_COMPILER_WERROR OFF"
