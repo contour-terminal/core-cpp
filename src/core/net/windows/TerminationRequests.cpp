@@ -151,7 +151,7 @@ namespace
             // A held close handler returns now: nobody is left to acknowledge it.
             sharedState().acknowledged.notify_all();
             // A parked wait unwinds by OperationCancelled, without re-entering a member.
-            _loop->notifyHandleClosing(_wakeup->nativeHandle(), FdWakePolicy::Cancel);
+            _loop->notifyHandleClosing(wakeup().nativeHandle(), FdWakePolicy::Cancel);
         }
 
         async::Task<std::expected<TerminationRequest, NetError>> waitForRequest() override
@@ -162,7 +162,7 @@ namespace
                     co_return *request;
                 try
                 {
-                    co_await _loop->waitReadable(_wakeup->nativeHandle(), HandleKind::Waitable);
+                    co_await _loop->waitReadable(wakeup().nativeHandle(), HandleKind::Waitable);
                 }
                 catch (FdRegistrationFailed const& failure)
                 {
@@ -190,13 +190,17 @@ namespace
             auto const lock = std::scoped_lock { state.mutex };
             if (state.requests.empty())
             {
-                _wakeup->reset();
+                wakeup().reset();
                 return std::nullopt;
             }
             auto const request = state.requests.front();
             state.requests.pop_front();
             return request;
         }
+
+        /// @return The wakeup the handler signals. Named, so that its reset() is not read as the
+        ///         owning pointer's.
+        [[nodiscard]] platform::Wakeup const& wakeup() const noexcept { return *_wakeup; }
 
         EventLoop* _loop;                          ///< Where waits park.
         platform::SignalClaim _claim;              ///< SIGINT and SIGTERM, held.
