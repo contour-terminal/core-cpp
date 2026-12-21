@@ -34,7 +34,14 @@ class CORE_PLATFORM_API SignalClaim
 
     SignalClaim(SignalClaim const&) = delete;
     SignalClaim& operator=(SignalClaim const&) = delete;
+    /// Takes over the signals @p other holds; @p other is left holding none.
+    /// @param other The claim to move from.
     SignalClaim(SignalClaim&& other) noexcept;
+
+    /// Releases the signals this claim holds, then takes over those @p other holds; @p other is
+    /// left holding none.
+    /// @param other The claim to move from.
+    /// @return This claim.
     SignalClaim& operator=(SignalClaim&& other) noexcept;
 
     /// Releases the signals this claim holds.
