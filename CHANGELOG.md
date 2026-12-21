@@ -53,7 +53,7 @@ workflow refuses one without a section here.
   code points refused), `wasi` (`whatwg` plus the DNS length, a trailing dot accepted) and `conformance`
   (the flags `IdnaTestV2.txt` is written for). The Unicode data and algorithms are libunicode's UTS #46
   (`libunicode/idna.h`); core-cpp carries no Unicode tables. The libunicode row now serves `core::text`
-  too, and needs a libunicode with `idna.h`.
+  too, and needs libunicode 0.10.0 (the first with `idna.h`) when `core::text` is built.
 - **Every sanitizer a build runs proves it is live** ([#146](https://github.com/contour-terminal/core-cpp/issues/146)):
   `core-cpp.sanitizer-canary.<sanitizer>` does one thing each of AddressSanitizer, UndefinedBehaviorSanitizer and
   ThreadSanitizer must stop, for each of them `CORE_CPP_SANITIZERS` names, and passes only on that sanitizer's

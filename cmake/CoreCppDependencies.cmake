@@ -301,10 +301,8 @@ function(core_cpp_libunicode_without_simd name)
         target_compile_options(${real} PRIVATE -Wno-unused-template)
     endif()
 endfunction()
-# core::text needs libunicode's UTS #46 (libunicode/idna.h), which no release has yet: the row pins the
-# commit of libunicode's feat/uts46-idna branch that adds it, which is to be released as 0.10.0 (an ABI
-# break: codepoint_properties grew). Before core-cpp merges this, 0.10.0 must be released, and the row's
-# GIT_TAG must name its tag.
+# core::text needs libunicode's UTS #46 (libunicode/idna.h), which 0.10.0 is the first release to have
+# (an ABI break besides: codepoint_properties grew).
 #
 # The version find_package() asks for is what the modules being built need: 0.10.0 for core::text,
 # 0.9.3 for the headless TUI alone, so a TUI-only consumer keeps the libunicode it has (the vcpkg
@@ -318,7 +316,7 @@ core_cpp_dependency(libunicode
     TARGETS unicode::unicode
     FIND_PACKAGE libunicode ${_coreCppLibunicodeMinimum}
     CPM NAME libunicode VERSION 0.10.0 GITHUB_REPOSITORY contour-terminal/libunicode
-        GIT_TAG 21dace7636097dd04c86b3155f10d30f1b2c69e3
+        GIT_TAG v0.10.0
         EXCLUDE_FROM_ALL YES SYSTEM YES
         OPTIONS "LIBUNICODE_TESTING OFF" "LIBUNICODE_BENCHMARK OFF" "LIBUNICODE_TOOLS OFF"
                 "LIBUNICODE_EXAMPLES OFF" "PEDANTIC_COMPILER OFF" "PEDANTIC_COMPILER_WERROR OFF"
