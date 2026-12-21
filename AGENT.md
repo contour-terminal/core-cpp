@@ -17,6 +17,7 @@ is [the plan](docs/superpowers/plans/2026-09-18-core-cpp.md).
 | log | `core::log` | `core::log` | base |
 | cli | `core::cli` | `core::cli` | base, log |
 | codec | `core::codec` | `core::codec` | base |
+| text | `core::text` | `core::text` (`CORE_CPP_WITH_TEXT`, native only) | base, libunicode |
 | platform | `core::platform` | `core::platform` | base, log |
 | async | `core::async` | `core::async` (headers, and two sources for thread-local state) | Threads |
 | net | `core::net` | `core::net_types`, `core::net`, `core::net_tls` | async, platform |
@@ -35,9 +36,9 @@ a leaf that links base alone. Task B12 composed the TUI runtime on `core::net::E
 is why the `tui` row lists `net`; `tui_output` still links base alone, which is the point of the
 split. Phase B is complete: the networking half of the merge landed in `net` (Tasks B6 to B11). The module DAG is the
 table in `cmake/CoreCppModules.cmake`, and configure refuses a link it does not list. `fs` (the
-descriptor-relative file system) and `http` (HTTP/1.1 client and server) are native only, and
-each has an option (`CORE_CPP_WITH_FS`, `CORE_CPP_WITH_HTTP`), which a vendored copy
-without the module's directory sets OFF.
+descriptor-relative file system), `http` (HTTP/1.1 client and server) and `text` (IDNA domain names,
+on libunicode) are native only, and each has an option (`CORE_CPP_WITH_FS`, `CORE_CPP_WITH_HTTP`,
+`CORE_CPP_WITH_TEXT`), which a vendored copy without the module's directory sets OFF.
 
 Consumers: contour (vendored), endo, fastcached, tuidu, Lightweight's `dbtool`, morph (CPM). Who
 links what, and where each keeps its pin: [`.agent/reference/consumers.md`](.agent/reference/consumers.md).

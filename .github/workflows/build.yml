@@ -1617,7 +1617,7 @@ jobs:
           scripts/ci-retry.sh sudo apt-get install -y -q ninja-build libsystemd-dev libssl-dev g++-14
           cmake -S "$RUNNER_TEMP/vendor/core-cpp" -B "$RUNNER_TEMP/vendored-testing" -G Ninja \
             -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_COMPILER=g++-14 \
-            -DCORE_CPP_TESTING=ON -DCORE_CPP_WITH_TUI=OFF -DCORE_CPP_WITH_TLS=ON \
+            -DCORE_CPP_TESTING=ON -DCORE_CPP_WITH_TUI=OFF -DCORE_CPP_WITH_TEXT=OFF -DCORE_CPP_WITH_TLS=ON \
             | tee "$RUNNER_TEMP/vendored-testing.log"
           grep -q "tests/: not in this tree (a vendored copy)" "$RUNNER_TEMP/vendored-testing.log" \
             || { echo "::error::the vendored configure did not say it left tests/ out"; exit 1; }

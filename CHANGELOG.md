@@ -46,6 +46,14 @@ workflow refuses one without a section here.
 - **`SelfSignedOptions::subjectNameEntries`** (`SubjectNameEntries::DnsOnly`): every subject name written as a DNS
   entry, an address literal included, for a test that a client's IP-literal check ignores an address carried only
   as text. The default, `ByForm`, is the classification by parse as before.
+- **`core::text`, a new module: IDNA domain names to ASCII, `core::text::toAsciiDomainName()`** (Isoline
+  P14b), built with `CORE_CPP_WITH_TEXT` (on for a top-level build, off for a consumer until it asks),
+  natively. UTS #46 ToASCII (Nontransitional) under a `DomainNameOptions` row, with three named profiles in
+  `DomainNameProfiles`: `whatwg` (non-strict, as the `url` crate, with the URL Standard's forbidden domain
+  code points refused), `wasi` (`whatwg` plus the DNS length, a trailing dot accepted) and `conformance`
+  (the flags `IdnaTestV2.txt` is written for). The Unicode data and algorithms are libunicode's UTS #46
+  (`libunicode/idna.h`); core-cpp carries no Unicode tables. The libunicode row now serves `core::text`
+  too, and needs a libunicode with `idna.h`.
 - **Every sanitizer a build runs proves it is live** ([#146](https://github.com/contour-terminal/core-cpp/issues/146)):
   `core-cpp.sanitizer-canary.<sanitizer>` does one thing each of AddressSanitizer, UndefinedBehaviorSanitizer and
   ThreadSanitizer must stop, for each of them `CORE_CPP_SANITIZERS` names, and passes only on that sanitizer's

@@ -300,11 +300,15 @@ function(core_cpp_libunicode_without_simd name)
         target_compile_options(${real} PRIVATE -Wno-unused-template)
     endif()
 endfunction()
+# core::text needs libunicode's UTS #46 (libunicode/idna.h), which no release has yet: the row pins the
+# commit of libunicode's feat/uts46-idna branch that adds it. Before core-cpp merges this, that branch
+# must be a libunicode release, and the row (FIND_PACKAGE and CPM) must name it.
 core_cpp_dependency(libunicode
-    WHEN CORE_CPP_WITH_TUI_CORE
+    WHEN CORE_CPP_NEEDS_LIBUNICODE
     TARGETS unicode::unicode
-    FIND_PACKAGE libunicode 0.9.3
-    CPM NAME libunicode VERSION 0.9.3 GITHUB_REPOSITORY contour-terminal/libunicode GIT_TAG v0.9.3
+    FIND_PACKAGE libunicode 0.9.6
+    CPM NAME libunicode VERSION 0.9.6 GITHUB_REPOSITORY contour-terminal/libunicode
+        GIT_TAG 15e479204dd972537379b18b2837947a41cf6288
         EXCLUDE_FROM_ALL YES SYSTEM YES
         OPTIONS "LIBUNICODE_TESTING OFF" "LIBUNICODE_BENCHMARK OFF" "LIBUNICODE_TOOLS OFF"
                 "LIBUNICODE_EXAMPLES OFF" "PEDANTIC_COMPILER OFF" "PEDANTIC_COMPILER_WERROR OFF"

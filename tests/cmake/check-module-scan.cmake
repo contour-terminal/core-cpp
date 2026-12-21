@@ -88,7 +88,7 @@ endif()
 # scanner present, or not consulted, it would configure too.
 set(cases
     "subproject|pass|${SOURCE_DIR}/tests/consumer-module-scan|-DCORE_CPP_SOURCE_DIR=${SOURCE_DIR}|${nestedArgs}"
-    "top-level|pass|${SOURCE_DIR}|-DCORE_CPP_TESTING=OFF|-DCORE_CPP_WITH_TUI=OFF|-DCORE_CPP_WITH_TUI_OUTPUT=OFF|-DCORE_CPP_FETCH_DEPS=OFF|${topLevelArgs}")
+    "top-level|pass|${SOURCE_DIR}|-DCORE_CPP_TESTING=OFF|-DCORE_CPP_WITH_TUI=OFF|-DCORE_CPP_WITH_TUI_OUTPUT=OFF|-DCORE_CPP_WITH_TEXT=OFF|-DCORE_CPP_FETCH_DEPS=OFF|${topLevelArgs}")
 # Before CMake 3.28, CMAKE_CXX_SCAN_FOR_MODULES scans nothing (module support was experimental), so a
 # subproject asking for modules configures without the scanner and the refused row cannot fail there.
 # The two passing rows still prove no probe needs the scanner; only the proof that it was asked is lost.
