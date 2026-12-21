@@ -65,7 +65,7 @@ namespace
 
     [[nodiscard]] DomainNameError domainNameErrorOf(unicode::Idna_Error error)
     {
-        auto const* const found = std::ranges::find(ErrorRows, error, &ErrorRow::idna);
+        auto const found = std::ranges::find(ErrorRows, error, &ErrorRow::idna);
         Require(found != ErrorRows.end());
         return found->domainName;
     }
@@ -101,7 +101,7 @@ namespace
 
 DomainNameOptions const& domainNameProfile(std::string_view name)
 {
-    auto const* const found = std::ranges::find(DomainNameProfiles, name, &DomainNameProfileRow::name);
+    auto const found = std::ranges::find(DomainNameProfiles, name, &DomainNameProfileRow::name);
     Require(found != DomainNameProfiles.end());
     return found->options;
 }

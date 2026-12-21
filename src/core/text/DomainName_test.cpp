@@ -42,7 +42,10 @@ std::string nameOf(std::size_t count, std::size_t lastLength)
 
 TEST_CASE("The profiles are rows, each with its own flags", "[text][DomainName]")
 {
-    CHECK(&domainNameProfile("wasi") == &DomainNameProfiles[1].options);
+    // By value: DomainNameProfiles is an inline variable, of which a shared core::text and the test
+    // hold a copy each, so the row's address is not the library's.
+    CHECK(domainNameProfile("wasi") == DomainNameProfiles[1].options);
+    CHECK(domainNameProfile("wasi") != DomainNameProfiles[0].options);
     CHECK(DomainNameProfiles.size() == 3);
     CHECK(Whatwg.dnsLength == Check::Off);
     CHECK(Whatwg.std3Rules == Check::Off);
@@ -198,7 +201,8 @@ TEST_CASE("The URL Standard's forbidden domain code points are refused under was
         CHECK(toAsciiDomainName(name, Wasi) == std::unexpected { DomainNameError::ForbiddenCodePoint });
         CHECK(toAsciiDomainName(name, Whatwg) == std::unexpected { DomainNameError::ForbiddenCodePoint });
         // UseSTD3ASCIIRules refuses them as well, as UTS #46's own reason.
-        CHECK(toAsciiDomainName(name, Conformance) == std::unexpected { DomainNameError::DisallowedCodePoint });
+        CHECK(toAsciiDomainName(name, Conformance)
+              == std::unexpected { DomainNameError::DisallowedCodePoint });
     }
     CHECK(toAsciiDomainName("a-b_c.example", Wasi) == std::string { "a-b_c.example" });
 }

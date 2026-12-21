@@ -65,13 +65,16 @@ struct DomainNameOptions
     /// `<`, `>`, `?`, `@`, `[`, `\`, `]`, `^`, `|` and DEL) refused in the result.
     Check forbiddenCodePoints = Check::Off;
     std::size_t maxInputBytes = 4'096; ///< A longer input is refused before anything is allocated.
+
+    /// Member-wise equality.
+    [[nodiscard]] constexpr bool operator==(DomainNameOptions const&) const noexcept = default;
 };
 
 /// A named DomainNameOptions.
 struct DomainNameProfileRow
 {
-    std::string_view name;
-    DomainNameOptions options;
+    std::string_view name;     ///< What domainNameProfile() looks the row up by.
+    DomainNameOptions options; ///< The flags the name stands for.
 };
 
 /// The named profiles.
