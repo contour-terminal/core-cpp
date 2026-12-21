@@ -13,12 +13,16 @@
 
 #include <sys/wait.h>
 
+#include <array>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <csignal>
+#include <cstdint>
 #include <expected>
 #include <future>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <thread>
@@ -94,6 +98,40 @@ extern "C" void sentinelHandler(int /*signal*/)
     return WEXITSTATUS(status);
 }
 
+/// A one-shot gate a thread parks at, in pthread_cond_wait, until another opens it.
+class WorkerGate
+{
+  public:
+    /// Lets every thread parked at the gate, and every later one, through.
+    void open()
+    {
+        {
+            auto const lock = std::scoped_lock { _mutex };
+            _state = State::Open;
+        }
+        _opened.notify_all();
+    }
+
+    /// Parks the calling thread until open() was called.
+    void waitUntilOpened()
+    {
+        auto lock = std::unique_lock { _mutex };
+        _opened.wait(lock, [this] { return _state == State::Open; });
+    }
+
+  private:
+    /// Whether open() was called.
+    enum class State : std::uint8_t
+    {
+        Closed = 0,
+        Open,
+    };
+
+    std::mutex _mutex;
+    std::condition_variable _opened;
+    State _state = State::Closed;
+};
+
 /// @return The handler @p signal is disposed to now.
 [[nodiscard]] void (*currentHandler(int signal))(int)
 {
@@ -143,12 +181,15 @@ TEST_CASE("TerminationRequests.threadCreatedBeforeTheFactory", "[net][terminatio
     // thread a program made before it asked for termination requests blocks nothing. Whatever
     // mechanism the factory chose must catch a signal arriving THERE: a signalfd with the mask set in
     // the calling thread alone leaves this thread on the default action, which ends the process.
-    auto release = std::promise<void> {};
-    auto const released = release.get_future().share();
+    //
+    // The worker parks in a condition variable, not a std::future: libstdc++'s future waits in a raw
+    // futex, which ThreadSanitizer does not intercept, so TSan would hold the signal back until the
+    // worker left that wait -- after the deadline. In pthread_cond_wait, TSan delivers it at once.
+    auto gate = WorkerGate {};
     auto started = std::promise<pthread_t> {};
-    auto worker = std::thread { [&started, released] {
+    auto worker = std::thread { [&started, &gate] {
         started.set_value(::pthread_self());
-        released.wait();
+        gate.waitUntilOpened();
     } };
     auto const workerId = started.get_future().get();
 
@@ -156,14 +197,14 @@ TEST_CASE("TerminationRequests.threadCreatedBeforeTheFactory", "[net][terminatio
     auto requests = core::net::makeTerminationRequests(loop.loop);
     if (!requests.has_value())
     {
-        release.set_value();
+        gate.open();
         worker.join();
     }
     REQUIRE(requests.has_value());
 
     auto const sent = ::pthread_kill(workerId, SIGINT);
     auto const request = nextRequest(loop.loop, **requests);
-    release.set_value();
+    gate.open();
     worker.join();
     REQUIRE(sent == 0);
     CHECK(request == TerminationRequest::Interrupt);
