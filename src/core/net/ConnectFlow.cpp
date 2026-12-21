@@ -5,6 +5,8 @@
 #include <core/net/EventLoop.hpp>
 #include <core/net/SleepUntil.hpp>
 
+#include <algorithm>
+#include <array>
 #include <cassert>
 #include <cstdint>
 #include <format>
@@ -18,6 +20,38 @@ namespace core::net::detail
 
 namespace
 {
+
+    /// How far a failed candidate got, which decides whose failure the flow reports: a higher tier
+    /// outranks a lower one, and within a tier the LAST failure wins. Ordered lowest first.
+    enum class CandidateReach : std::uint8_t
+    {
+        Local,   ///< Never left this machine: no IPv6 (Unsupported), out of descriptors, an OS error.
+        Denied,  ///< A rule refused the address, not the peer (PermissionDenied).
+        Network, ///< Reached the network or the peer, which answered or failed to.
+    };
+
+    struct CandidateReachRow
+    {
+        NetErrorCode code;
+        CandidateReach reach;
+    };
+
+    /// A candidate's failure, by its code. Every code not listed is @c CandidateReach::Local.
+    constexpr auto CandidateReachRows = std::array {
+        CandidateReachRow { .code = NetErrorCode::PermissionDenied, .reach = CandidateReach::Denied },
+        CandidateReachRow { .code = NetErrorCode::ConnRefused, .reach = CandidateReach::Network },
+        CandidateReachRow { .code = NetErrorCode::ConnReset, .reach = CandidateReach::Network },
+        CandidateReachRow { .code = NetErrorCode::Eof, .reach = CandidateReach::Network },
+        CandidateReachRow { .code = NetErrorCode::HostUnreach, .reach = CandidateReach::Network },
+        CandidateReachRow { .code = NetErrorCode::Timeout, .reach = CandidateReach::Network },
+    };
+
+    /// @return How far a candidate that failed with @p code got.
+    [[nodiscard]] constexpr CandidateReach reachOf(NetErrorCode code) noexcept
+    {
+        auto const row = std::ranges::find(CandidateReachRows, code, &CandidateReachRow::code);
+        return row != CandidateReachRows.end() ? row->reach : CandidateReach::Local;
+    }
 
     /// The deadline this whole call must finish inside.
     ///
@@ -149,6 +183,9 @@ async::Task<SocketResult> runConnectFlow(IAsyncAddressResolver* resolver,
     auto failure =
         makeNetError(NetErrorCode::AddressError, 0, std::format("no usable address for {}:{}", host, port));
 
+    // How far the candidate whose failure @c failure holds got; empty until one has failed (below).
+    auto failureReach = std::optional<CandidateReach> {};
+
     auto remainingCandidates = resolved->size();
     auto const socketOptions =
         StreamSocketOptions { .keepAlive = options.keepAlive, .buffers = options.buffers };
@@ -197,7 +234,19 @@ async::Task<SocketResult> runConnectFlow(IAsyncAddressResolver* resolver,
         // The LAST failure wins: an AAAA that cannot be routed followed by an A that can is a
         // healthy host, and reporting the first would describe this machine's routing rather than
         // the peer.
-        failure = std::move(attempt.error());
+        //
+        // But only among failures that got as far (@c CandidateReachRows). A denial (a rule refused
+        // the address, not the peer) gives way only to a failure that reached the network or the
+        // peer: that one means the destination as a whole is not prohibited, and a consumer that
+        // maps a denial to "destination prohibited" (core::http does) would otherwise say so
+        // because of the order a resolver happened to answer in. A failure of this machine's own
+        // (no IPv6, no descriptors) says nothing about the destination, so it never hides a denial.
+        auto const reach = reachOf(attempt.error().code);
+        if (!failureReach.has_value() || reach >= *failureReach)
+        {
+            failure = std::move(attempt.error());
+            failureReach = reach;
+        }
     }
 
     co_return std::unexpected(std::move(failure));

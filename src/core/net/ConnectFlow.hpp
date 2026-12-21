@@ -47,7 +47,7 @@ namespace detail
                                                    StreamSocketOptions options);
 
     /// Guards the host, budgets the whole call, resolves, tries every candidate in preference
-    /// order, and reports the LAST failure.
+    /// order, and reports the LAST failure of those that got furthest.
     ///
     /// Each of those rules was a defect somewhere before it was a rule:
     ///
@@ -60,10 +60,20 @@ namespace detail
     ///   for, which is a bound that is not one. Resolution is RACED against the deadline rather
     ///   than checked once it returns, because a lookup against a dead nameserver does not
     ///   return for about 30 s, and a budget applied only afterwards is not applied at all.
-    /// - **Every candidate is tried, and the LAST failure is what is reported.** A peer whose
+    /// - **Every candidate is tried, and the LAST failure is what is reported** (of those that
+    ///   got furthest, below). A peer whose
     ///   name has both records, on a machine with no IPv6 route, is reachable through the second
     ///   — and a dial that gave up after the first would report a healthy peer as down for a
     ///   reason that is about this machine.
+    /// - **A denial loses only to a failure that reached the network or the peer.** Candidates'
+    ///   failures rank by how far they got: one that reached the network or the peer
+    ///   (@c NetErrorCode::ConnRefused, @c ConnReset, @c Eof, @c HostUnreach, @c Timeout) over a
+    ///   denial (@c NetErrorCode::PermissionDenied: a rule refused the address, not the peer) over
+    ///   any other, a failure of this machine's own (@c Unsupported for no IPv6, @c SystemError,
+    ///   @c ResourceExhausted, ...). The highest rank is reported, and the LAST failure within it.
+    ///   So one address that reached the network means the destination is not prohibited as a
+    ///   whole, while an AAAA candidate that this machine cannot dial never hides an A
+    ///   candidate's denial.
     ///
     /// @param resolver The name-resolution seam; must not be null.
     /// @param loop Where a suspended resolution resumes. Null means the caller is on a thread

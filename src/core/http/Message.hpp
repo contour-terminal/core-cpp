@@ -8,6 +8,7 @@
 
 #include <core/http/HttpExport.hpp>
 #include <core/net/ITlsSession.hpp>
+#include <core/net/NetError.hpp>
 
 #include <array>
 #include <cstddef>
@@ -150,7 +151,8 @@ enum class RefusalReason : std::uint8_t
 /// An HTTP failure: its code and the payload the code carries.
 ///
 /// The payload fields follow the pinned WIT's payload types; each is set only for the codes that
-/// name it in @c HttpErrorCode, and empty otherwise. @c reason refines a refusal beyond the WIT.
+/// name it in @c HttpErrorCode, and empty otherwise. @c reason refines a refusal beyond the WIT, and
+/// @c transport names the transport's own code behind a failure before the exchange.
 struct HttpError
 {
     HttpErrorCode code = HttpErrorCode::InternalError;  ///< What failed.
@@ -162,6 +164,15 @@ struct HttpError
     std::optional<net::TlsFailure> tls;                 ///< The TLS failure (@c TlsAlertReceived and others).
     std::string detail;                                 ///< A human-readable reason; may be empty.
     RefusalReason reason = RefusalReason::Unclassified; ///< What a refusal was for, beyond the code.
+
+    /// The connector's or the transport's code behind a failure before the exchange: a dial the
+    /// connector failed, a TLS wrap it refused, or a handshake the transport cut or that ran out of
+    /// time (@c net::NetErrorCode::Timeout, as a dial that ran out of time). Empty for every other
+    /// failure, a TLS failure the session reports included. Data rather than words, so a consumer
+    /// switches on it instead of matching @c detail: a connector that refuses a dial by policy
+    /// fails it with @c net::NetErrorCode::PermissionDenied, which arrives here (and as
+    /// @c HttpErrorCode::DestinationIpProhibited) whatever the words in its context.
+    std::optional<net::NetErrorCode> transport {};
 
     /// The code's name, then whatever of the payload is set.
     [[nodiscard]] CORE_HTTP_API std::string toString() const;

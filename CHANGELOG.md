@@ -9,6 +9,34 @@ workflow refuses one without a section here.
 
 ## [Unreleased]
 
+### Breaking
+
+- **`core::http::HttpError` grows a member, `transport`** (below). Source-compatible: it is declared after every older
+  member and default-initialized, so an aggregate initializer that names every older member still compiles
+  warning-free. But the struct's size and layout change, an ABI break for a prebuilt shared build (the vcpkg port
+  included): every consumer of `core::http` rebuilds against this release.
+- **A dial refused with `NetErrorCode::PermissionDenied` is `HttpErrorCode::DestinationIpProhibited`**, no longer
+  `InternalError`. That is how a connector refuses a destination by policy, and what the OS's `EACCES` on connect
+  means; `HttpError::transport` holds `PermissionDenied` either way. Migration: a consumer that took
+  `InternalError` for a denied dial switches on `DestinationIpProhibited`, or on `transport`.
+
+### Added
+
+- **`core::http::HttpError::transport`** (`std::optional<net::NetErrorCode>`): the connector's or the transport's
+  code behind a failure before the exchange (a failed dial, a refused TLS wrap, a handshake the transport cut, or
+  one that ran out of time as `Timeout`, as a dial that ran out of time is), empty otherwise. A consumer switches on
+  it instead of matching `detail`, whose words are unchanged
+  ([Isoline #449](https://github.com/contour-terminal/isoline/issues/449)).
+
+### Changed
+
+- **`makeConnector`'s dial ranks its candidates' failures by how far they got**: one that reached the network or the
+  peer (`ConnRefused`, `ConnReset`, `Eof`, `HostUnreach`, `Timeout`) over a denial (`PermissionDenied`) over a
+  failure of this machine's own (`Unsupported` for no IPv6, `SystemError`, `ResourceExhausted`, any other code). The
+  highest rank is reported, the last failure within it. So a denial is never displaced by a local failure, an AAAA
+  candidate this machine cannot dial no longer hides an A candidate's denial, and a local failure no longer hides a
+  failure that reached the network, whichever came last.
+
 ## [0.26.0] - 2026-12-21
 
 ### Breaking

@@ -14,6 +14,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <array>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -121,6 +122,9 @@ struct DialScript
     /// What each attempt saw, in order: the candidate index and the deadline it was given.
     std::vector<std::pair<int, SteadyTimePoint>> attempts {};
 
+    /// What each candidate that does not succeed fails with, by its index; past the end, ConnRefused.
+    std::vector<NetErrorCode> failures {};
+
     KeepAlive sawKeepAlive = KeepAlive::No;
     core::net::SocketBufferSizes sawBuffers {};
 };
@@ -144,8 +148,10 @@ Task<SocketResult> scriptedDial(void* state,
         auto pair = core::net::testing::InMemorySocketPair::create();
         co_return std::unique_ptr<core::net::ISocket> { std::move(pair.client) };
     }
-    co_return std::unexpected(core::net::makeNetError(
-        NetErrorCode::ConnRefused, 0, std::format("candidate {} refused", endpoint.protocol)));
+    auto const index = static_cast<std::size_t>(endpoint.protocol);
+    auto const code = index < script.failures.size() ? script.failures[index] : NetErrorCode::ConnRefused;
+    co_return std::unexpected(
+        core::net::makeNetError(code, 0, std::format("candidate {} refused", endpoint.protocol)));
 }
 
 /// Drives the flow to completion on @p loop and hands the answer back.
@@ -200,6 +206,84 @@ TEST_CASE("every candidate is tried and the LAST failure is reported", "[net]")
     CHECK(script.attempts[0].first == 0);
     CHECK(script.attempts[2].first == 2);
     CHECK(answer.error().context.contains("candidate 2 refused"));
+}
+
+TEST_CASE("a denial is reported only when every candidate was denied", "[net]")
+{
+    // A refusal by a rule (PermissionDenied: EACCES, or a policy's connector) says the destination is
+    // prohibited. With one candidate that reached a peer, the destination was not prohibited, so a
+    // denial never displaces another failure, whichever came last.
+    struct Row
+    {
+        char const* name;
+        std::vector<NetErrorCode> failures;
+        NetErrorCode reported;
+        char const* context;
+    };
+    auto const rows = std::array {
+        Row { .name = "every candidate denied",
+              .failures = { NetErrorCode::PermissionDenied, NetErrorCode::PermissionDenied },
+              .reported = NetErrorCode::PermissionDenied,
+              .context = "candidate 1 refused" },
+        Row { .name = "denied, then refused",
+              .failures = { NetErrorCode::PermissionDenied, NetErrorCode::ConnRefused },
+              .reported = NetErrorCode::ConnRefused,
+              .context = "candidate 1 refused" },
+        Row { .name = "refused, then denied",
+              .failures = { NetErrorCode::ConnRefused, NetErrorCode::PermissionDenied },
+              .reported = NetErrorCode::ConnRefused,
+              .context = "candidate 0 refused" },
+        Row { .name = "unreachable, then denied, then refused",
+              .failures = { NetErrorCode::HostUnreach,
+                            NetErrorCode::PermissionDenied,
+                            NetErrorCode::ConnRefused },
+              .reported = NetErrorCode::ConnRefused,
+              .context = "candidate 2 refused" },
+        // A failure of this machine (no IPv6: EAFNOSUPPORT) never reached the network, so it says
+        // nothing against the denial, whichever came last.
+        Row { .name = "unsupported, then denied",
+              .failures = { NetErrorCode::Unsupported, NetErrorCode::PermissionDenied },
+              .reported = NetErrorCode::PermissionDenied,
+              .context = "candidate 1 refused" },
+        Row { .name = "denied, then unsupported",
+              .failures = { NetErrorCode::PermissionDenied, NetErrorCode::Unsupported },
+              .reported = NetErrorCode::PermissionDenied,
+              .context = "candidate 0 refused" },
+        Row { .name = "denied, then out of descriptors",
+              .failures = { NetErrorCode::PermissionDenied, NetErrorCode::ResourceExhausted },
+              .reported = NetErrorCode::PermissionDenied,
+              .context = "candidate 0 refused" },
+        // A failure that reached the network still wins over the denial and the local failure both.
+        Row {
+            .name = "unsupported, then denied, then timed out",
+            .failures = { NetErrorCode::Unsupported, NetErrorCode::PermissionDenied, NetErrorCode::Timeout },
+            .reported = NetErrorCode::Timeout,
+            .context = "candidate 2 refused" },
+        Row { .name = "reset, then denied, then a system error",
+              .failures = { NetErrorCode::ConnReset,
+                            NetErrorCode::PermissionDenied,
+                            NetErrorCode::SystemError },
+              .reported = NetErrorCode::ConnReset,
+              .context = "candidate 0 refused" },
+    };
+    for (auto const& row: rows)
+    {
+        DYNAMIC_SECTION(row.name)
+        {
+            auto clock = core::platform::ManualClock {};
+            auto loop = core::net::testing::TestLoop { clock };
+            auto resolver = ScriptedAsyncResolver { &clock, row.failures.size() };
+            auto script = DialScript { .clock = &clock, .failures = row.failures };
+
+            auto answer = SocketResult {};
+            loop.blockOn(runFlow(&resolver, &loop, &clock, "mixed.test", DialOptions {}, &script, &answer));
+
+            REQUIRE_FALSE(answer.has_value());
+            CHECK(script.attempts.size() == row.failures.size());
+            CHECK(answer.error().code == row.reported);
+            CHECK(answer.error().context.contains(row.context));
+        }
+    }
 }
 
 TEST_CASE("the first candidate that connects wins and the rest are not tried", "[net]")

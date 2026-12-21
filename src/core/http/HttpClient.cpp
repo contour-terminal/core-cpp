@@ -49,7 +49,8 @@ namespace
     };
 
     /// A failed dial, or a handshake the transport cut (no TLS failure behind it). Every code not
-    /// listed is @c HttpErrorCode::InternalError, with the socket's words as detail.
+    /// listed is @c HttpErrorCode::InternalError, with the socket's words as detail. Whichever row
+    /// applies, the code itself is kept as @c HttpError::transport.
     constexpr auto TransportErrorRows = std::array {
         NetCodeRow { .net = net::NetErrorCode::NameNotFound, .http = HttpErrorCode::DnsError },
         NetCodeRow { .net = net::NetErrorCode::ResolverTemporaryFailure, .http = HttpErrorCode::DnsError },
@@ -57,6 +58,9 @@ namespace
         NetCodeRow { .net = net::NetErrorCode::AddressError, .http = HttpErrorCode::DnsError },
         NetCodeRow { .net = net::NetErrorCode::ConnRefused, .http = HttpErrorCode::ConnectionRefused },
         NetCodeRow { .net = net::NetErrorCode::HostUnreach, .http = HttpErrorCode::DestinationUnavailable },
+        // A rule refused the destination: the OS's (EACCES), or a policy's in a decorating connector.
+        NetCodeRow { .net = net::NetErrorCode::PermissionDenied,
+                     .http = HttpErrorCode::DestinationIpProhibited },
         NetCodeRow { .net = net::NetErrorCode::Timeout, .http = HttpErrorCode::ConnectionTimeout },
         NetCodeRow { .net = net::NetErrorCode::ConnReset, .http = HttpErrorCode::ConnectionTerminated },
         NetCodeRow { .net = net::NetErrorCode::Eof, .http = HttpErrorCode::ConnectionTerminated },
@@ -74,8 +78,10 @@ namespace
     [[nodiscard]] HttpError classify(std::span<NetCodeRow const> rows, net::NetError const& error)
     {
         auto const row = std::ranges::find(rows, error.code, &NetCodeRow::net);
-        return detail::refusal(row != rows.end() ? row->http : HttpErrorCode::InternalError,
-                               error.toString());
+        auto classified =
+            detail::refusal(row != rows.end() ? row->http : HttpErrorCode::InternalError, error.toString());
+        classified.transport = error.code;
+        return classified;
     }
 
     struct TlsFailureRow
@@ -386,9 +392,14 @@ namespace
             socket = std::move(*wrapped);
             auto const handshake = co_await boundedHandshake(dialler.loop, socket.get(), timeouts.connect);
             if (!handshake.has_value())
-                co_return std::unexpected(detail::refusal(
+            {
+                // Out of time before the exchange, as a dial that ran out of time is: the same code.
+                auto timedOut = detail::refusal(
                     HttpErrorCode::ConnectionTimeout,
-                    std::format("the TLS handshake did not finish within {} ms", timeouts.connect.count())));
+                    std::format("the TLS handshake did not finish within {} ms", timeouts.connect.count()));
+                timedOut.transport = net::NetErrorCode::Timeout;
+                co_return std::unexpected(std::move(timedOut));
+            }
             if (!handshake->has_value())
             {
                 if (auto failure = tlsFailureOf(*socket); failure.has_value())

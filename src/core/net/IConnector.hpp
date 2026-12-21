@@ -109,7 +109,10 @@ class IConnector
     /// @param port TCP port in host byte order.
     /// @param options The budget, and whether the connection carries keepalive.
     /// @return The connected socket, or why the attempt did not succeed: @c NetErrorCode::Timeout
-    ///         when @c DialOptions::connectTimeout ran out, name resolution included.
+    ///         when @c DialOptions::connectTimeout ran out, name resolution included, and
+    ///         @c NetErrorCode::PermissionDenied when a rule refused the destination (the OS's, or
+    ///         a decorating connector's policy). Consumers read the code, never the context's words:
+    ///         core::http keeps it as @c http::HttpError::transport.
     /// @throws async::OperationCancelled if the awaiting flow's stop token is stopped while the dial
     ///         is outstanding, while resolving included.
     [[nodiscard]] virtual async::Task<SocketResult> connect(std::string host,
