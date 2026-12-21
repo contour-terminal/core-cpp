@@ -36,6 +36,9 @@ option(CORE_CPP_WITH_TUI_CORE "Build core::tui_core, the headless TUI that needs
 cmake_dependent_option(CORE_CPP_WITH_IMAGES "Decode images in core::tui (stb_image)" ON
                        "CORE_CPP_WITH_TUI" OFF)
 option(CORE_CPP_WITH_TLS "Build core::net_tls (OpenSSL)" OFF)
+# core::text links libunicode, whose configure downloads the Unicode data from www.unicode.org: on for
+# core-cpp's own build, and a consumer that wants IDNA domain names turns it on.
+option(CORE_CPP_WITH_TEXT "Build core::text, IDNA domain names (libunicode)" ${PROJECT_IS_TOP_LEVEL})
 option(CORE_CPP_WITH_FS "Build core::fs, the descriptor-relative file system" ON)
 option(CORE_CPP_WITH_HTTP "Build core::http, HTTP/1.1 messages and framing" ON)
 # Linux only; ignored elsewhere. Needs pkg-config and libsystemd's development files (libsystemd-dev,
@@ -102,7 +105,7 @@ endif()
 # directories and leaves the parent's cache alone.
 if(EMSCRIPTEN)
     foreach(_coreCppWasmOff IN ITEMS CORE_CPP_WITH_TUI CORE_CPP_WITH_TUI_CORE CORE_CPP_WITH_TUI_OUTPUT
-                                         CORE_CPP_WITH_IMAGES CORE_CPP_WITH_TLS)
+                                         CORE_CPP_WITH_IMAGES CORE_CPP_WITH_TLS CORE_CPP_WITH_TEXT)
         if(${_coreCppWasmOff})
             message(STATUS "[core-cpp] ${_coreCppWasmOff} is OFF under Emscripten (WebAssembly subset only)")
         endif()
@@ -115,9 +118,9 @@ endif()
 # CORE_CPP_WITH_TUI_CORE keeps its default, which CORE_CPP_WITH_TUI's default (ON) gave it above, so a
 # plain WASI configure builds core::tui_core and core::tui_output and not core::tui.
 if(CORE_CPP_PLATFORM_WASI)
-    foreach(_coreCppWasiOff IN ITEMS CORE_CPP_WITH_TUI CORE_CPP_WITH_IMAGES CORE_CPP_WITH_TLS)
+    foreach(_coreCppWasiOff IN ITEMS CORE_CPP_WITH_TUI CORE_CPP_WITH_IMAGES CORE_CPP_WITH_TLS CORE_CPP_WITH_TEXT)
         if(${_coreCppWasiOff})
-            message(STATUS "[core-cpp] ${_coreCppWasiOff} is OFF under WASI (no terminal, no images, no TLS)")
+            message(STATUS "[core-cpp] ${_coreCppWasiOff} is OFF under WASI (no terminal, no images, no TLS, no text)")
         endif()
         set(${_coreCppWasiOff} OFF)
     endforeach()
@@ -134,4 +137,10 @@ endif()
 if(CORE_CPP_BUILD_SHARED AND CORE_CPP_MSVC_STATIC_RUNTIME_VARIANTS AND (MSVC OR CMAKE_CXX_SIMULATE_ID STREQUAL "MSVC"))
     message(FATAL_ERROR "[core-cpp] CORE_CPP_BUILD_SHARED and CORE_CPP_MSVC_STATIC_RUNTIME_VARIANTS exclude each "
                         "other: a static-CRT twin is a static copy of a module, which a shared build does not have.")
+endif()
+
+# libunicode is fetched (or found) when a module that links it is built: the headless TUI, or core::text.
+set(CORE_CPP_NEEDS_LIBUNICODE OFF)
+if(CORE_CPP_WITH_TUI_CORE OR CORE_CPP_WITH_TEXT)
+    set(CORE_CPP_NEEDS_LIBUNICODE ON)
 endif()

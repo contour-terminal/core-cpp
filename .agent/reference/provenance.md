@@ -177,6 +177,11 @@ others in notes.
 | `src/core/codec/Stream.cpp` | contour-terminal/contour | `src/vtbackend/state/StateCodec.cpp` | `3334cdeb80789e8999b8f199501debfc1af657da` | `StateWriter`/`StateReader` without the stream header, as `Writer`/`Reader` |
 | `src/core/codec/Stream.hpp` | contour-terminal/contour | `src/vtbackend/state/StateCodec.hpp` | `3334cdeb80789e8999b8f199501debfc1af657da` | `StateWriter`/`StateReader` without the stream header, as `Writer`/`Reader` |
 | `src/core/codec/Stream_test.cpp` | origin: core-cpp | - | - | - |
+| `src/core/text/CMakeLists.txt` | origin: core-cpp | - | - | - |
+| `src/core/text/TextAllocation_test.cpp` | origin: core-cpp | - | - | - |
+| `src/core/text/DomainName.cpp` | origin: core-cpp | - | - | 0.25.0: the domain-name profiles on libunicode's UTS #46 ToASCII, the URL Standard's forbidden domain code points and the DNS length |
+| `src/core/text/DomainName.hpp` | origin: core-cpp | - | - | 0.25.0: `DomainNameOptions` and the named `DomainNameProfiles` (whatwg, wasi, conformance) |
+| `src/core/text/DomainName_test.cpp` | origin: core-cpp | - | - | - |
 | `src/core/fs/AccessScope.cpp` | origin: core-cpp | - | - | 0.24.0 (P13): `classifyAccess`, the one access table of every OS |
 | `src/core/fs/AccessScope.hpp` | origin: core-cpp | - | - | 0.24.0 (P13): `AccessScope`, `AccessFacts` and `classifyAccess` |
 | `src/core/fs/AccessScope_test.cpp` | origin: core-cpp | - | - | 0.24.0 (P13) |

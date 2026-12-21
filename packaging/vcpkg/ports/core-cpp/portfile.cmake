@@ -70,6 +70,7 @@ vcpkg_cmake_configure(
         -DCORE_CPP_WITH_TUI_OUTPUT=ON
         -DCORE_CPP_WITH_FS=ON
         -DCORE_CPP_WITH_HTTP=ON
+        -DCORE_CPP_WITH_TEXT=OFF
         -DCORE_CPP_WITH_SYSTEMD=OFF
         "-DCORE_CPP_BUILD_SHARED=${build_shared}"
         -DUSE_COMPILER_CACHE=OFF

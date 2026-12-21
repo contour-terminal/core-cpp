@@ -45,6 +45,8 @@ src/core/
   cli/                      core::cli (crispy): CLI, App
   codec/                    core::codec (contour vtbackend state codec): Writer, Reader (varint streams, frames),
                             FieldEncoder, FieldDecoder (tolerant `visitFields` structs), DecodeError
+  text/                     core::text (new): DomainName (toAsciiDomainName, DomainNameProfiles) on
+                            libunicode's UTS #46 (libunicode/idna.h)
   platform/                 core::platform (endo platform, one merged Clock): Clock (re-exports
                             core/Clock.hpp; CachedClock, the wall clocks), Types,
                             PlatformError, Wakeup, SignalHandler, SignalClaim, SystemPipe, UniqueFd (POSIX),

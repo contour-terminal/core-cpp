@@ -252,8 +252,9 @@ core_cpp_dependency(OpenSSL
 # asked to be shared. A libunicode found rather than fetched is whatever that installation is.
 #
 # A first configure with CORE_CPP_WITH_TUI_CORE on and no installed libunicode fetches it from GitHub,
-# and libunicode's own configure then downloads UCD.zip from www.unicode.org -- the one fetch this
-# build makes outside GitHub (docs/getting-started/building.md).
+# and libunicode's own configure then downloads UCD.zip and idna/IdnaMappingTable.txt from
+# www.unicode.org -- the only host this build fetches from outside GitHub
+# (docs/getting-started/building.md).
 #
 # Under WASI, LIBUNICODE_SIMD_IMPLEMENTATION none: libunicode's default for a processor it does not know is
 # std::experimental::simd, which wasi-sdk's libc++ does not have. A WASI build takes the tables a native
@@ -300,11 +301,22 @@ function(core_cpp_libunicode_without_simd name)
         target_compile_options(${real} PRIVATE -Wno-unused-template)
     endif()
 endfunction()
+# core::text needs libunicode's UTS #46 (libunicode/idna.h), which 0.10.0 is the first release to have
+# (an ABI break besides: codepoint_properties grew).
+#
+# The version find_package() asks for is what the modules being built need: 0.10.0 for core::text,
+# 0.9.3 for the headless TUI alone, so a TUI-only consumer keeps the libunicode it has (the vcpkg
+# overlay port's, say) and a core-cpp package installed without core::text re-finds no newer one.
+set(_coreCppLibunicodeMinimum 0.9.3)
+if(CORE_CPP_WITH_TEXT)
+    set(_coreCppLibunicodeMinimum 0.10.0)
+endif()
 core_cpp_dependency(libunicode
-    WHEN CORE_CPP_WITH_TUI_CORE
+    WHEN CORE_CPP_NEEDS_LIBUNICODE
     TARGETS unicode::unicode
-    FIND_PACKAGE libunicode 0.9.3
-    CPM NAME libunicode VERSION 0.9.3 GITHUB_REPOSITORY contour-terminal/libunicode GIT_TAG v0.9.3
+    FIND_PACKAGE libunicode ${_coreCppLibunicodeMinimum}
+    CPM NAME libunicode VERSION 0.10.0 GITHUB_REPOSITORY contour-terminal/libunicode
+        GIT_TAG v0.10.0
         EXCLUDE_FROM_ALL YES SYSTEM YES
         OPTIONS "LIBUNICODE_TESTING OFF" "LIBUNICODE_BENCHMARK OFF" "LIBUNICODE_TOOLS OFF"
                 "LIBUNICODE_EXAMPLES OFF" "PEDANTIC_COMPILER OFF" "PEDANTIC_COMPILER_WERROR OFF"

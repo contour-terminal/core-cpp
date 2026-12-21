@@ -47,7 +47,9 @@ cmake -DMODE=check -DDEST=<dir> -P <dir>/cmake/CoreCppVendor.cmake
   has. A module that no option can switch off must be in the list, and `sync` reads the ref's own
   `cmake/CoreCppModules.cmake` to refuse a list that leaves one out; `CORE_CPP_WITH_TUI=OFF` is
   what lets contour leave `tui` out, `CORE_CPP_WITH_FS=OFF` leaves `fs` out and
-  `CORE_CPP_WITH_HTTP=OFF` leaves `http` out. A copy without the directory of a module whose
+  `CORE_CPP_WITH_HTTP=OFF` leaves `http` out. `text` needs no option to be left out of a copy that
+  another project configures, since `CORE_CPP_WITH_TEXT` is off there unless that project turns it on;
+  a copy configured as the top-level project sets `CORE_CPP_WITH_TEXT=OFF` when it has no `text`. A copy without the directory of a module whose
   option is still on stops the configure with a message naming that option.
 - **`REF`** is a tag or a full 40-character commit SHA, and `sync` refuses anything else. A branch,
   `HEAD` or a short SHA names a different tree from one day to the next, and the manifest would
