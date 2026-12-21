@@ -239,6 +239,32 @@ TEST_CASE("a denial is reported only when every candidate was denied", "[net]")
                             NetErrorCode::ConnRefused },
               .reported = NetErrorCode::ConnRefused,
               .context = "candidate 2 refused" },
+        // A failure of this machine (no IPv6: EAFNOSUPPORT) never reached the network, so it says
+        // nothing against the denial, whichever came last.
+        Row { .name = "unsupported, then denied",
+              .failures = { NetErrorCode::Unsupported, NetErrorCode::PermissionDenied },
+              .reported = NetErrorCode::PermissionDenied,
+              .context = "candidate 1 refused" },
+        Row { .name = "denied, then unsupported",
+              .failures = { NetErrorCode::PermissionDenied, NetErrorCode::Unsupported },
+              .reported = NetErrorCode::PermissionDenied,
+              .context = "candidate 0 refused" },
+        Row { .name = "denied, then out of descriptors",
+              .failures = { NetErrorCode::PermissionDenied, NetErrorCode::ResourceExhausted },
+              .reported = NetErrorCode::PermissionDenied,
+              .context = "candidate 0 refused" },
+        // A failure that reached the network still wins over the denial and the local failure both.
+        Row {
+            .name = "unsupported, then denied, then timed out",
+            .failures = { NetErrorCode::Unsupported, NetErrorCode::PermissionDenied, NetErrorCode::Timeout },
+            .reported = NetErrorCode::Timeout,
+            .context = "candidate 2 refused" },
+        Row { .name = "reset, then denied, then a system error",
+              .failures = { NetErrorCode::ConnReset,
+                            NetErrorCode::PermissionDenied,
+                            NetErrorCode::SystemError },
+              .reported = NetErrorCode::ConnReset,
+              .context = "candidate 0 refused" },
     };
     for (auto const& row: rows)
     {

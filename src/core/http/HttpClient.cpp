@@ -392,9 +392,14 @@ namespace
             socket = std::move(*wrapped);
             auto const handshake = co_await boundedHandshake(dialler.loop, socket.get(), timeouts.connect);
             if (!handshake.has_value())
-                co_return std::unexpected(detail::refusal(
+            {
+                // Out of time before the exchange, as a dial that ran out of time is: the same code.
+                auto timedOut = detail::refusal(
                     HttpErrorCode::ConnectionTimeout,
-                    std::format("the TLS handshake did not finish within {} ms", timeouts.connect.count())));
+                    std::format("the TLS handshake did not finish within {} ms", timeouts.connect.count()));
+                timedOut.transport = net::NetErrorCode::Timeout;
+                co_return std::unexpected(std::move(timedOut));
+            }
             if (!handshake->has_value())
             {
                 if (auto failure = tlsFailureOf(*socket); failure.has_value())

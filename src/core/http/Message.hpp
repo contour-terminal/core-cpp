@@ -166,12 +166,12 @@ struct HttpError
     RefusalReason reason = RefusalReason::Unclassified; ///< What a refusal was for, beyond the code.
 
     /// The connector's or the transport's code behind a failure before the exchange: a dial the
-    /// connector failed, a TLS wrap it refused, or a handshake the transport cut. Empty for every
-    /// other failure. Data rather than words, so a consumer switches on it instead of matching
-    /// @c detail: a connector that refuses a dial by policy fails it with
-    /// @c net::NetErrorCode::PermissionDenied, which arrives here (and as
-    /// @c HttpErrorCode::DestinationIpProhibited) whatever the words in its context. Default-
-    /// initialized, so an initializer that names every older member still compiles warning-free.
+    /// connector failed, a TLS wrap it refused, or a handshake the transport cut or that ran out of
+    /// time (@c net::NetErrorCode::Timeout, as a dial that ran out of time). Empty for every other
+    /// failure, a TLS failure the session reports included. Data rather than words, so a consumer
+    /// switches on it instead of matching @c detail: a connector that refuses a dial by policy
+    /// fails it with @c net::NetErrorCode::PermissionDenied, which arrives here (and as
+    /// @c HttpErrorCode::DestinationIpProhibited) whatever the words in its context.
     std::optional<net::NetErrorCode> transport {};
 
     /// The code's name, then whatever of the payload is set.

@@ -416,7 +416,9 @@ TEST_CASE("HttpClient.wrapRefusalsMapThroughTheTable", "[http][client]")
             auto answer = Answer {};
             startSend(rig.loop, client, get("https://example.test/"), &answer);
             std::ignore = rig.loop.drain();
-            CHECK(failureOf(answer).code == row.http);
+            auto const& error = failureOf(answer);
+            CHECK(error.code == row.http);
+            CHECK(error.transport == row.net); // the context's refusal, before the exchange
             CHECK(tls.record().wraps == 0);
         }
     }
@@ -456,6 +458,7 @@ TEST_CASE("HttpClient.aRefusedHandshakeIsItsTlsFailure", "[http][client]")
             CHECK(error.tls->kind == row.kind);
             CHECK(error.tls->alert == std::optional { std::uint8_t { 42 } });
             CHECK(error.tls->message == "scripted refusal");
+            CHECK_FALSE(error.transport.has_value()); // TLS said why, not the transport
             CHECK(tls.record().handshakes == 1);
             CHECK(tls.record().writes == 0);
             REQUIRE(tls.record().serverNames.size() == 1);
@@ -494,6 +497,7 @@ TEST_CASE("HttpClient.aHandshakeTheTransportCutMapsThroughTheTable", "[http][cli
     std::ignore = rig.loop.drain();
     auto const& error = failureOf(answer);
     CHECK(error.code == HttpErrorCode::ConnectionTerminated);
+    CHECK(error.transport == NetErrorCode::ConnReset);
     CHECK_FALSE(error.tls.has_value());
 }
 
@@ -516,7 +520,9 @@ TEST_CASE("HttpClient.aStalledHandshakeIsAConnectionTimeout", "[http][client]")
     REQUIRE_FALSE(answer.has_value());
     rig.clock.advance(1ms);
     std::ignore = rig.loop.drain();
-    CHECK(failureOf(answer).code == HttpErrorCode::ConnectionTimeout);
+    auto const& error = failureOf(answer);
+    CHECK(error.code == HttpErrorCode::ConnectionTimeout);
+    CHECK(error.transport == NetErrorCode::Timeout); // as a dial that ran out of time says
     CHECK(tls.record().writes == 0);
 }
 
@@ -570,6 +576,7 @@ TEST_CASE("HttpClient.aTlsFailureMidExchangeIsItsTlsFailure", "[http][client]")
     std::ignore = rig.loop.drain();
     auto const& error = failureOf(answer);
     CHECK(error.code == HttpErrorCode::TlsAlertReceived);
+    CHECK_FALSE(error.transport.has_value()); // a failure of the exchange, not before it
     REQUIRE(error.tls.has_value());
     CHECK(error.tls->alert == std::optional { std::uint8_t { 20 } });
 }
@@ -1656,7 +1663,9 @@ TEST_CASE("HttpClient.aFreshConnectionsFailureIsFinal", "[http][client][pool]")
         REQUIRE(server != nullptr);
         server->close();
         std::ignore = rig.loop.drain();
-        CHECK(failureOf(answer).code == HttpErrorCode::ConnectionTerminated);
+        auto const& error = failureOf(answer);
+        CHECK(error.code == HttpErrorCode::ConnectionTerminated);
+        CHECK_FALSE(error.transport.has_value()); // the exchange failed, not the dial
         CHECK(rig.connector.connects() == 1);
     }
     SECTION("the retry")
