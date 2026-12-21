@@ -49,7 +49,8 @@ namespace
     };
 
     /// A failed dial, or a handshake the transport cut (no TLS failure behind it). Every code not
-    /// listed is @c HttpErrorCode::InternalError, with the socket's words as detail.
+    /// listed is @c HttpErrorCode::InternalError, with the socket's words as detail. Whichever row
+    /// applies, the code itself is kept as @c HttpError::transport.
     constexpr auto TransportErrorRows = std::array {
         NetCodeRow { .net = net::NetErrorCode::NameNotFound, .http = HttpErrorCode::DnsError },
         NetCodeRow { .net = net::NetErrorCode::ResolverTemporaryFailure, .http = HttpErrorCode::DnsError },
@@ -57,6 +58,9 @@ namespace
         NetCodeRow { .net = net::NetErrorCode::AddressError, .http = HttpErrorCode::DnsError },
         NetCodeRow { .net = net::NetErrorCode::ConnRefused, .http = HttpErrorCode::ConnectionRefused },
         NetCodeRow { .net = net::NetErrorCode::HostUnreach, .http = HttpErrorCode::DestinationUnavailable },
+        // A rule refused the destination: the OS's (EACCES), or a policy's in a decorating connector.
+        NetCodeRow { .net = net::NetErrorCode::PermissionDenied,
+                     .http = HttpErrorCode::DestinationIpProhibited },
         NetCodeRow { .net = net::NetErrorCode::Timeout, .http = HttpErrorCode::ConnectionTimeout },
         NetCodeRow { .net = net::NetErrorCode::ConnReset, .http = HttpErrorCode::ConnectionTerminated },
         NetCodeRow { .net = net::NetErrorCode::Eof, .http = HttpErrorCode::ConnectionTerminated },
@@ -74,8 +78,10 @@ namespace
     [[nodiscard]] HttpError classify(std::span<NetCodeRow const> rows, net::NetError const& error)
     {
         auto const row = std::ranges::find(rows, error.code, &NetCodeRow::net);
-        return detail::refusal(row != rows.end() ? row->http : HttpErrorCode::InternalError,
-                               error.toString());
+        auto classified =
+            detail::refusal(row != rows.end() ? row->http : HttpErrorCode::InternalError, error.toString());
+        classified.transport = error.code;
+        return classified;
     }
 
     struct TlsFailureRow

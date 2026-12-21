@@ -149,6 +149,10 @@ async::Task<SocketResult> runConnectFlow(IAsyncAddressResolver* resolver,
     auto failure =
         makeNetError(NetErrorCode::AddressError, 0, std::format("no usable address for {}:{}", host, port));
 
+    // Whether a candidate failed for a reason other than a denial, which a later denial then leaves
+    // standing (below).
+    auto failedUndenied = false;
+
     auto remainingCandidates = resolved->size();
     auto const socketOptions =
         StreamSocketOptions { .keepAlive = options.keepAlive, .buffers = options.buffers };
@@ -197,7 +201,16 @@ async::Task<SocketResult> runConnectFlow(IAsyncAddressResolver* resolver,
         // The LAST failure wins: an AAAA that cannot be routed followed by an A that can is a
         // healthy host, and reporting the first would describe this machine's routing rather than
         // the peer.
-        failure = std::move(attempt.error());
+        //
+        // But a denial (PermissionDenied: a rule refused the address, not the peer) wins only when
+        // every candidate was denied. One candidate that got as far as the network means the
+        // destination as a whole is not prohibited, and a consumer that maps a denial to
+        // "destination prohibited" (core::http does) would otherwise say so because of the order a
+        // resolver happened to answer in.
+        auto const denied = attempt.error().code == NetErrorCode::PermissionDenied;
+        if (!denied || !failedUndenied)
+            failure = std::move(attempt.error());
+        failedUndenied = failedUndenied || !denied;
     }
 
     co_return std::unexpected(std::move(failure));

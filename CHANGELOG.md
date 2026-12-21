@@ -9,6 +9,22 @@ workflow refuses one without a section here.
 
 ## [Unreleased]
 
+### Added
+
+- **`core::http::HttpError::transport`** (`std::optional<net::NetErrorCode>`): the connector's or the transport's
+  code behind a failure before the exchange (a failed dial, a refused TLS wrap, a handshake the transport cut),
+  empty otherwise. A consumer switches on it instead of matching `detail`, whose words are unchanged
+  ([Isoline #449](https://github.com/contour-terminal/isoline/issues/449)).
+
+### Changed
+
+- **A dial refused with `NetErrorCode::PermissionDenied` is `HttpErrorCode::DestinationIpProhibited`**, no longer
+  `InternalError`. That is how a connector refuses a destination by policy, and what the OS's `EACCES` on connect
+  means; `HttpError::transport` holds `PermissionDenied` either way.
+- **`makeConnector`'s dial reports a denial only when every candidate address was denied.** A candidate that failed
+  with `PermissionDenied` no longer displaces another candidate's failure, whichever came last; otherwise the last
+  failure is still the one reported.
+
 ## [0.26.0] - 2026-12-21
 
 ### Breaking

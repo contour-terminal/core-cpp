@@ -207,7 +207,8 @@ enum class PortRule : std::uint8_t
                        .coding = std::nullopt,
                        .tls = std::nullopt,
                        .detail = std::move(detail),
-                       .reason = reason };
+                       .reason = reason,
+                       .transport = std::nullopt };
 }
 
 } // namespace core::http::detail

@@ -64,6 +64,10 @@ namespace detail
     ///   name has both records, on a machine with no IPv6 route, is reachable through the second
     ///   — and a dial that gave up after the first would report a healthy peer as down for a
     ///   reason that is about this machine.
+    /// - **A denial is reported only when every candidate was denied.** A candidate that failed
+    ///   with @c NetErrorCode::PermissionDenied (a rule refused the address, not the peer) never
+    ///   displaces another candidate's failure, whichever came last: one address that reached the
+    ///   network means the destination is not prohibited as a whole.
     ///
     /// @param resolver The name-resolution seam; must not be null.
     /// @param loop Where a suspended resolution resumes. Null means the caller is on a thread

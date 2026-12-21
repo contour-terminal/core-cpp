@@ -189,7 +189,9 @@ TEST_CASE("HttpClient.dialFailuresMapThroughTheTable", "[http][client]")
         Row { NetErrorCode::Timeout, HttpErrorCode::ConnectionTimeout },
         Row { NetErrorCode::ConnReset, HttpErrorCode::ConnectionTerminated },
         Row { NetErrorCode::Eof, HttpErrorCode::ConnectionTerminated },
-        Row { NetErrorCode::PermissionDenied, HttpErrorCode::InternalError }, // no row: the default
+        // A connector's refusal: an OS rule's (EACCES), or a policy's in a decorating connector.
+        Row { NetErrorCode::PermissionDenied, HttpErrorCode::DestinationIpProhibited },
+        Row { NetErrorCode::SystemError, HttpErrorCode::InternalError }, // no row: the default
     };
     for (auto const& row: Rows)
     {
@@ -203,10 +205,42 @@ TEST_CASE("HttpClient.dialFailuresMapThroughTheTable", "[http][client]")
             std::ignore = rig.loop.drain();
             auto const& error = failureOf(answer);
             CHECK(error.code == row.http);
+            CHECK(error.transport == row.net);
             CHECK(error.detail.contains("scripted"));
             CHECK(rig.connector.acceptNext() == nullptr);
         }
     }
+}
+
+TEST_CASE("HttpClient.aConnectorsRefusalIsCarriedAsData", "[http][client]")
+{
+    // A connector that refuses a dial (a policy decorating the real one) says so with its code, and
+    // the client hands that code on as a field: a consumer switches on it, not on the words.
+    auto rig = Rig {};
+    auto client = HttpClient { rig.loop, rig.connector, nullptr };
+    auto const refusal = makeNetError(
+        NetErrorCode::PermissionDenied, 0, "the network policy denies every address of example.test");
+    rig.connector.refuseNext(refusal);
+    auto answer = Answer {};
+    startSend(rig.loop, client, get("http://example.test/"), &answer);
+    std::ignore = rig.loop.drain();
+    auto const& error = failureOf(answer);
+    CHECK(error.code == HttpErrorCode::DestinationIpProhibited);
+    CHECK(error.transport == NetErrorCode::PermissionDenied);
+    CHECK(error.detail == refusal.toString()); // the words stay as they were
+}
+
+TEST_CASE("HttpClient.aFailureNotOfTheTransportCarriesNoTransportCode", "[http][client]")
+{
+    auto rig = Rig {};
+    auto client = HttpClient { rig.loop, rig.connector, nullptr };
+    auto answer = Answer {};
+    startSend(rig.loop, client, get("https://example.test/"), &answer); // no TLS context
+    std::ignore = rig.loop.drain();
+    auto const& error = failureOf(answer);
+    CHECK(error.code == HttpErrorCode::ConfigurationError);
+    CHECK_FALSE(error.transport.has_value());
+    CHECK(rig.connector.connects() == 0);
 }
 
 TEST_CASE("HttpClient.aSilentServerIsAResponseTimeout", "[http][client]")
@@ -1548,6 +1582,26 @@ TEST_CASE("HttpClient.aStaleReusedConnectionIsNotRetriedForAnUnsafeRequest", "[h
             std::ignore = rig.loop.drain();
         }
     }
+}
+
+TEST_CASE("HttpClient.aRefusedRedialAfterAStaleConnectionCarriesTheRefusal", "[http][client][pool]")
+{
+    // The retry's dial is a dial like the first: its refusal reaches the caller as data, not the stale
+    // connection's error.
+    auto rig = Rig {};
+    auto client = HttpClient { rig.loop, rig.connector, nullptr };
+    auto server = std::unique_ptr<ScriptedServer> {};
+    auto first = Exchanged {};
+    poolOne(rig, client, server, &first);
+    endServer(rig, *server, ServerEnds::Closes);
+    rig.connector.refuseNext(makeNetError(NetErrorCode::PermissionDenied, 0, "scripted"));
+    auto second = Answer {};
+    startSend(rig.loop, client, get("http://example.test/two"), &second);
+    std::ignore = rig.loop.drain();
+    CHECK(rig.connector.connects() == 2);
+    auto const& error = failureOf(second);
+    CHECK(error.code == HttpErrorCode::DestinationIpProhibited);
+    CHECK(error.transport == NetErrorCode::PermissionDenied);
 }
 
 TEST_CASE("HttpClient.aReusedConnectionThatAnsweredIsNotRetried", "[http][client][pool]")
