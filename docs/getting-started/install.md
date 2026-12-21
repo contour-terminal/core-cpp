@@ -83,7 +83,7 @@ that is not in any export set.
 ```
 
 ```cmake
-CPMAddPackage(NAME core-cpp GITHUB_REPOSITORY contour-terminal/core-cpp GIT_TAG v0.25.1
+CPMAddPackage(NAME core-cpp GITHUB_REPOSITORY contour-terminal/core-cpp GIT_TAG v0.26.0
               OPTIONS "CORE_CPP_INSTALL ON")
 ```
 

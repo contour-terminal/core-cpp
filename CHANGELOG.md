@@ -9,6 +9,8 @@ workflow refuses one without a section here.
 
 ## [Unreleased]
 
+## [0.26.0] - 2026-12-21
+
 ### Breaking
 
 - **`core::tui::KeyCode`'s special keys have new values** ([#69](https://github.com/contour-terminal/core-cpp/issues/69)):

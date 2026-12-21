@@ -1,6 +1,6 @@
 {
   "name": "core-cpp",
-  "version": "0.25.1",
+  "version": "0.26.0",
   "description": "The shared C++23 foundation libraries of the Contour Terminal projects: coroutines, networking, platform abstraction, a descriptor-relative file system, HTTP/1.1 and a terminal UI.",
   "homepage": "https://github.com/contour-terminal/core-cpp",
   "license": "Apache-2.0",
