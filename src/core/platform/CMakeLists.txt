@@ -121,6 +121,7 @@ core_cpp_add_module(platform KIND STATIC
         PathUtils.hpp
         PlatformError.hpp
         ProcessEnvironment.hpp
+        SignalClaim.hpp
         SignalHandler.hpp
         StringUtils.hpp
         SystemInfo.hpp
@@ -151,6 +152,7 @@ core_cpp_add_module(platform KIND STATIC
         NativeFileSystem.cpp
         detail/DurableFiles.hpp
         detail/LinuxPerfPlan.cpp
+        SignalClaim.cpp
         SignalHandler.cpp
         SystemInfo.cpp
         SystemPipe.cpp
@@ -208,6 +210,7 @@ core_cpp_add_test(platform
         LinuxPerfPlan_test.cpp
         MachineId_test.cpp
         MessageQueue_test.cpp
+        SignalClaim_test.cpp
         SignalHandler_test.cpp
         SystemInfo_test.cpp
         SystemPipe_test.cpp

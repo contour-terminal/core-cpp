@@ -174,6 +174,38 @@ std::expected<bool, std::string> networkFetchAllowed(std::vector<DerCertificate>
     return allowed != 0;
 }
 
+std::expected<void, TlsFailure> evaluateAgainstAnchor(std::vector<DerCertificate> const& chain,
+                                                      std::string const& serverName,
+                                                      DerCertificate const& anchor)
+{
+    auto const trust = trustFor(chain, serverName);
+    if (!trust)
+        return std::unexpected(trust.error());
+    auto const data = CfPtr<CFDataRef> { CFDataCreate(kCFAllocatorDefault,
+                                                      reinterpret_cast<UInt8 const*>(anchor.data()),
+                                                      static_cast<CFIndex>(anchor.size())) };
+    if (!data)
+        return refusal("CFDataCreate failed");
+    auto const certificate =
+        CfPtr<SecCertificateRef> { SecCertificateCreateWithData(kCFAllocatorDefault, data.get()) };
+    if (!certificate)
+        return refusal("the anchor does not parse");
+    auto const anchors =
+        CfPtr<CFMutableArrayRef> { CFArrayCreateMutable(kCFAllocatorDefault, 1, &kCFTypeArrayCallBacks) };
+    if (!anchors)
+        return refusal("CFArrayCreateMutable failed");
+    CFArrayAppendValue(anchors.get(), certificate.get());
+    if (auto const status = SecTrustSetAnchorCertificates(trust->get(), anchors.get());
+        status != errSecSuccess)
+        return refusal("SecTrustSetAnchorCertificates: OSStatus " + std::to_string(status));
+    auto rawError = CFErrorRef { nullptr };
+    auto const trusted = SecTrustEvaluateWithError(trust->get(), &rawError);
+    auto const error = CfPtr<CFErrorRef> { rawError };
+    if (!trusted)
+        return refusal(describe(error.get()));
+    return {};
+}
+
 std::shared_ptr<IChainVerifier> makeDarwinChainVerifier(async::IExecutor& blocking)
 {
     return std::make_shared<DarwinChainVerifier>(blocking);

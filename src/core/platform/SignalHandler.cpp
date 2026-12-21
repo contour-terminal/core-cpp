@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <core/platform/SignalHandler.hpp>
 
+#include <core/platform/SignalClaim.hpp>
 #include <core/platform/Wakeup.hpp>
 
+#include <algorithm>
+#include <array>
 #include <atomic>
 #include <csignal>
 #include <optional>
@@ -33,6 +36,39 @@ namespace
     std::optional<NativeHandle> currentSignalHandle;
     std::atomic<bool> sigintPending { false };
     std::atomic<Wakeup*> interruptWakeup { nullptr };
+
+    /// The signals the handler holds while initialized. SIGINT is among them only when nothing else
+    /// held it at initialize(): termination requests (`core::net::makeTerminationRequests`) own it
+    /// while they are alive, and the handler then keeps its job-control signals alone.
+    std::optional<SignalClaim> currentClaim;
+
+#ifdef _WIN32
+    constexpr auto JobControlSignals = std::array<int, 0> {};
+#else
+    constexpr auto JobControlSignals = std::array { SIGCHLD, SIGTSTP, SIGCONT };
+#endif
+
+    /// Claims the job-control signals, and SIGINT where it is free.
+    void claimSignals()
+    {
+        currentClaim.reset();
+        auto every = std::array<int, JobControlSignals.size() + 1> {};
+        std::ranges::copy(JobControlSignals, every.begin());
+        every.back() = SIGINT;
+        if (auto claim = SignalClaim::acquire(every))
+        {
+            currentClaim.emplace(std::move(*claim));
+            return;
+        }
+        if (auto claim = SignalClaim::acquire(JobControlSignals))
+            currentClaim.emplace(std::move(*claim));
+    }
+
+    /// @return Whether the handler holds SIGINT, and so may install or reset its disposition.
+    [[nodiscard]] bool holdsInterrupt() noexcept
+    {
+        return currentClaim.has_value() && currentClaim->holds(SIGINT);
+    }
 
     /// Signals the registered interrupt wakeup, if any. Safe from a handler.
     void signalInterruptWakeup() noexcept
@@ -95,13 +131,15 @@ namespace
 int SignalHandler::initialize(SignalCallback* callback)
 {
     currentCallback = callback;
+    claimSignals();
 
 #ifdef _WIN32
     // Windows has no POSIX signals. Install a console control handler so that
     // Ctrl+C / Ctrl+Break interrupt the foreground child instead of terminating
     // this process. The handler records a pending interrupt and returns TRUE,
     // preventing the default handler from calling ExitProcess on it.
-    SetConsoleCtrlHandler(&consoleCtrlHandler, TRUE);
+    if (holdsInterrupt())
+        SetConsoleCtrlHandler(&consoleCtrlHandler, TRUE);
     return -1;
 #elifdef __linux__
     // Block signals so they can be received via signalfd
@@ -110,7 +148,8 @@ int SignalHandler::initialize(SignalCallback* callback)
     sigaddset(&mask, SIGCHLD);
     sigaddset(&mask, SIGTSTP);
     sigaddset(&mask, SIGCONT);
-    sigaddset(&mask, SIGINT);
+    if (holdsInterrupt())
+        sigaddset(&mask, SIGINT);
     pthread_sigmask(SIG_BLOCK, &mask, nullptr);
 
     // Ignore SIGTTOU so tcsetpgrp() doesn't stop this process when transferring terminal control
@@ -144,8 +183,11 @@ int SignalHandler::initialize(SignalCallback* callback)
 
     // Handle SIGINT via flag: in-process work (a sleep, say) polls it to support Ctrl+C.
     // A terminal in raw mode delivers Ctrl+C as a keypress, not as this signal.
-    sa.sa_handler = sigintHandler;
-    sigaction(SIGINT, &sa, nullptr);
+    if (holdsInterrupt())
+    {
+        sa.sa_handler = sigintHandler;
+        sigaction(SIGINT, &sa, nullptr);
+    }
 
     sigChldPending.store(false);
     sigTstpPending.store(false);
@@ -161,7 +203,8 @@ void SignalHandler::restore()
     // Deregister the console control handler installed in initialize() and clear any
     // interrupt it may have recorded, so a pending flag does not survive this teardown
     // into a later SignalHandler user.
-    SetConsoleCtrlHandler(&consoleCtrlHandler, FALSE);
+    if (holdsInterrupt())
+        SetConsoleCtrlHandler(&consoleCtrlHandler, FALSE);
     sigintPending.store(false);
 #elifdef __linux__
     if (currentSignalFd >= 0)
@@ -177,7 +220,8 @@ void SignalHandler::restore()
     sigaddset(&mask, SIGCHLD);
     sigaddset(&mask, SIGTSTP);
     sigaddset(&mask, SIGCONT);
-    sigaddset(&mask, SIGINT);
+    if (holdsInterrupt())
+        sigaddset(&mask, SIGINT);
     pthread_sigmask(SIG_UNBLOCK, &mask, nullptr);
 
     // Restore default handlers
@@ -185,20 +229,23 @@ void SignalHandler::restore()
     signal(SIGTSTP, SIG_DFL);
     signal(SIGCONT, SIG_DFL);
     signal(SIGTTOU, SIG_DFL);
-    signal(SIGINT, SIG_DFL);
+    if (holdsInterrupt())
+        signal(SIGINT, SIG_DFL);
 #else
     // Restore default signal handlers
     signal(SIGCHLD, SIG_DFL);
     signal(SIGTSTP, SIG_DFL);
     signal(SIGCONT, SIG_DFL);
     signal(SIGTTOU, SIG_DFL);
-    signal(SIGINT, SIG_DFL);
+    if (holdsInterrupt())
+        signal(SIGINT, SIG_DFL);
     sigChldPending.store(false);
     sigTstpPending.store(false);
     sigContPending.store(false);
     sigintPending.store(false);
 #endif
 
+    currentClaim.reset();
     currentCallback = nullptr;
     // The wakeup goes the way the callback does. It belongs to whoever called initialize(), and
     // once this returns nothing may call signal() on it again: processSignalFd() on Linux, the
@@ -350,6 +397,11 @@ void SignalHandler::suspendSelf()
     sigaction(SIGTSTP, &sa, nullptr);
     #endif
 #endif
+}
+
+bool SignalHandler::holds(int signal) noexcept
+{
+    return currentClaim.has_value() && currentClaim->holds(signal);
 }
 
 bool SignalHandler::hasPendingSigint() noexcept

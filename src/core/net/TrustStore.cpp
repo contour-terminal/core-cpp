@@ -27,8 +27,8 @@ namespace core::net
 
 namespace
 {
-    /// Every place a system keeps its anchors, bundles first. A row is a fact about a distribution,
-    /// so a new one is a line here and nothing else.
+    /// Every place a system keeps its anchors, every Linux bundle before the hashed directory. A row is a
+    /// fact about a distribution, so a new one is a line here and nothing else.
     constexpr auto Locations = std::array {
         TrustBundleLocation { .path = "/etc/ssl/certs/ca-certificates.crt",
                               .distribution = "Debian, Ubuntu, Arch, Gentoo",
@@ -44,12 +44,15 @@ namespace
         TrustBundleLocation { .path = "/etc/ssl/cert.pem",
                               .distribution = "Alpine, FreeBSD with ca_root_nss, OpenBSD",
                               .kind = TrustBundleKind::Bundle },
-        TrustBundleLocation { .path = "/usr/local/share/certs/ca-root-nss.crt",
-                              .distribution = "FreeBSD's ca_root_nss package",
-                              .kind = TrustBundleKind::Bundle },
+        // FreeBSD's OpenSSL order: cert.pem above, then the directory certctl keeps from the base
+        // system's trust store (honouring `certctl untrust`), and only then the ca_root_nss package's
+        // own bundle, which a system without the package's /etc/ssl/cert.pem link may still hold.
         TrustBundleLocation { .path = "/etc/ssl/certs",
                               .distribution = "FreeBSD's certctl, and any hashed system directory",
                               .kind = TrustBundleKind::HashedDirectory },
+        TrustBundleLocation { .path = "/usr/local/share/certs/ca-root-nss.crt",
+                              .distribution = "FreeBSD's ca_root_nss package",
+                              .kind = TrustBundleKind::Bundle },
     };
 
     /// The environment variables OpenSSL reads, in the order they decide.
@@ -128,8 +131,11 @@ namespace
             for (auto const& location: Locations)
             {
                 auto const path = std::filesystem::path { location.path };
+                // A directory with no hashed entry is absent rather than empty: a FreeBSD jail whose
+                // certctl trusted nothing keeps /etc/ssl/certs, and the package bundle behind it must
+                // still be found. One that SSL_CERT_DIR names is chosen, and refused when empty.
                 auto const present = location.kind == TrustBundleKind::Bundle ? _files->isRegularFile(path)
-                                                                              : _files->isDirectory(path);
+                                                                              : holdsHashedEntry(path);
                 if (present)
                     return read(std::string { location.path },
                                 location.kind,
@@ -174,6 +180,20 @@ namespace
             return boundedSize(path, limit)
                 .and_then([&](std::uintmax_t /*size*/) { return _files->readFile(path); })
                 .and_then([](std::string const& pem) { return trustAnchorsFromPem(pem); });
+        }
+
+        /// @return Whether @p path is a directory with at least one `<hash>.<n>` entry.
+        [[nodiscard]] bool holdsHashedEntry(std::filesystem::path const& path) const
+        {
+            if (!_files->isDirectory(path))
+                return false;
+            auto const entries = _files->listDirectory(path);
+            // A listing that fails is present: reading it reports why, rather than a fallback hiding it.
+            if (!entries)
+                return true;
+            return std::ranges::any_of(*entries, [](auto const& entry) {
+                return !entry.isDirectory && isHashedCertificateName(core::pathToUtf8(entry.path.filename()));
+            });
         }
 
         [[nodiscard]] std::expected<TrustAnchors, std::string> readHashedDirectory(

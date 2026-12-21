@@ -69,9 +69,11 @@ struct TrustBundleLocation
     TrustBundleKind kind = TrustBundleKind::Bundle; ///< A bundle file or a hashed directory.
 };
 
-/// The trust locations @c makeFileTrustStore looks in, in the order it looks. Every bundle comes
-/// before any directory: where a system has both (Debian's `/etc/ssl/certs` holds its bundle), the
-/// bundle is the one file to read.
+/// The trust locations @c makeFileTrustStore looks in, in the order it looks. Every Linux bundle
+/// comes before the hashed directory: where a system has both (Debian's `/etc/ssl/certs` holds its
+/// bundle), the bundle is the one file to read. FreeBSD's rows follow its OpenSSL: `/etc/ssl/cert.pem`,
+/// then the hashed `/etc/ssl/certs` certctl keeps, then `/usr/local/share/certs/ca-root-nss.crt`,
+/// the ca_root_nss package's own bundle, last.
 /// @return The table; static, and the same on every OS.
 [[nodiscard]] CORE_NET_TLS_API std::span<TrustBundleLocation const> trustBundleLocations() noexcept;
 
@@ -90,8 +92,9 @@ inline constexpr auto MaxTrustDirectoryBytes = std::uintmax_t { 16 } * 1024 * 10
 /// 2. `SSL_CERT_DIR`, ONE hashed directory (a `:`-separated list is not split, so it names no
 ///    directory and is refused). It must hold at least one hashed file, and every one must be read.
 /// 3. Otherwise, the first row of @c trustBundleLocations that exists -- a regular file for a
-///    bundle, a directory for a hashed directory -- read as above; a row that exists but does not
-///    read is the answer, not a reason to try the next.
+///    bundle, a directory holding at least one `<hash>.<n>` entry for a hashed directory (one with
+///    none, as a FreeBSD jail whose certctl trusted nothing keeps, is absent) -- read as above; a
+///    row that exists but does not read is the answer, not a reason to try the next.
 ///
 /// A bundle larger than @c MaxTrustBundleBytes, or a directory whose hashed files together exceed
 /// @c MaxTrustDirectoryBytes, is refused before it is read; the sizes come from

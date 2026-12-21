@@ -165,6 +165,7 @@ core_cpp_add_module(net KIND STATIC
         SshAgentEndpoint.hpp
         StandardStreams.hpp
         TcpClient.hpp
+        TerminationRequests.hpp
         ThreadedAddressResolver.hpp
         UdpSocket.hpp
         WithTimeout.hpp
@@ -265,6 +266,7 @@ core_cpp_add_module(net KIND STATIC
         posix/StandardStreamPrimitives.cpp
         posix/StreamKindTable.cpp
         posix/StreamSocketOptions.cpp
+        posix/TerminationRequests.cpp
         posix/UdpSocket.cpp
         posix/UnixListener.cpp
         posix/UnixListener.hpp
@@ -301,6 +303,7 @@ core_cpp_add_module(net KIND STATIC
         windows/StandardStreamPrimitives.cpp
         windows/StreamKindTable.cpp
         windows/StreamSocketOptions.cpp
+        windows/TerminationRequests.cpp
         windows/UdpSocket.cpp
         windows/UnixSocketPath.cpp
         windows/UnixSocketPath.hpp
@@ -516,6 +519,43 @@ core_cpp_add_test(net
     # than ctest's default 1500 seconds. The binary runs in about 1.5s locally and under 10s on
     # the slowest CI runner, so the margin is two orders of magnitude.
     TIMEOUT 120)
+endif()
+
+# Termination requests change the process's signal dispositions and console handler, which every
+# case linked beside them would share; a binary of their own keeps a raised SIGINT, or a mistake
+# that leaves one on its default action, away from the rest of the suite. The Windows console
+# case drives a child of its own (windows/TerminationRequestsChild.cpp) in a new process group, so
+# the Ctrl-Break it sends reaches the child and not ctest.
+if(NOT EMSCRIPTEN)
+    set(_coreCppNetTerminationDefinitions "")
+    if(WIN32 AND CORE_CPP_TESTING)
+        add_executable(core-cpp-termination-child windows/TerminationRequestsChild.cpp)
+        target_link_libraries(core-cpp-termination-child PRIVATE core::net)
+        core_cpp_apply_toolchain(core-cpp-termination-child)
+        set(_coreCppNetTerminationDefinitions
+            "CORE_CPP_TERMINATION_CHILD=\"$<TARGET_FILE:core-cpp-termination-child>\"")
+    endif()
+    # A process that returns from main still holding its signals must exit cleanly; the POSIX cases
+    # run posix/ExitWithClaimsChild.cpp and read its exit code.
+    if(NOT WIN32 AND CORE_CPP_TESTING)
+        add_executable(core-cpp-exit-with-claims-child posix/ExitWithClaimsChild.cpp)
+        target_link_libraries(core-cpp-exit-with-claims-child PRIVATE core::net)
+        core_cpp_apply_toolchain(core-cpp-exit-with-claims-child)
+        set(_coreCppNetTerminationDefinitions
+            "CORE_CPP_EXIT_WITH_CLAIMS_CHILD=\"$<TARGET_FILE:core-cpp-exit-with-claims-child>\"")
+    endif()
+    core_cpp_add_test(net NAME net_termination
+        SOURCES TerminationRequests_test.cpp
+        SOURCES_POSIX posix/TerminationRequests_test.cpp
+        SOURCES_WINDOWS windows/TerminationRequests_test.cpp
+        DEFINITIONS ${_coreCppNetTerminationDefinitions}
+        TIMEOUT 60)
+    if(TARGET core-cpp-termination-child AND TARGET core-cpp-net_termination-test)
+        add_dependencies(core-cpp-net_termination-test core-cpp-termination-child)
+    endif()
+    if(TARGET core-cpp-exit-with-claims-child AND TARGET core-cpp-net_termination-test)
+        add_dependencies(core-cpp-net_termination-test core-cpp-exit-with-claims-child)
+    endif()
 endif()
 
 # TIMEOUT for the same reason as above, and with more cause: two of these cases say in their own

@@ -234,6 +234,28 @@ TEST_CASE("Tls.ipLiteralAuthority", "[net][tls][tlspeer]")
         CHECK(loopback->peer->receivedServerName().empty());
     }
 
+    SECTION("a certificate naming the host only in a DNS subjectAltName is a certificate failure")
+    {
+        // "127.0.0.1" as a dNSName is text, not an address: an IP literal is matched against the
+        // iPAddress entries alone, so this certificate does not name the peer.
+        auto const material = core::net::generateSelfSignedCertificate(
+            { .commonName = "dns-only",
+              .subjectNames = { "127.0.0.1" },
+              .subjectNameEntries = core::net::SubjectNameEntries::DnsOnly });
+        REQUIRE(material.has_value());
+        auto loopback = makeTlsLoopback(StrictTlsPeer::server(*material));
+        auto const context = clientTrusting(material->certPem);
+        auto const socket = dial(*context, std::move(loopback->transport), loopback->loop, "127.0.0.1");
+
+        auto const outcome = handshakeBoth(*loopback, *socket);
+        REQUIRE(outcome.finished);
+        CHECK_FALSE(outcome.local.has_value());
+        auto const failure = sessionOf(*socket).failure();
+        REQUIRE(failure.has_value());
+        CHECK(failure->kind == TlsFailureKind::Certificate);
+        CHECK(loopback->peer->receivedServerName().empty());
+    }
+
     SECTION("a bracketed IPv6 literal, as a URL authority spells it, is an address too")
     {
         auto const material =

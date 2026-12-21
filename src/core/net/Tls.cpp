@@ -1437,7 +1437,8 @@ namespace
     /// strict parse the dial path uses -- not what OpenSSL's looser parser accepts, so the two never
     /// disagree about whether a host was an address. Brackets, as a URL authority writes them, hold
     /// an IPv6 literal and nothing else. A zone (`fe80::1%eth0`) is local routing, not identity: the
-    /// address without it is checked, and nothing is sent as SNI. Everything else is a DNS name.
+    /// address without it is checked, and nothing is sent as SNI. An address is checked in its
+    /// canonical text (`0:0::1` as `::1`). Everything else is a DNS name.
     /// @param name The name the connection is for; non-empty.
     /// @return What kind of name it is, or a reason it cannot be checked.
     [[nodiscard]] std::expected<PeerName, std::string> classifyPeerName(std::string_view name)
@@ -1449,9 +1450,12 @@ namespace
         auto const unbracketed = bracketed ? name.substr(1, name.size() - 2) : name;
         auto const address = unbracketed.substr(0, unbracketed.find('%'));
         auto const zoned = address.size() != unbracketed.size();
-        auto const isIpv6 = detail::isNumericHost(address) && address.contains(':');
-        if (detail::isNumericHost(address) && (isIpv6 || (!bracketed && !zoned)))
-            return PeerName { .kind = PeerNameKind::Address, .checked = std::string { address } };
+        auto const literal = detail::endpointOfLiteral(address, 0);
+        auto const isIpv6 = literal.has_value() && address.contains(':');
+        // Canonical, as inet_ntop writes it: a platform verifier compares the text with its own
+        // rendering of the certificate's address, and "0:0::1" is no spelling of ::1 there.
+        if (literal && (isIpv6 || (!bracketed && !zoned)))
+            return PeerName { .kind = PeerNameKind::Address, .checked = formatPeerAddress(*literal) };
         if (bracketed || zoned)
             return std::unexpected("a bracketed or zoned TLS server name must be an IPv6 literal: '"
                                    + std::string { name } + "'");
@@ -1765,10 +1769,12 @@ namespace
     /// Each name is classified by what it IS rather than by how it is spelled: `a2i_IPADDRESS` is
     /// asked whether the text parses as an address literal, and only what it refuses becomes a DNS
     /// name. Guessing from the spelling gets `2001:db8::1` and a host called `10things` wrong in
-    /// opposite directions.
+    /// opposite directions. @c SubjectNameEntries::DnsOnly asks nothing and writes every name as DNS.
     /// @param names What the certificate should be valid for; empty entries are skipped.
+    /// @param entries Whether names are classified, or all written as DNS entries.
     /// @return An OpenSSL SAN configuration string.
-    [[nodiscard]] std::string subjectAltNames(std::vector<std::string> const& names)
+    [[nodiscard]] std::string subjectAltNames(std::vector<std::string> const& names,
+                                              SubjectNameEntries entries)
     {
         auto value = std::string {};
         for (auto const& name: names)
@@ -1777,7 +1783,10 @@ namespace
                 continue;
             if (!value.empty())
                 value += ',';
-            auto const address = Asn1OctetStringPtr { a2i_IPADDRESS(name.c_str()), ASN1_OCTET_STRING_free };
+            auto const address =
+                entries == SubjectNameEntries::ByForm
+                    ? Asn1OctetStringPtr { a2i_IPADDRESS(name.c_str()), ASN1_OCTET_STRING_free }
+                    : Asn1OctetStringPtr { nullptr, ASN1_OCTET_STRING_free };
             value += address ? "IP:" : "DNS:";
             value += name;
         }
@@ -1841,7 +1850,7 @@ std::expected<CertKeyPem, std::string> generateSelfSignedCertificate(SelfSignedO
             std::ranges::find_if(names, [](auto const& name) { return name.contains(','); });
         injected != names.end())
         return std::unexpected("a subject name may not contain a comma: '" + *injected + "'");
-    auto const altNames = subjectAltNames(names);
+    auto const altNames = subjectAltNames(names, options.subjectNameEntries);
     if (altNames.empty())
         return std::unexpected(std::string { "a self-signed certificate needs at least one subject name" });
 
@@ -1904,6 +1913,17 @@ std::expected<CertKeyPem, std::string> generateSelfSignedCertificate(SelfSignedO
     X509_EXTENSION_free(san);
     if (added != 1)
         return std::unexpected("adding the subjectAltName extension: " + opensslError());
+
+    // Both TLS purposes, stated: Security.framework's SSL policy refuses a leaf that names none
+    // ("not permitted for this usage"), where OpenSSL accepts one without the extension.
+    auto* const usage =
+        X509V3_EXT_conf_nid(nullptr, &extensionContext, NID_ext_key_usage, "serverAuth,clientAuth");
+    if (usage == nullptr)
+        return std::unexpected("building the extendedKeyUsage extension: " + opensslError());
+    auto const usageAdded = X509_add_ext(cert.get(), usage, -1);
+    X509_EXTENSION_free(usage);
+    if (usageAdded != 1)
+        return std::unexpected("adding the extendedKeyUsage extension: " + opensslError());
 
     if (X509_sign(cert.get(), key.get(), EVP_sha256()) == 0)
         return std::unexpected("X509_sign failed: " + opensslError());

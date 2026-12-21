@@ -48,6 +48,11 @@ namespace
     /// constant: the SSL policy checks no name.
     constexpr auto IgnoreServerName = DWORD { 0x00001000 };
 
+    /// `SECURITY_FLAG_IGNORE_UNKNOWN_CA`, from `<wininet.h>` as above: the SSL policy accepts a root
+    /// no store holds. Only @c evaluateIgnoringUnknownRoot passes it, for the case that reaches the
+    /// name check without installing a root.
+    constexpr auto IgnoreUnknownRoot = DWORD { 0x00000100 };
+
     struct StoreClose
     {
         void operator()(void* store) const noexcept { CertCloseStore(store, 0); }
@@ -79,8 +84,10 @@ namespace
     }
 
     /// Evaluates @p chain for @p serverName with the SSL chain policy. Blocking.
+    /// @param extraChecks More `SECURITY_FLAG_IGNORE_*` bits for the policy; zero for a verification.
     [[nodiscard]] std::expected<void, TlsFailure> evaluate(std::vector<DerCertificate> const& chain,
-                                                           std::string const& serverName)
+                                                           std::string const& serverName,
+                                                           DWORD extraChecks)
     {
         if (chain.empty())
             return refusal("the peer presented no certificate");
@@ -136,7 +143,7 @@ namespace
         ssl.cbSize = static_cast<DWORD>(sizeof(ssl));
         ssl.dwAuthType = AUTHTYPE_SERVER;
         // An empty name checks the chain alone.
-        ssl.fdwChecks = serverName.empty() ? IgnoreServerName : 0;
+        ssl.fdwChecks = (serverName.empty() ? IgnoreServerName : 0) | extraChecks;
         ssl.pwszServerName = serverName.empty() ? nullptr : wideName.data();
         auto policy = CERT_CHAIN_POLICY_PARA {};
         policy.cbSize = static_cast<DWORD>(sizeof(policy));
@@ -159,7 +166,7 @@ namespace
                                                                           std::string serverName) override
         {
             co_await async::ResumeOn { *_blocking };
-            co_return evaluate(chain, serverName);
+            co_return evaluate(chain, serverName, 0);
         }
 
       private:
@@ -170,6 +177,12 @@ namespace
 std::uint32_t chainBuildFlags() noexcept
 {
     return CERT_CHAIN_DISABLE_AIA;
+}
+
+std::expected<void, TlsFailure> evaluateIgnoringUnknownRoot(std::vector<DerCertificate> const& chain,
+                                                            std::string const& serverName)
+{
+    return evaluate(chain, serverName, IgnoreUnknownRoot);
 }
 
 std::shared_ptr<IChainVerifier> makeWindowsChainVerifier(async::IExecutor& blocking)

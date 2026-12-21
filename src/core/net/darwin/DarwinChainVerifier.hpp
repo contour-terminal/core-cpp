@@ -17,6 +17,18 @@
 namespace core::net::detail
 {
 
+/// Evaluates @p chain for @p serverName through the trust object a verification builds -- the SSL
+/// server policy, network fetching off -- with @p anchor as its only anchor in place of the system's,
+/// so a case can reach the policy's name check without installing a root. For the case that proves
+/// an IP-literal name is checked against the leaf's IP subjectAltNames. Blocking.
+/// @param chain The presented chain, leaf first.
+/// @param serverName The name it is checked for: a DNS name, or an IP literal without brackets.
+/// @param anchor The one certificate trusted.
+/// @return Nothing when the chain verifies for the name; otherwise the certificate failure.
+[[nodiscard]] std::expected<void, TlsFailure> evaluateAgainstAnchor(std::vector<DerCertificate> const& chain,
+                                                                    std::string const& serverName,
+                                                                    DerCertificate const& anchor);
+
 /// Builds the trust object a verification of @p chain evaluates, and reads back whether it may
 /// fetch from the network; for the case that proves it may not.
 /// @param chain The presented chain, leaf first.

@@ -24,6 +24,28 @@ workflow refuses one without a section here.
 
 ### Added
 
+- **Termination requests as an awaitable** (`<core/net/TerminationRequests.hpp>`): `makeTerminationRequests(loop)`
+  answers an `ITerminationRequests` whose `waitForRequest()` completes with the next `TerminationRequest`
+  (`Interrupt`, `Terminate`, `ConsoleClose`) made to the process, for a server that stops on SIGINT or SIGTERM or
+  at a closed Windows console. On POSIX a `sigaction` handler (`SA_RESTART`) writes one byte per request into a
+  self-pipe the loop watches, async-signal-safely, so a signal the kernel delivers to any thread -- one created
+  before the factory included -- is received; on Windows a console control handler wakes the loop through a
+  `platform::Wakeup`. Requests made while nothing waits are kept, oldest first. At most one is alive per process,
+  and it answers `TerminationSetupError::AlreadyHandled` while a `platform::SignalHandler` holds SIGINT;
+  destruction restores the previous dispositions, last installed first. A Windows console close, logoff or
+  shutdown ends the process once its handler returns, so that handler waits for `ITerminationRequests::acknowledge()`
+  -- or destruction -- for at most `ConsoleCloseGrace` (4.5 s), and a `ConsoleClose` the program serves is
+  delivered; `acknowledge()` does nothing on POSIX.
+- **`platform::SignalClaim`** (`<core/platform/SignalClaim.hpp>`): process-wide ownership of signals, all or none,
+  so two handlers for one signal are refused rather than silently replacing each other, and
+  **`SignalHandler::holds(signal)`**. `SignalHandler::initialize()` now claims the signals it handles and takes
+  SIGINT only when nothing else holds it; while termination requests are alive it keeps its job-control signals
+  and neither installs nor resets SIGINT. Its registry is never destroyed, so a process that exits with a
+  `SignalHandler` never restored, or termination requests still alive, no longer aborts in static destruction
+  (`mutex lock failed`).
+- **`SelfSignedOptions::subjectNameEntries`** (`SubjectNameEntries::DnsOnly`): every subject name written as a DNS
+  entry, an address literal included, for a test that a client's IP-literal check ignores an address carried only
+  as text. The default, `ByForm`, is the classification by parse as before.
 - **Every sanitizer a build runs proves it is live** ([#146](https://github.com/contour-terminal/core-cpp/issues/146)):
   `core-cpp.sanitizer-canary.<sanitizer>` does one thing each of AddressSanitizer, UndefinedBehaviorSanitizer and
   ThreadSanitizer must stop, for each of them `CORE_CPP_SANITIZERS` names, and passes only on that sanitizer's
@@ -121,6 +143,18 @@ workflow refuses one without a section here.
 
 ### Changed
 
+- **FreeBSD's trust locations follow its OpenSSL** (`trustBundleLocations()`): `/etc/ssl/cert.pem`, then the hashed
+  `/etc/ssl/certs` directory certctl keeps from the base system's trust store, and only then
+  `/usr/local/share/certs/ca-root-nss.crt`, the ca_root_nss package's own bundle, which used to come before the
+  directory. A FreeBSD system without the package's `/etc/ssl/cert.pem` now reads what `certctl` trusts --
+  `certctl untrust` included -- rather than the package bundle. Every Linux bundle still comes before the directory.
+  A directory with no `<hash>.<n>` entry counts as absent, so a jail whose certctl trusted nothing still reads the
+  package bundle.
+- **An IP-literal TLS peer is checked in its canonical spelling**: `0:0::1` reaches the platform chain verifiers
+  as `::1`, the text they compare with the certificate's address.
+- **`generateSelfSignedCertificate()` states both TLS purposes**: the certificate carries extendedKeyUsage
+  `serverAuth, clientAuth`. OpenSSL accepted one without it; Security.framework's SSL policy refuses such a leaf
+  ("not permitted for this usage"), so a generated certificate trusted on macOS could not be verified there.
 - **A listener that asks for no depth gets a deep accept queue on Windows too** ([#139](https://github.com/contour-terminal/core-cpp/issues/139)):
   a `ListenOptions::backlog` left at its default, `DefaultListenBacklog` (128), with no `queueDepth`, is read as that
   depth and spelled per platform: the plain 128 on POSIX as before, and on Windows its lowest hint,
