@@ -4,6 +4,7 @@
 #include <core/platform/SignalClaim.hpp>
 #include <core/platform/Wakeup.hpp>
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <csignal>
