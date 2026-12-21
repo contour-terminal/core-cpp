@@ -9,6 +9,8 @@ workflow refuses one without a section here.
 
 ## [Unreleased]
 
+## [0.27.0] - 2026-12-21
+
 ### Breaking
 
 - **`core::http::HttpError` grows a member, `transport`** (below). Source-compatible: it is declared after every older
