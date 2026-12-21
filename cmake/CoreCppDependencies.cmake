@@ -305,10 +305,18 @@ endfunction()
 # commit of libunicode's feat/uts46-idna branch that adds it, which is to be released as 0.10.0 (an ABI
 # break: codepoint_properties grew). Before core-cpp merges this, 0.10.0 must be released, and the row's
 # GIT_TAG must name its tag.
+#
+# The version find_package() asks for is what the modules being built need: 0.10.0 for core::text,
+# 0.9.3 for the headless TUI alone, so a TUI-only consumer keeps the libunicode it has (the vcpkg
+# overlay port's, say) and a core-cpp package installed without core::text re-finds no newer one.
+set(_coreCppLibunicodeMinimum 0.9.3)
+if(CORE_CPP_WITH_TEXT)
+    set(_coreCppLibunicodeMinimum 0.10.0)
+endif()
 core_cpp_dependency(libunicode
     WHEN CORE_CPP_NEEDS_LIBUNICODE
     TARGETS unicode::unicode
-    FIND_PACKAGE libunicode 0.10.0
+    FIND_PACKAGE libunicode ${_coreCppLibunicodeMinimum}
     CPM NAME libunicode VERSION 0.10.0 GITHUB_REPOSITORY contour-terminal/libunicode
         GIT_TAG 21dace7636097dd04c86b3155f10d30f1b2c69e3
         EXCLUDE_FROM_ALL YES SYSTEM YES
