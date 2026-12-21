@@ -2,7 +2,7 @@ mkdocs==1.6.1
 mkdocs-material==9.7.7
 # Not 10.11: pygments 2.20.0's HTML formatter passes its filename option into html.escape(), and
 # pymdown-extensions 10.11 set it to None, which aborted `mkdocs build` with an AttributeError.
-pymdown-extensions==10.21.3
+pymdown-extensions==11.0.2
 # Pinned: mkdocs-material only requires pygments~=2.16, so an unpinned install would pick up whatever
 # is newest. Every other dependency here is pinned; this one must be too.
 pygments==2.20.0
