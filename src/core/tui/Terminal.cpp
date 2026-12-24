@@ -39,8 +39,12 @@ namespace
     }
 } // namespace
 
-Terminal::Terminal():
-    _output(std::make_unique<TerminalOutput>()), _clock(core::platform::defaultSteadyClock())
+Terminal::Terminal(): Terminal(ReadExtent::Everything)
+{
+}
+
+Terminal::Terminal(ReadExtent extent):
+    _input(extent), _output(std::make_unique<TerminalOutput>()), _clock(core::platform::defaultSteadyClock())
 {
 }
 

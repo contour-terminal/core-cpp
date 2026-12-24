@@ -946,6 +946,7 @@ others in notes.
 | `src/core/tui/QuestionComponent.cpp` | contour-terminal/endo | `src/tui/QuestionComponent.cpp` | `f774a210ce989e5947b8f61d715068b1dc96088c` | spells the constants `QuestionComponent.hpp` renames |
 | `src/core/tui/QuestionComponent.hpp` | contour-terminal/endo | `src/tui/QuestionComponent.hpp` | `f774a210ce989e5947b8f61d715068b1dc96088c` | private `constexpr` constants renamed to CamelCase (`LeftBarWidth`, `BarPadding`, `HeaderHeight`), and `QuestionConfig`'s members are `{}`-initialized |
 | `src/core/tui/QuestionComponent_test.cpp` | contour-terminal/endo | `src/tui/QuestionComponent_test.cpp` | `f774a210ce989e5947b8f61d715068b1dc96088c` | - |
+| `src/core/tui/ReadExtent.hpp` | origin: core-cpp | - | - | how much of the waiting input one read of a `TerminalInput` takes |
 | `src/core/tui/Rect.hpp` | contour-terminal/endo | `src/tui/Rect.hpp` | `f774a210ce989e5947b8f61d715068b1dc96088c` | - |
 | `src/core/tui/Renderer_test.cpp` | contour-terminal/endo | `src/tui/Renderer_test.cpp` | `f774a210ce989e5947b8f61d715068b1dc96088c` | the `Buffer.at` cases became `Buffer.cellAt` ones, plus out-of-range writes as no-ops (core-cpp, U.4) |
 | `src/core/tui/Responsive.cpp` | origin: core-cpp | - | - | the container that picks a layout by its size (U.9) |
@@ -1035,6 +1036,7 @@ others in notes.
 | `src/core/tui/posix/TerminalHangup_test.cpp` | origin: core-cpp | - | - | core-cpp#49: a pty hung up under SIGHUP-ignored, read through the production `TerminalInputSource` |
 | `src/core/tui/posix/TerminalInput.cpp` | contour-terminal/endo | `src/tui/platform/TerminalInput.cpp` | `f774a210ce989e5947b8f61d715068b1dc96088c` | the POSIX half, over `TerminalInput::NativeState`, which this file defines: Ruling R41 keeps `<termios.h>` out of `TerminalInput.hpp`. A7 fix round 1: both ends of the resize self-pipe are `O_NONBLOCK`, so the signal handler's write cannot block |
 | `src/core/tui/posix/TerminalInput_test.cpp` | origin: core-cpp | - | - | the protocol bytes, read from a pipe that stands in for standard output |
+| `src/core/tui/posix/TerminalReadExtent_test.cpp` | origin: core-cpp | - | - | what a POSIX `TerminalInput` takes from a pseudo-terminal and what it leaves for a program |
 | `src/core/tui/posix/TerminalOutput.cpp` | contour-terminal/endo | `src/tui/platform/TerminalOutput.cpp` | `f774a210ce989e5947b8f61d715068b1dc96088c` | only what goes through the OS: the write, the window size, the XTVERSION read and `isTerminal()` (core-cpp) |
 | `src/core/tui/runtime/InputSource.hpp` | origin: core-cpp | - | - | Task B12. What is left of endo's `src/tui/runtime/EventSource.hpp` once the waiting is `core::net::EventLoop`'s: the handles to watch and the decode behind them, with no `wait()`, no fd registry and no readiness vocabulary. Nothing of that file's text survives, so this is new code rather than a rename of it |
 | `src/core/tui/runtime/Modal.hpp` | contour-terminal/endo | `src/tui/runtime/Modal.hpp` | `f774a210ce989e5947b8f61d715068b1dc96088c` | - |

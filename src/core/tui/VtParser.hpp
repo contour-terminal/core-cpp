@@ -96,6 +96,10 @@ class CORE_TUI_CORE_API VtParser
     /// @return Vector of resolved events (typically 0 or 1).
     [[nodiscard]] auto timeout() -> std::vector<InputEvent>;
 
+    /// @brief Whether a bracketed paste has begun and not ended, so that a line end is text.
+    /// @return True inside of a paste.
+    [[nodiscard]] auto isInsidePaste() const noexcept -> bool { return _state == State::PasteBody; }
+
   private:
     /// @brief Parser state machine states.
     enum class State : std::uint8_t

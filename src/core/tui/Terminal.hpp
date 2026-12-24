@@ -96,6 +96,11 @@ class CORE_TUI_API Terminal: public ScreenSurface
     /// @brief Constructs a Terminal with the default real TerminalOutput.
     Terminal();
 
+    /// @brief Constructs a Terminal with the default real TerminalOutput, for an application that
+    /// hands the terminal to other programs.
+    /// @param extent How much one read of its input takes.
+    explicit Terminal(ReadExtent extent);
+
     /// @brief Constructs a Terminal with a custom TerminalOutput (for dependency injection in tests).
     /// @param output The output implementation to use (ownership transferred).
     /// @pre @p output is not null. A null output fails the precondition (`Require`), which reports

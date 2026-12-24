@@ -9,6 +9,22 @@ workflow refuses one without a section here.
 
 ## [Unreleased]
 
+### Added
+
+- **`core::tui::ReadExtent`**, a parameter of `TerminalInput` and `Terminal` at construction. With `Line`, one read on
+  POSIX goes no further than Enter outside of a bracketed paste, so what was typed behind it stays in the terminal for
+  a program that the line starts; with `Everything`, the default, reads are as before.
+- **`core::tui::TerminalInput::hasWaitingInput()`**: whether something has arrived that nobody has read.
+- `core::tui::VtParser::isInsidePaste()`.
+
+### Changed
+
+- **`TerminalInput` keeps waiting input when it enters and leaves raw mode on POSIX** (`TCSANOW` instead of
+  `TCSAFLUSH`). What the user typed while a program had the terminal was thrown away, or only its beginning, so that
+  the rest of a line came out as another one. An application now gets those keys after `resume()`, and a program that
+  is started after `suspend()` can read what waits, late reports of the terminal included. The change of mode also no
+  longer waits for a terminal that was stopped with Ctrl+S.
+
 ## [0.27.0] - 2026-12-21
 
 ### Breaking
