@@ -145,7 +145,9 @@ set(refusalPhrases
     "already exists"
     "is a file, not a directory"
     "is a symlink, and a sync"
-    "MODE must be sync or check"
+    "MODE must be sync, check or manifest"
+    "SOURCE is not set"
+    "OUTPUT is not set"
     "DEST is not set"
     "REF is not set")
 
@@ -850,24 +852,86 @@ endif()
 
 # --- the command line itself ----------------------------------------------------
 #
-# The three refusals that come before anything else happens. They need no repository, and their
+# The refusals that come before anything else happens. They need no repository, and their
 # messages are the only documentation a mistyped command line gets.
 set(problems "")
 set(arguments -DMODE=export "-DDEST=${WORK_DIR}/nowhere")
 core_cpp_selftest_run(arguments said rc)
-core_cpp_selftest_expect("a mode the tool has not" "MODE must be sync or check" "${rc}" "${said}" problems)
+core_cpp_selftest_expect("a mode the tool has not" "MODE must be sync, check or manifest" "${rc}" "${said}" problems)
 set(arguments -DMODE=check)
 core_cpp_selftest_run(arguments said rc)
 core_cpp_selftest_expect("a check with no DEST" "DEST is not set" "${rc}" "${said}" problems)
 set(arguments -DMODE=sync "-DDEST=${WORK_DIR}/nowhere")
 core_cpp_selftest_run(arguments said rc)
 core_cpp_selftest_expect("a sync with no REF" "REF is not set" "${rc}" "${said}" problems)
+foreach(row IN ITEMS "SOURCE|OUTPUT" "OUTPUT|SOURCE")
+    string(REPLACE "|" ";" row "${row}")
+    list(GET row 0 absent)
+    list(GET row 1 given)
+    set(arguments -DMODE=manifest "-D${given}=${WORK_DIR}/nowhere")
+    core_cpp_selftest_run(arguments said rc)
+    core_cpp_selftest_expect("a manifest with no ${absent}" "${absent} is not set" "${rc}" "${said}" problems)
+endforeach()
 if(EXISTS "${WORK_DIR}/nowhere")
     string(APPEND problems " a refused command line created ${WORK_DIR}/nowhere")
 endif()
 math(EXPR caseCount "${caseCount} + 1")
 if(problems)
     string(APPEND failures "\n  refuses-a-command-line-it-cannot-act-on:${problems}")
+endif()
+
+# --- the manifest of a tree on disk ---------------------------------------------
+#
+# MODE=manifest lists what MODE=sync copies, with the same digests, whatever else the tree holds: the
+# fixture's checkout has files outside the set and a .git, and its copy has a MANIFEST. So the two
+# have equal manifests, and their lines are the ones the sync wrote. The dangling link is what an
+# editor leaves beside a file it has open; where a link cannot be made, the rest still holds.
+set(root "${WORK_DIR}/writes-the-manifest-of-a-tree")
+set(repository "${root}/repo")
+set(copy "${root}/vendor/core-cpp")
+file(REMOVE_RECURSE "${root}")
+core_cpp_selftest_repository("${repository}" "${baseRepository}")
+set(problems "")
+set(arguments -DMODE=sync "-DREF=${fixtureTag}" "-DREPO=${repository}" "-DDEST=${copy}")
+core_cpp_selftest_run(arguments said rc)
+core_cpp_selftest_expect(sync ACCEPT "${rc}" "${said}" problems)
+# The checkout with the blobs' bytes: file(WRITE) gave it the host's line endings. Not file(COPY),
+# which leaves a file alone that is as old as its source, as these are on Windows.
+foreach(path IN LISTS baseRepositoryFiles)
+    file(COPY_FILE "${copy}/${path}" "${repository}/${path}")
+endforeach()
+file(CREATE_LINK "nobody@nowhere.1234" "${repository}/src/core/.#Utils.hpp" RESULT ignored SYMBOLIC)
+foreach(tree IN ITEMS repository copy)
+    set(arguments -DMODE=manifest "-DSOURCE=${${tree}}" "-DOUTPUT=${root}/${tree}.manifest")
+    core_cpp_selftest_run(arguments said rc)
+    core_cpp_selftest_expect("the manifest of the ${tree}" ACCEPT "${rc}" "${said}" problems)
+endforeach()
+foreach(name IN ITEMS repository.manifest copy.manifest vendor/core-cpp/MANIFEST)
+    file(STRINGS "${root}/${name}" digests REGEX "^[0-9a-f]")
+    string(MAKE_C_IDENTIFIER "${name}" variable)
+    set(digests_${variable} "${digests}")
+endforeach()
+if(NOT digests_vendor_core_cpp_MANIFEST OR NOT digests_copy_manifest STREQUAL digests_vendor_core_cpp_MANIFEST)
+    string(APPEND problems " the copy's digests are not its MANIFEST's:${digests_copy_manifest}")
+endif()
+file(READ "${root}/repository.manifest" ofRepository)
+file(READ "${root}/copy.manifest" ofCopy)
+if(NOT ofRepository STREQUAL ofCopy)
+    string(APPEND problems " a checkout and its copy have different manifests: ${ofRepository} --- ${ofCopy}")
+endif()
+core_cpp_selftest_has_cr("${root}/copy.manifest" hasCr)
+if(hasCr)
+    string(APPEND problems " the manifest has a CR byte")
+endif()
+set(arguments -DMODE=manifest "-DSOURCE=${root}" "-DOUTPUT=${root}/refused.manifest")
+core_cpp_selftest_run(arguments said rc)
+core_cpp_selftest_expect("the manifest of another tree" "is not a core-cpp tree" "${rc}" "${said}" problems)
+if(EXISTS "${root}/refused.manifest")
+    string(APPEND problems " a refused run wrote its output")
+endif()
+math(EXPR caseCount "${caseCount} + 1")
+if(problems)
+    string(APPEND failures "\n  writes-the-manifest-of-a-tree:${problems}")
 endif()
 
 # --- a check with no git on PATH ------------------------------------------------
