@@ -112,7 +112,6 @@ core_cpp_add_module(tui_core KIND STATIC
         EditAction.hpp
         Element.hpp
         EndProbe.hpp
-        ReadExtent.hpp
         FrameDiff.hpp
         FuzzyPickerPopup.hpp
         GenericSyntaxHighlighter.hpp
@@ -152,6 +151,7 @@ core_cpp_add_module(tui_core KIND STATIC
         TimerUtils.hpp
         Tooltip.hpp
         TreeTableView.hpp
+        TypedAhead.hpp
         Unicode.hpp
         VtParser.hpp
         completer/Completer.hpp
@@ -304,7 +304,7 @@ core_cpp_add_test(tui NAME tui_core
 # runs above, with the terminal half off. windows/TerminalInput_test.cpp is Windows-only: it drives
 # the console API directly, and serialises its cases on a named mutex because they share the one
 # console the test process has. posix/TerminalHangup_test.cpp, posix/TerminalInput_test.cpp and
-# posix/TerminalReadExtent_test.cpp are POSIX-only: the first hangs up a pseudo-terminal, the second
+# posix/TypedAhead_test.cpp are POSIX-only: the first hangs up a pseudo-terminal, the second
 # swaps standard output for a pipe with dup2, and the third types ahead into a pseudo-terminal.
 core_cpp_add_test(tui
     SOURCES
@@ -319,7 +319,7 @@ core_cpp_add_test(tui
         posix/TerminalChannel_test.cpp
         posix/TerminalHangup_test.cpp
         posix/TerminalInput_test.cpp
-        posix/TerminalReadExtent_test.cpp
+        posix/TypedAhead_test.cpp
     SOURCES_WINDOWS
         windows/TerminalInput_test.cpp)
 

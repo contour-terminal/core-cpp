@@ -27,6 +27,10 @@ using namespace std::string_view_literals;
 // Flag 8 is needed because some terminals only report Shift+Enter with this flag.
 constexpr auto EnableCsiU =
     "\033[>13u"sv; ///< Enable Kitty keyboard protocol (disambiguate + alternate + all keys).
+/// The same without flag 8 (1|4=5). Enter, Tab, Backspace and text then arrive as plain bytes, as long as no
+/// modifier but Shift on text is held, so a program that did not ask for reports understands what was typed
+/// before it started.
+constexpr auto EnableCsiUPlainKeys = "\033[>5u"sv;
 constexpr auto DisableCsiU = "\033[<u"sv; ///< Pop Kitty keyboard protocol.
 
 constexpr auto SgrReset = "\033[m"sv; ///< Reset every SGR attribute to the default (SGR 0).

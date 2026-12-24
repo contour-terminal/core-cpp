@@ -7,12 +7,13 @@
 
 #include <core/platform/UniqueFd.hpp>
 #include <core/tui/InputEvent.hpp>
-#include <core/tui/ReadExtent.hpp>
 #include <core/tui/TerminalInput.hpp>
 #include <core/tui/TerminalProtocols.hpp>
+#include <core/tui/TypedAhead.hpp>
 #include <core/tui/posix/StandardStreamRedirect.hpp>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <array>
 #include <cstddef>
@@ -32,8 +33,8 @@
 
 using core::platform::UniqueFd;
 using core::tui::InputEvent;
-using core::tui::ReadExtent;
 using core::tui::TerminalInput;
+using core::tui::TypedAhead;
 using core::tui::test::StandardStreamRedirect;
 
 namespace
@@ -42,7 +43,7 @@ namespace
 /// How long the terminal may take to pass on what was typed.
 constexpr auto TypingTimeoutMs = 5000;
 
-/// The events as text: a key as its character, Enter as `~`, a paste in brackets. Others, such as
+/// The events as text: a key as its character, both Enters as `~`, a paste in brackets. Others, such as
 /// the reports of a terminal, are left out.
 std::string textOf(std::vector<InputEvent> const& events)
 {
@@ -52,7 +53,13 @@ std::string textOf(std::vector<InputEvent> const& events)
         if (auto const* const paste = std::get_if<core::tui::PasteEvent>(&event))
             text += '[' + paste->text + ']';
         else if (auto const* const key = std::get_if<core::tui::KeyEvent>(&event))
-            text += key->key == core::tui::KeyCode::Enter ? '~' : static_cast<char>(key->codepoint);
+        {
+            if (hasModifier(key->modifiers, core::tui::Modifier::Shift))
+                text += "(shift)";
+            auto const isEnter =
+                key->key == core::tui::KeyCode::Enter || key->key == core::tui::KeyCode::KpEnter;
+            text += isEnter ? '~' : static_cast<char>(key->codepoint);
+        }
     }
     return text;
 }
@@ -124,13 +131,13 @@ class TypedTerminal
 /// Runs @p run with a TerminalInput on the terminal. It returns what it has seen, since nothing may
 /// be asserted before standard output is the real one again.
 template <typename Run>
-auto onTerminal(TypedTerminal const& terminal, ReadExtent extent, Run const& run)
+auto onTerminal(TypedTerminal const& terminal, TypedAhead typedAhead, Run const& run)
 {
     std::cout.flush();
     std::fflush(stdout);
     auto const inputRedirect = StandardStreamRedirect { STDIN_FILENO, terminal.slave() };
     auto const outputRedirect = StandardStreamRedirect { STDOUT_FILENO, terminal.output() };
-    auto input = TerminalInput { extent };
+    auto input = TerminalInput { typedAhead };
     return run(input);
 }
 
@@ -150,7 +157,7 @@ TEST_CASE("TerminalInput.posix.raw_mode_keeps_what_was_typed_ahead", "[tui]")
     // Before any TerminalInput has the terminal: finished lines, and one without its Enter.
     auto const terminal = TypedTerminal {};
     terminal.type("one\rtwo\rthr", "thr");
-    auto const reads = onTerminal(terminal, ReadExtent::Line, [](TerminalInput& input) {
+    auto const reads = onTerminal(terminal, TypedAhead::Kept, [](TerminalInput& input) {
         auto const isInitialized = input.initialize().has_value();
         auto result = std::vector<std::string> { isInitialized ? "ready" : "not ready" };
         for ([[maybe_unused]] auto const line: std::views::iota(0, 3))
@@ -160,40 +167,65 @@ TEST_CASE("TerminalInput.posix.raw_mode_keeps_what_was_typed_ahead", "[tui]")
     CHECK(reads == std::vector<std::string> { "ready", "one~", "two~", "thr" });
 }
 
-TEST_CASE("TerminalInput.posix.read_extent", "[tui]")
+TEST_CASE("TerminalInput.posix.raw_mode_drops_what_was_typed_ahead_by_default", "[tui]")
 {
-    struct Seen
+    // Both changes of the mode do: that to the application, and that to a program.
+    auto const terminal = TypedTerminal {};
+    terminal.type("one\r", "one\r\n");
+    auto isInitialized = false;
+    auto isWaiting = std::vector<bool> {};
+    onTerminal(terminal, TypedAhead::Dropped, [&](TerminalInput& input) {
+        isWaiting.push_back(input.hasWaitingInput());
+        isInitialized = input.initialize().has_value();
+        isWaiting.push_back(input.hasWaitingInput());
+        terminal.type("two\r");
+        auto watch = pollfd { .fd = STDIN_FILENO, .events = POLLIN, .revents = 0 };
+        isWaiting.push_back(::poll(&watch, 1, TypingTimeoutMs) == 1);
+        input.suspend();
+        isWaiting.push_back(input.hasWaitingInput());
+        return 0;
+    });
+    CHECK(isInitialized);
+    CHECK(isWaiting == std::vector<bool> { true, false, true, false });
+}
+
+TEST_CASE("TerminalInput.posix.one_read_ends_at_enter_if_typed_ahead_input_is_kept", "[tui]")
+{
+    // The reads that it takes to get all of it, with an Enter in each of its forms.
+    struct Sample
     {
-        std::string first;
-        bool isWaiting = false;
-        std::string rest;
-        bool isWaitingAtEnd = false;
+        std::string_view keys;
+        std::vector<std::string> reads;
     };
-    auto const seenWith = [](ReadExtent extent) {
+    auto const [keys, reads] = GENERATE(values<Sample>({
+        { "ls\rcd", { "ls~", "cd" } },
+        // As a terminal reports it that sends all keys as escape codes, and the one of the keypad.
+        { "ls\033[13ucd", { "ls~", "cd" } },
+        { "ls\033[57414ucd", { "ls~", "cd" } },
+        // Shift+Enter begins a new line of the same input. The `u` of a word ends nothing.
+        { "du\033[13;2ucd\rnext", { "du(shift)~cd~", "next" } },
+        // Line ends in a paste are text.
+        { "\033[200~one\ntwo\n\033[201~\rnext", { "[one\ntwo\n]~", "next" } },
+    }));
+    CAPTURE(keys);
+    auto const readsWith = [&](TypedAhead typedAhead, std::size_t count) {
         auto const terminal = TypedTerminal {};
-        terminal.type("ls\rcd", "cd");
-        return onTerminal(terminal, extent, [](TerminalInput& input) {
-            auto seen = Seen {};
+        auto result = std::vector<std::string> {};
+        auto isWaiting = true;
+        onTerminal(terminal, typedAhead, [&](TerminalInput& input) {
             if (!input.initialize())
-                return seen;
-            seen.first = readOnce(input);
-            seen.isWaiting = input.hasWaitingInput();
-            seen.rest = textOf(input.readReadyInput());
-            seen.isWaitingAtEnd = input.hasWaitingInput();
-            return seen;
+                return 0;
+            terminal.type(keys);
+            for ([[maybe_unused]] auto const each: std::views::iota(std::size_t { 0 }, count))
+                result.push_back(readOnce(input));
+            isWaiting = input.hasWaitingInput();
+            return 0;
         });
+        CHECK_FALSE(isWaiting);
+        return result;
     };
-
-    auto const everything = seenWith(ReadExtent::Everything);
-    CHECK(everything.first == "ls~cd");
-    CHECK_FALSE(everything.isWaiting);
-    CHECK(everything.rest.empty());
-
-    auto const line = seenWith(ReadExtent::Line);
-    CHECK(line.first == "ls~");
-    CHECK(line.isWaiting);
-    CHECK(line.rest == "cd");
-    CHECK_FALSE(line.isWaitingAtEnd);
+    CHECK(readsWith(TypedAhead::Kept, 2) == reads);
+    CHECK(readsWith(TypedAhead::Dropped, 1) == std::vector { reads.at(0) + reads.at(1) });
 }
 
 TEST_CASE("TerminalInput.posix.suspend_leaves_the_next_line_to_the_program", "[tui]")
@@ -203,7 +235,7 @@ TEST_CASE("TerminalInput.posix.suspend_leaves_the_next_line_to_the_program", "[t
     auto line = std::string {};
     auto given = std::string {};
     auto isCanonical = false;
-    onTerminal(terminal, ReadExtent::Line, [&](TerminalInput& input) {
+    onTerminal(terminal, TypedAhead::Kept, [&](TerminalInput& input) {
         if (!input.initialize())
             return 0;
         line = readOnce(input);
@@ -223,37 +255,35 @@ TEST_CASE("TerminalInput.posix.suspend_leaves_the_next_line_to_the_program", "[t
     CHECK(given == "secret\n");
 }
 
-TEST_CASE("TerminalInput.posix.a_line_end_inside_a_paste_ends_no_read", "[tui]")
-{
-    auto const terminal = TypedTerminal {};
-    auto first = std::string {};
-    auto rest = std::string {};
-    onTerminal(terminal, ReadExtent::Line, [&](TerminalInput& input) {
-        if (!input.initialize())
-            return 0;
-        terminal.type("\033[200~one\ntwo\n\033[201~\rnext");
-        first = readOnce(input);
-        rest = readOnce(input);
-        return 0;
-    });
-    CHECK(first == "[one\ntwo\n]~");
-    CHECK(rest == "next");
-}
-
 TEST_CASE("TerminalInput.posix.no_query_behind_waiting_input", "[tui]")
 {
     // The reply would come behind the waiting line, and a reader of lines would leave it there.
-    auto const writtenWith = [](ReadExtent extent, std::string_view keys) {
+    auto const writtenWith = [](TypedAhead typedAhead, std::string_view keys) {
         auto const terminal = TypedTerminal {};
         if (!keys.empty())
             terminal.type(keys, "\r\n");
-        return onTerminal(terminal, extent, [&](TerminalInput& input) {
+        return onTerminal(terminal, typedAhead, [&](TerminalInput& input) {
             auto const isInitialized = input.initialize().has_value();
             return isInitialized ? terminal.written() : std::string { "(not initialized)" };
         });
     };
     using core::tui::protocols::QueryColorScheme;
-    CHECK(writtenWith(ReadExtent::Line, "").contains(QueryColorScheme));
-    CHECK_FALSE(writtenWith(ReadExtent::Line, "ls\r").contains(QueryColorScheme));
-    CHECK(writtenWith(ReadExtent::Everything, "ls\r").contains(QueryColorScheme));
+    CHECK(writtenWith(TypedAhead::Kept, "").contains(QueryColorScheme));
+    CHECK_FALSE(writtenWith(TypedAhead::Kept, "ls\r").contains(QueryColorScheme));
+    CHECK(writtenWith(TypedAhead::Dropped, "ls\r").contains(QueryColorScheme));
+}
+
+TEST_CASE("TerminalInput.posix.enter_arrives_as_a_byte_if_typed_ahead_input_is_kept", "[tui]")
+{
+    // What waits can be read by a program that knows nothing of escape codes for plain keys.
+    auto const enabledWith = [](TypedAhead typedAhead) {
+        auto const terminal = TypedTerminal {};
+        return onTerminal(terminal, typedAhead, [&](TerminalInput& input) {
+            auto const isInitialized = input.initialize().has_value();
+            return isInitialized ? terminal.written() : std::string { "(not initialized)" };
+        });
+    };
+    CHECK(enabledWith(TypedAhead::Kept).contains("\033[>5u"));
+    CHECK_FALSE(enabledWith(TypedAhead::Kept).contains("\033[>13u"));
+    CHECK(enabledWith(TypedAhead::Dropped).contains("\033[>13u"));
 }

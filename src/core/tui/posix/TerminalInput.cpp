@@ -30,7 +30,23 @@ namespace core::tui
 
 namespace
 {
-    /// How much one read takes at most with @c ReadExtent::Line, so that a long paste does not keep
+    /// How to change the mode of the terminal. With @c TypedAhead::Kept not with TCSADRAIN: only
+    /// local flags change, which do not affect bytes already written, and a drain waits for ever for
+    /// a terminal that was stopped (Ctrl+S) or that nobody reads.
+    constexpr auto modeChange(TypedAhead typedAhead) noexcept -> int
+    {
+        return typedAhead == TypedAhead::Kept ? TCSANOW : TCSAFLUSH;
+    }
+
+    /// Whether the last of @p events is Enter without a modifier, however the terminal sent it.
+    [[nodiscard]] bool endWithEnter(std::vector<InputEvent> const& events)
+    {
+        auto const* const key = events.empty() ? nullptr : std::get_if<KeyEvent>(&events.back());
+        return key != nullptr && key->modifiers == Modifier::None
+               && (key->key == KeyCode::Enter || key->key == KeyCode::KpEnter);
+    }
+
+    /// How much one read takes at most with @c TypedAhead::Kept, so that a long paste does not keep
     /// the caller from its other events.
     constexpr auto MaxLineRead = std::size_t { 16 } * 1024;
 
@@ -74,7 +90,8 @@ struct TerminalInput::NativeState
     std::array<int, 2> resizePipe { -1, -1 }; ///< Self-pipe for SIGWINCH; { read, write }.
 };
 
-TerminalInput::TerminalInput(ReadExtent extent): _extent(extent), _native(std::make_unique<NativeState>())
+TerminalInput::TerminalInput(TypedAhead typedAhead):
+    _typedAhead(typedAhead), _native(std::make_unique<NativeState>())
 {
 }
 
@@ -199,7 +216,7 @@ auto TerminalInput::probeEnd() -> EndProbe
 
 auto TerminalInput::readReadyInput() -> std::vector<InputEvent>
 {
-    if (_extent == ReadExtent::Line)
+    if (_typedAhead == TypedAhead::Kept)
         return readLineOfReadyInput();
 
     auto events = std::vector<InputEvent> {};
@@ -239,10 +256,11 @@ auto TerminalInput::readLineOfReadyInput() -> std::vector<InputEvent>
             break;
         }
         buf[size++] = byte;
-        auto const isLineEnd = byte == '\r' || byte == '\n';
-        if (isLineEnd || size == buf.size())
+        // The keypad's Enter, and any Enter of a terminal that reports all keys, is CSI code u.
+        auto const canEndLine = byte == '\r' || byte == '\n' || byte == 'u';
+        if (canEndLine || size == buf.size())
             parse();
-        if (isLineEnd && !_parser.isInsidePaste())
+        if (canEndLine && endWithEnter(events) && !_parser.isInsidePaste())
             break;
     }
     if (size > 0)
@@ -290,11 +308,8 @@ void TerminalInput::enableRawMode()
     raw.c_lflag &= ~static_cast<tcflag_t>(ICANON | ECHO | ISIG);
     raw.c_cc[VMIN] = 0;
     raw.c_cc[VTIME] = 0;
-    // TCSANOW, not TCSAFLUSH: what was typed while a program had the terminal is input for whoever
-    // reads next, and leaving canonical mode makes an unfinished line readable as well. Nor
-    // TCSADRAIN: only local flags change, which do not affect bytes already written, and a drain
-    // waits for ever for a terminal that was stopped (Ctrl+S) or that nobody reads.
-    tcsetattr(_native->fd, TCSANOW, &raw);
+    // Leaving canonical mode makes a waiting line readable also if it is not finished.
+    tcsetattr(_native->fd, modeChange(_typedAhead), &raw);
     _rawMode = true;
 }
 
@@ -302,9 +317,7 @@ void TerminalInput::disableRawMode()
 {
     if (_rawMode)
     {
-        // What waits was typed for the program that runs now, or for whoever reads after it. A
-        // program that must not get it, such as one that asks for a password, drops it itself.
-        tcsetattr(_native->fd, TCSANOW, &_native->originalTermios);
+        tcsetattr(_native->fd, modeChange(_typedAhead), &_native->originalTermios);
         _rawMode = false;
     }
 }
@@ -316,15 +329,15 @@ void TerminalInput::writeProtocol(std::string_view data) const
 
 void TerminalInput::enableProtocols()
 {
-    writeProtocol(protocols::EnableCsiU);
+    writeProtocol(_typedAhead == TypedAhead::Kept ? protocols::EnableCsiUPlainKeys : protocols::EnableCsiU);
     writeProtocol(
         protocols::EnablePassiveMouseTracking); // Implicitly enables SGR (1006) + button tracking (1002)
     writeMouseTrackingChange(MouseTracking::Off, mouseTracking());
     writeProtocol(protocols::EnableBracketedPaste);
     writeProtocol(protocols::EnableColorSchemeNotify);
-    // The reply would stand behind what the user has typed already. A reader that goes line by line
-    // would leave it there, for the program that the line starts. resume() asks again.
-    if (_extent == ReadExtent::Everything || !hasWaitingInput())
+    // The reply would stand behind what the user has typed already, and be left there for the
+    // program that a typed line starts. resume() asks again.
+    if (_typedAhead == TypedAhead::Dropped || !hasWaitingInput())
         writeProtocol(protocols::QueryColorScheme);
     writeProtocol(protocols::EnableFocusTracking);
 }

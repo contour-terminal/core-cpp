@@ -98,8 +98,8 @@ class CORE_TUI_API Terminal: public ScreenSurface
 
     /// @brief Constructs a Terminal with the default real TerminalOutput, for an application that
     /// hands the terminal to other programs.
-    /// @param extent How much one read of its input takes.
-    explicit Terminal(ReadExtent extent);
+    /// @param typedAhead What becomes of keys that were typed before they are asked for.
+    explicit Terminal(TypedAhead typedAhead);
 
     /// @brief Constructs a Terminal with a custom TerminalOutput (for dependency injection in tests).
     /// @param output The output implementation to use (ownership transferred).

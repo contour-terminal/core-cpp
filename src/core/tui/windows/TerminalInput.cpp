@@ -40,7 +40,8 @@ struct TerminalInput::NativeState
     detail::Utf16ToUtf8 utf16;
 };
 
-TerminalInput::TerminalInput(ReadExtent extent): _extent(extent), _native(std::make_unique<NativeState>())
+TerminalInput::TerminalInput(TypedAhead typedAhead):
+    _typedAhead(typedAhead), _native(std::make_unique<NativeState>())
 {
 }
 
@@ -339,7 +340,7 @@ void TerminalInput::writeProtocol(std::string_view data) const
 void TerminalInput::enableProtocols()
 {
     writeProtocol(protocols::EnableWin32InputMode);
-    writeProtocol(protocols::EnableCsiU);
+    writeProtocol(_typedAhead == TypedAhead::Kept ? protocols::EnableCsiUPlainKeys : protocols::EnableCsiU);
     writeProtocol(protocols::EnablePassiveMouseTracking);
     writeMouseTrackingChange(MouseTracking::Off, mouseTracking());
     writeProtocol(protocols::EnableBracketedPaste);

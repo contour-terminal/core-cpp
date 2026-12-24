@@ -6,8 +6,8 @@
 #include <core/tui/Error.hpp>
 #include <core/tui/InputEvent.hpp>
 #include <core/tui/MouseTracking.hpp>
-#include <core/tui/ReadExtent.hpp>
 #include <core/tui/TuiExport.hpp>
+#include <core/tui/TypedAhead.hpp>
 #include <core/tui/VtParser.hpp>
 
 #include <iterator>
@@ -34,8 +34,8 @@ namespace core::tui
 class CORE_TUI_API TerminalInput
 {
   public:
-    /// @param extent How much one read takes.
-    explicit TerminalInput(ReadExtent extent = ReadExtent::Everything);
+    /// @param typedAhead What becomes of keys that were typed before they are asked for.
+    explicit TerminalInput(TypedAhead typedAhead = TypedAhead::Dropped);
     ~TerminalInput();
 
     TerminalInput(TerminalInput const&) = delete;
@@ -47,7 +47,7 @@ class CORE_TUI_API TerminalInput
     /// @return Success or an IoError on failure.
     [[nodiscard]] auto initialize() -> VoidResult;
 
-    /// @brief Restores the original terminal state. What waits to be read stays in the terminal.
+    /// @brief Restores the original terminal state.
     void shutdown();
 
     /// @brief Polls for input events with optional timeout.
@@ -195,7 +195,7 @@ class CORE_TUI_API TerminalInput
     /// what keeps the size and layout of this class out of the header, hence the indirection.
     struct NativeState;
 
-    ReadExtent _extent;
+    TypedAhead _typedAhead;
     VtParser _parser;
     bool _rawMode = false;
     bool _suspended = false;         ///< True when suspended for external command execution.
@@ -207,7 +207,7 @@ class CORE_TUI_API TerminalInput
     core::platform::Wakeup* _wakeup = nullptr; ///< Optional cross-thread wakeup handle.
     std::vector<InputEvent> _pending;          ///< Events handed back by unread(), delivered first.
 
-    /// @c readReadyInput() with @c ReadExtent::Line. POSIX only.
+    /// @c readReadyInput() with @c TypedAhead::Kept. POSIX only.
     [[nodiscard]] auto readLineOfReadyInput() -> std::vector<InputEvent>;
 
     void enableRawMode();
