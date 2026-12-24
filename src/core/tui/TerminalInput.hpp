@@ -7,6 +7,7 @@
 #include <core/tui/InputEvent.hpp>
 #include <core/tui/MouseTracking.hpp>
 #include <core/tui/TuiExport.hpp>
+#include <core/tui/TypedAhead.hpp>
 #include <core/tui/VtParser.hpp>
 
 #include <iterator>
@@ -33,7 +34,8 @@ namespace core::tui
 class CORE_TUI_API TerminalInput
 {
   public:
-    TerminalInput();
+    /// @param typedAhead What becomes of keys that were typed before they are asked for.
+    explicit TerminalInput(TypedAhead typedAhead = TypedAhead::Dropped);
     ~TerminalInput();
 
     TerminalInput(TerminalInput const&) = delete;
@@ -101,6 +103,14 @@ class CORE_TUI_API TerminalInput
     /// input handle that can no longer be read (the console was closed or detached).
     /// @return Parsed events (may be empty if no decodable input was ready).
     [[nodiscard]] auto readReadyInput() -> std::vector<InputEvent>;
+
+    /// @brief Whether keys or other bytes have arrived that nobody has read, such as those typed
+    /// while a program ran.
+    ///
+    /// Worth asking before a terminal query, which has to read all of them to get to its reply.
+    /// @return True if a read would find something. It does not wait, and does not count what
+    ///         @c unread() handed back.
+    [[nodiscard]] auto hasWaitingInput() const -> bool;
 
     /// @brief Whether the input handle has reached its end, as a read or a wait has found it.
     ///
@@ -185,6 +195,7 @@ class CORE_TUI_API TerminalInput
     /// what keeps the size and layout of this class out of the header, hence the indirection.
     struct NativeState;
 
+    TypedAhead _typedAhead;
     VtParser _parser;
     bool _rawMode = false;
     bool _suspended = false;         ///< True when suspended for external command execution.
@@ -195,6 +206,9 @@ class CORE_TUI_API TerminalInput
     std::unique_ptr<NativeState> _native;      ///< Never null; the platform's own state.
     core::platform::Wakeup* _wakeup = nullptr; ///< Optional cross-thread wakeup handle.
     std::vector<InputEvent> _pending;          ///< Events handed back by unread(), delivered first.
+
+    /// @c readReadyInput() with @c TypedAhead::Kept. POSIX only.
+    [[nodiscard]] auto readLineOfReadyInput() -> std::vector<InputEvent>;
 
     void enableRawMode();
     void disableRawMode();

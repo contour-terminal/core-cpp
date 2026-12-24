@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <array>
+#include <ranges>
 #include <span>
 #include <string>
 #include <string_view>
@@ -39,7 +40,8 @@ struct TerminalInput::NativeState
     detail::Utf16ToUtf8 utf16;
 };
 
-TerminalInput::TerminalInput(): _native(std::make_unique<NativeState>())
+TerminalInput::TerminalInput(TypedAhead typedAhead):
+    _typedAhead(typedAhead), _native(std::make_unique<NativeState>())
 {
 }
 
@@ -172,6 +174,19 @@ auto TerminalInput::drainResize() -> std::optional<ResizeEvent>
         return ResizeEvent { .columns = static_cast<int>(cols), .rows = static_cast<int>(rows) };
     }
     return std::nullopt;
+}
+
+auto TerminalInput::hasWaitingInput() const -> bool
+{
+    auto records = std::array<INPUT_RECORD, 128> {};
+    auto count = DWORD { 0 };
+    if (PeekConsoleInputW(_native->stdinHandle, records.data(), static_cast<DWORD>(records.size()), &count)
+        == 0)
+        return false;
+    // Focus, menu and size records are no input that a query would have to read past.
+    return std::ranges::any_of(records | std::views::take(count), [](INPUT_RECORD const& record) {
+        return record.EventType == KEY_EVENT && record.Event.KeyEvent.bKeyDown != 0;
+    });
 }
 
 auto TerminalInput::probeEnd() -> EndProbe
@@ -325,7 +340,7 @@ void TerminalInput::writeProtocol(std::string_view data) const
 void TerminalInput::enableProtocols()
 {
     writeProtocol(protocols::EnableWin32InputMode);
-    writeProtocol(protocols::EnableCsiU);
+    writeProtocol(_typedAhead == TypedAhead::Kept ? protocols::EnableCsiUPlainKeys : protocols::EnableCsiU);
     writeProtocol(protocols::EnablePassiveMouseTracking);
     writeMouseTrackingChange(MouseTracking::Off, mouseTracking());
     writeProtocol(protocols::EnableBracketedPaste);

@@ -9,6 +9,17 @@ workflow refuses one without a section here.
 
 ## [Unreleased]
 
+### Added
+
+- **`core::tui::TypedAhead`**, a parameter of `TerminalInput` and `Terminal` at construction, for an application that
+  hands its terminal to other programs. With `Kept`, keys typed while a program had the terminal are there after
+  `resume()`, and what was typed behind Enter is left for the program that the line starts. For that, raw mode is
+  changed with `TCSANOW`, one read on POSIX ends at Enter outside of a bracketed paste, the Kitty keyboard protocol is
+  asked for without reporting all keys (`protocols::EnableCsiUPlainKeys`), and the color scheme is not asked for while
+  input waits. With `Dropped`, the default, everything is as before.
+- **`core::tui::TerminalInput::hasWaitingInput()`**: whether something has arrived that nobody has read.
+- `core::tui::VtParser::isInsidePaste()`.
+
 ## [0.27.0] - 2026-12-21
 
 ### Breaking

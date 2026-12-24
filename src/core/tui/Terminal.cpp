@@ -39,8 +39,14 @@ namespace
     }
 } // namespace
 
-Terminal::Terminal():
-    _output(std::make_unique<TerminalOutput>()), _clock(core::platform::defaultSteadyClock())
+Terminal::Terminal(): Terminal(TypedAhead::Dropped)
+{
+}
+
+Terminal::Terminal(TypedAhead typedAhead):
+    _input(typedAhead),
+    _output(std::make_unique<TerminalOutput>()),
+    _clock(core::platform::defaultSteadyClock())
 {
 }
 
