@@ -22,7 +22,8 @@ With vcpkg, the repository's overlay port builds and installs the same package
 - Every module target this build created, as `core::<name>` (`EXPORT_NAME`; the targets are
   `core-cpp-<name>` inside the build), with its `HEADERS` file set under
   `${CMAKE_INSTALL_INCLUDEDIR}`. The generated `core/Config.hpp` is part of `core::base`'s file set.
-- `core-cppConfig.cmake`, `core-cppConfigVersion.cmake` and `core-cppTargets.cmake` under
+- `core-cppConfig.cmake`, `core-cppConfigVersion.cmake`, `core-cppTargets.cmake` and
+  [`MANIFEST`](#what-the-package-says-about-its-build) under
   `${CMAKE_INSTALL_LIBDIR}/cmake/core-cpp`.
 - `core::testing_dialogs`' object file under `${CMAKE_INSTALL_LIBDIR}/core-cpp-objects`, which
   `core::testing_main` puts on its consumers' link line.
@@ -64,6 +65,38 @@ whose targets an installed target links, with that row's `find_package()` argume
 wherever core-cpp links it, OpenSSL for a build with `CORE_CPP_WITH_TLS`, libunicode for an
 installed `core::tui`, Catch2 for an installed `core::testing_main`.
 
+## What the package says about its build
+
+`find_package(core-cpp)` also sets two variables:
+
+| Variable | Value |
+|---|---|
+| `core-cpp_MANIFEST` | The path of the installed `MANIFEST`, beside `core-cppConfig.cmake` wherever the prefix is |
+| `core-cpp_POSITION_INDEPENDENT_CODE` | `TRUE` if every installed library was compiled with CMake's `POSITION_INDEPENDENT_CODE`, `FALSE` otherwise |
+
+**`MANIFEST`** lists the SHA-256 of every source file core-cpp was built from, as `<sha256>  <path>`
+lines sorted by path. A consumer that caches something derived from core-cpp's code hashes this file
+into the cache's key, and with it the installed `core/Config.hpp`, which has the options.
+
+- It covers the file set of a [vendored copy](../vendoring.md#what-is-copied), in the format of a copy's
+  `MANIFEST`. A build of an unmodified release therefore has the same digest lines as the release
+  archive's `MANIFEST`; only the `#` header lines differ. So does a checkout's build of that tag.
+- The build writes it, not the configure: a file edited, added or removed since the configure is in it
+  as the last build saw it. An edit made after the last build is in neither the libraries nor the
+  `MANIFEST`.
+- It names no commit, path, time, compiler or flag, so equal source trees have equal manifests. It
+  does not cover core-cpp's own dependencies, such as libunicode.
+- A tree that came with a `MANIFEST`, as the release archive does, gets a new one from its files, so a
+  packager's patch shows.
+
+**`core-cpp_POSITION_INDEPENDENT_CODE`** says whether an ELF shared library can link core-cpp's static
+libraries. It is read from the targets, so it holds whether the variable
+`CMAKE_POSITION_INDEPENDENT_CODE` or a parent project's `set_target_properties()` decided it. `FALSE`
+means "not known to be": `-fPIC` in `CMAKE_CXX_FLAGS` alone does not make it `TRUE`, nor does a compiler
+that generates such code by default, as on macOS. Every library counts, `core::testing` included, which
+is static in a [shared build](#shared-libraries) too. A package meant for such a consumer is configured
+with `-DCMAKE_POSITION_INDEPENDENT_CODE=ON`.
+
 ## Versions
 
 The version file is `SameMinorVersion` while core-cpp is 0.x, because a minor release may break
@@ -92,9 +125,10 @@ refers to them as `core::<name>`, and the parent's package config calls
 `find_dependency(core-cpp)`.
 
 `core-cpp.install` (`tests/cmake/check-install.cmake`) holds all of this: it installs the build
-under test into an empty prefix, builds and runs `tests/consumer-install` against it, and
+under test into an empty prefix, moves the prefix, builds and runs `tests/consumer-install` against it, and
 configures `tests/consumer-install-nested` with `CORE_CPP_INSTALL` on, which must generate, and
-off, which must fail as above.
+off, which must fail as above. `core-cpp.package` (`tests/cmake/check-package.cmake`) holds what
+the package says about its build.
 
 ## Installing with vcpkg (overlay port)
 

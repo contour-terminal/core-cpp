@@ -19,6 +19,13 @@ workflow refuses one without a section here.
   input waits. With `Dropped`, the default, everything is as before.
 - **`core::tui::TerminalInput::hasWaitingInput()`**: whether something has arrived that nobody has read.
 - `core::tui::VtParser::isInsidePaste()`.
+- **The installed package has a `MANIFEST`**, the SHA-256 of every source file it was built from, and
+  `core-cppConfig.cmake` sets `core-cpp_MANIFEST` to its path. It is the same for a build of a checkout and of the
+  release archive, and the build writes it, so it follows an edit made after the configure. A consumer that caches
+  something derived from core-cpp's code keys the cache on it.
+- **`core-cpp_POSITION_INDEPENDENT_CODE`**, set by `core-cppConfig.cmake`: `TRUE` if every installed library was
+  compiled with `POSITION_INDEPENDENT_CODE`, so that an ELF shared library can link it, and `FALSE` otherwise.
+- `cmake/CoreCppVendor.cmake` has a `MODE=manifest`, which writes the digests of a core-cpp tree on disk.
 
 ## [0.27.0] - 2026-12-21
 

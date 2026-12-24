@@ -33,6 +33,10 @@ cmake -DMODE=sync -DREF=<tag or full SHA> -DDEST=<dir> -DREPO=<url or path> \
 
 # Verify <dir> against its MANIFEST. Needs no git, and this one IS the copy's own script.
 cmake -DMODE=check -DDEST=<dir> -P <dir>/cmake/CoreCppVendor.cmake
+
+# Write the digests of a tree on disk, a checkout or a copy, to <file>. Needs no git either.
+cmake -DMODE=manifest -DSOURCE=<core-cpp tree> -DOUTPUT=<file> \
+      -P <core-cpp tree>/cmake/CoreCppVendor.cmake
 ```
 
 - **`REPO`** is a local checkout, a bare repository, or a URL, which is cloned once, bare, into
@@ -94,6 +98,11 @@ cmake -DMODE=check -DDEST=<dir> -P <dir>/cmake/CoreCppVendor.cmake
   line; a `# commit` that is not 40 lowercase hex digits; and a `# files` count that is absent, is
   not a number, is zero, or disagrees with the lines below it. It reports every refusal that
   applies, not only the first.
+- **`manifest` lists the same file set in the same format**, so the digest lines of an unmodified tree
+  are those of its copy's `MANIFEST`. It describes the files as they lie on disk, edited or not, so its
+  header names no repository, ref or commit, and `check` refuses such a file in a copy's place. The
+  build runs it for the `MANIFEST` of an
+  [installed package](getting-started/install.md#what-the-package-says-about-its-build).
 - **File modes are outside the contract.** The copy is bytes and paths; `sync` writes every blob as
   an ordinary file and `check` compares no mode, so a `100755` blob arrives without its execute
   bit and a `chmod` inside a copy is invisible. Nothing in the file set is executable today, and

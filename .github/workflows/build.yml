@@ -1605,6 +1605,33 @@ jobs:
               ctest --test-dir /build --output-on-failure
             '
 
+      # A distribution's package: the copy built by itself, with position-independent code, installed,
+      # and found by a consumer after the prefix has moved. What it installs as its MANIFEST has the
+      # digests the copy came with, though the tree is read-only and there is no git to ask.
+      - name: The copy installs as a package that says what it was built from
+        if: matrix.leg == 'vendored'
+        run: |
+          docker run --rm --network none \
+            -v "$GITHUB_WORKSPACE/tests/consumer-install:/consumer-install:ro" \
+            -v "$RUNNER_TEMP/vendor:/vendor:ro" \
+            -e CXX=g++-14 \
+            core-cpp-vendored-smoke bash -eu -c '
+              cmake -S /vendor/core-cpp -B /build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+                -DCMAKE_INSTALL_LIBDIR=lib -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
+                -DCORE_CPP_TESTING=OFF -DCORE_CPP_CATCH2_MAIN=OFF -DCORE_CPP_FETCH_DEPS=OFF \
+                -DCORE_CPP_WITH_TUI=OFF -DCORE_CPP_WITH_TEXT=OFF \
+                -DUSE_COMPILER_CACHE=OFF
+              cmake --build /build
+              cmake --install /build --prefix /staged --component core-cpp
+              mv /staged /moved
+              diff <(grep -v "^#" /vendor/core-cpp/MANIFEST) <(grep -v "^#" /moved/lib/cmake/core-cpp/MANIFEST)
+              version=$(sed -n "s/^ *VERSION \([0-9.]*\)$/\1/p" /vendor/core-cpp/CMakeLists.txt)
+              cmake -S /consumer-install -B /consumer-build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+                -DCMAKE_PREFIX_PATH=/moved "-DEXPECTED_VERSION=$version" -DEXPECT_POSITION_INDEPENDENT_CODE=ON
+              cmake --build /consumer-build
+              ctest --test-dir /consumer-build --output-on-failure --no-tests=error
+            '
+
       # The same copy with CORE_CPP_TESTING on, as contour configures it when it runs core-cpp's
       # suites: the module suites (src/core/**/*_test.cpp) are in the copy, and tests/ is not. Until
       # 0.2.1 that configure stopped at `add_subdirectory(tests)`. Outside the container, because

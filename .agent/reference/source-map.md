@@ -22,14 +22,16 @@ cmake/
                             platforms, option or links differ from their module's, and the walker
   CoreCppInstall.cmake      core_cpp_install(): installs the module targets as the package
                             core-cpp (CORE_CPP_INSTALL), leaving out what links a fetched dependency
-  core-cppConfig.cmake.in   the package config: find_dependency() per table row in use, then targets
+  core-cppConfig.cmake.in   the package config: find_dependency() per table row in use, then targets,
+                            core-cpp_MANIFEST and core-cpp_POSITION_INDEPENDENT_CODE
   CPM.cmake                 CPM 0.40.8, bounded and hash-checked download
   FetchTransferBound.cmake  verbatim from Pace: bounds every dependency transfer
   portable/
     CompileCache.cmake      verbatim from Pace (formerly fastcached): pace-cc > sccache (opt-in) > ccache
     README.md               provenance of the verbatim files, and how to re-sync them
   CoreCppVendor.cmake       the vendoring contract: MODE=sync copies a ref's file set out of git's
-                            blobs and writes MANIFEST; MODE=check re-hashes a copy, needing no git
+                            blobs and writes MANIFEST; MODE=check re-hashes a copy, needing no git;
+                            MODE=manifest writes the digests of a tree on disk, for the package
   CoreCppVendorReplace.cmake  the one part of a sync that can damage a copy, in a function so a
                             test can call it: two directory renames, and a restore when one fails
 src/core/
@@ -139,6 +141,8 @@ tests/
                                     repositories it builds for the purpose
     check-install.cmake             installs the build, consumes the package, and exports from a
                                     parent with CORE_CPP_INSTALL on and off
+    check-package.cmake             the package's MANIFEST follows the sources, and what it says of
+                                    position independence follows the targets
     check-module-scan.cmake         configures core-cpp top-level and as a subproject on a Clang
                                     without clang-scan-deps, and a parent asking for modules
   consumer-shared/          ConsumerSmoke.hpp: the loopback echo and the core::log line the CPM
