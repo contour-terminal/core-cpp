@@ -5,7 +5,7 @@
 # package through CMAKE_PREFIX_PATH, as any consumer of an installed library does.
 #
 #   cmake -S tests/consumer-install -B <dir> -DCMAKE_PREFIX_PATH=<prefix> -DEXPECTED_VERSION=<x.y.z>
-#         [-DEXPECT_TARGETS=core::tui;...]
+#         [-DEXPECT_TARGETS=core::tui;...] [-DEXPECT_POSITION_INDEPENDENT_CODE=ON|OFF]
 #   cmake --build <dir> && ctest --test-dir <dir> --output-on-failure
 #
 # tests/cmake/check-install.cmake installs the build under test into a fresh prefix and drives this;
@@ -22,6 +22,30 @@ set(expectedMinor "${CMAKE_MATCH_2}")
 find_package(core-cpp "${expectedMajor}.${expectedMinor}" CONFIG REQUIRED)
 if(NOT core-cpp_VERSION STREQUAL EXPECTED_VERSION)
     message(FATAL_ERROR "consumer-install: found core-cpp ${core-cpp_VERSION}, expected ${EXPECTED_VERSION}")
+endif()
+
+# The two things the package says of the build it came from (cmake/core-cppConfig.cmake.in). The
+# MANIFEST is beside the config that names it, wherever the prefix has been moved to.
+if(NOT core-cpp_MANIFEST STREQUAL "${core-cpp_DIR}/MANIFEST" OR NOT EXISTS "${core-cpp_MANIFEST}")
+    message(FATAL_ERROR
+        "consumer-install: core-cpp_MANIFEST is '${core-cpp_MANIFEST}', not an existing MANIFEST in ${core-cpp_DIR}")
+endif()
+file(STRINGS "${core-cpp_MANIFEST}" eventLoopLine REGEX "^[0-9a-f]+  src/core/net/EventLoop\\.hpp$")
+if(NOT eventLoopLine)
+    message(FATAL_ERROR "consumer-install: ${core-cpp_MANIFEST} does not list src/core/net/EventLoop.hpp")
+endif()
+if(NOT core-cpp_POSITION_INDEPENDENT_CODE MATCHES "^(TRUE|FALSE)$")
+    message(FATAL_ERROR
+        "consumer-install: core-cpp_POSITION_INDEPENDENT_CODE is '${core-cpp_POSITION_INDEPENDENT_CODE}', "
+        "neither TRUE nor FALSE")
+endif()
+if(DEFINED EXPECT_POSITION_INDEPENDENT_CODE)
+    if((EXPECT_POSITION_INDEPENDENT_CODE AND NOT core-cpp_POSITION_INDEPENDENT_CODE)
+       OR (core-cpp_POSITION_INDEPENDENT_CODE AND NOT EXPECT_POSITION_INDEPENDENT_CODE))
+        message(FATAL_ERROR
+            "consumer-install: core-cpp_POSITION_INDEPENDENT_CODE is ${core-cpp_POSITION_INDEPENDENT_CODE}, and "
+            "the build was configured with '${EXPECT_POSITION_INDEPENDENT_CODE}'")
+    endif()
 endif()
 
 # While core-cpp is 0.x a minor release may break the API, so the package accepts a request for its
@@ -82,6 +106,22 @@ if(WIN32)
 endif()
 add_test(NAME consumer-install COMMAND consumer-install)
 set_tests_properties(consumer-install PROPERTIES TIMEOUT 60)
+
+# The promise, kept: the linker refuses a position-dependent object in an ELF shared library.
+if(core-cpp_POSITION_INDEPENDENT_CODE AND CMAKE_SYSTEM_NAME MATCHES "^(Linux|FreeBSD)$")
+    add_library(consumer-install-shared SHARED shared.cpp)
+    target_compile_features(consumer-install-shared PRIVATE cxx_std_23)
+    set_target_properties(consumer-install-shared PROPERTIES CXX_SCAN_FOR_MODULES OFF)
+    target_link_libraries(consumer-install-shared PRIVATE "$<LINK_LIBRARY:WHOLE_ARCHIVE,core::net>")
+    if(INSTRUMENT_COMPILE_FLAGS)
+        string(REPLACE "|" ";" instrumentFlags "${INSTRUMENT_COMPILE_FLAGS}")
+        target_compile_options(consumer-install-shared PRIVATE ${instrumentFlags})
+    endif()
+    if(INSTRUMENT_LINK_FLAGS)
+        string(REPLACE "|" ";" instrumentFlags "${INSTRUMENT_LINK_FLAGS}")
+        target_link_options(consumer-install-shared PRIVATE ${instrumentFlags})
+    endif()
+endif()
 
 # core::testing_main is installed only by a build that FOUND Catch2 (cmake/CoreCppInstall.cmake), and
 # the check says which kind of build it installed. Its main() links an object library's object

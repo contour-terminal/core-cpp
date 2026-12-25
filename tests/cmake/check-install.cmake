@@ -9,11 +9,12 @@
 #         [-DCONFIG=<config>] [-DGENERATOR=<g>] [-DMAKE_PROGRAM=<p>] [-DCXX_COMPILER=<c>]
 #         [-DBUILD_TYPE=<t>] [-DTOOLCHAIN_FILE=<f>] [-DBUILD_PREFIX_PATH=<dirs, |-separated>]
 #         [-DINSTRUMENT_COMPILE_FLAGS=<flags, |-separated>] [-DINSTRUMENT_LINK_FLAGS=<flags, |-separated>]
-#         [-DWITH_SYSTEMD=ON|OFF] [-DSKIP_EXIT_CODE=<code>] -P tests/cmake/check-install.cmake
+#         [-DWITH_SYSTEMD=ON|OFF] [-DPOSITION_INDEPENDENT_CODE=ON|OFF] [-DSKIP_EXIT_CODE=<code>] -P tests/cmake/check-install.cmake
 #
 # Three steps, each of which has failed on its own in some project:
 #   1. `cmake --install` of the build under test into an empty prefix, component core-cpp alone:
-#      the package files and the generated core/Config.hpp must be there.
+#      the package files and the generated core/Config.hpp must be there, and the MANIFEST must be the
+#      source tree's. The prefix is then moved, so that every later step uses a relocated install.
 #   2. tests/consumer-install, configured against that prefix and nothing else, finds the package,
 #      refuses the next minor version, builds a program linking core::net, and runs it.
 #   3. tests/consumer-install-nested adds core-cpp as a subproject and installs an export of its own that
@@ -43,7 +44,7 @@ foreach(required BUILD_DIR SOURCE_DIR WORK_DIR LIBDIR INCLUDEDIR EXPECTED_VERSIO
     endif()
 endforeach()
 
-set(prefix "${WORK_DIR}/prefix")
+set(prefix "${WORK_DIR}/installed-prefix")
 file(REMOVE_RECURSE "${WORK_DIR}")
 file(MAKE_DIRECTORY "${WORK_DIR}")
 
@@ -71,12 +72,26 @@ foreach(file IN ITEMS
         "${packageDir}/core-cppConfig.cmake"
         "${packageDir}/core-cppConfigVersion.cmake"
         "${packageDir}/core-cppTargets.cmake"
+        "${packageDir}/MANIFEST"
         "${prefix}/${INCLUDEDIR}/core/Config.hpp"
         "${prefix}/${INCLUDEDIR}/core/net/EventLoop.hpp")
     if(NOT EXISTS "${file}")
         message(FATAL_ERROR "check-install: the install has no ${file}")
     endif()
 endforeach()
+# The tree has not changed since the build, so its digests are the installed ones.
+core_cpp_install_step("hashing ${SOURCE_DIR}"
+    "${CMAKE_COMMAND}" -DMODE=manifest "-DSOURCE=${SOURCE_DIR}" "-DOUTPUT=${WORK_DIR}/MANIFEST"
+    -P "${SOURCE_DIR}/cmake/CoreCppVendor.cmake")
+core_cpp_install_step("comparing the installed MANIFEST with the source tree's"
+    "${CMAKE_COMMAND}" -E compare_files "${WORK_DIR}/MANIFEST" "${packageDir}/MANIFEST")
+
+set(movedPrefix "${WORK_DIR}/moved/prefix")
+file(MAKE_DIRECTORY "${WORK_DIR}/moved")
+file(RENAME "${prefix}" "${movedPrefix}")
+set(prefix "${movedPrefix}")
+set(packageDir "${prefix}/${LIBDIR}/cmake/core-cpp")
+
 # Every core-cpp header an installed header includes is installed too. A public header that
 # includes a private one (a detail/ header outside every HEADERS file set) compiles in the source
 # tree, where src/ is on the include path, and nowhere else.
@@ -147,7 +162,8 @@ core_cpp_install_step("configuring tests/consumer-install against the prefix"
     "${CMAKE_COMMAND}" -S "${SOURCE_DIR}/tests/consumer-install" -B "${consumer}" ${toolchainArgs}
     "-DCMAKE_PREFIX_PATH=${searchPath}" ${searchArgs}
     "-DEXPECTED_VERSION=${EXPECTED_VERSION}" "-DINSTRUMENT_COMPILE_FLAGS=${INSTRUMENT_COMPILE_FLAGS}"
-    "-DINSTRUMENT_LINK_FLAGS=${INSTRUMENT_LINK_FLAGS}" "-DEXPECT_TESTING_MAIN=${expectTestingMain}")
+    "-DINSTRUMENT_LINK_FLAGS=${INSTRUMENT_LINK_FLAGS}" "-DEXPECT_TESTING_MAIN=${expectTestingMain}"
+    "-DEXPECT_POSITION_INDEPENDENT_CODE=${POSITION_INDEPENDENT_CODE}")
 core_cpp_install_step("building tests/consumer-install" "${CMAKE_COMMAND}" --build "${consumer}")
 core_cpp_install_step("running tests/consumer-install"
     "${CMAKE_CTEST_COMMAND}" --test-dir "${consumer}" --output-on-failure)

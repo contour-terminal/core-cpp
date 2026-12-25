@@ -380,6 +380,7 @@ add_test(NAME core-cpp.install
                  "-DINSTRUMENT_COMPILE_FLAGS=${_coreCppInstrumentCompile}"
                  "-DINSTRUMENT_LINK_FLAGS=${_coreCppInstrumentLink}"
                  "-DWITH_SYSTEMD=${CORE_CPP_WITH_SYSTEMD}"
+                 "-DPOSITION_INDEPENDENT_CODE=$<BOOL:${CMAKE_POSITION_INDEPENDENT_CODE}>"
                  "-DSKIP_EXIT_CODE=${CORE_CPP_SKIP_EXIT_CODE}"
                  -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/check-install.cmake")
 set_tests_properties(core-cpp.install PROPERTIES
@@ -387,6 +388,23 @@ set_tests_properties(core-cpp.install PROPERTIES
     SKIP_REGULAR_EXPRESSION "check-install: SKIPPED"
     LABELS "core-cpp;hygiene"
     TIMEOUT 600)
+
+# The package's MANIFEST follows the sources, and core-cpp_POSITION_INDEPENDENT_CODE the targets:
+# tests/cmake/check-package.cmake says how. NOT `tree-level`: it configures core-cpp four times with
+# this build's compiler and generator. It needs nothing this build made, so it runs where
+# CORE_CPP_INSTALL is off too. Bound from measurement: 4.2s with clang on a loaded machine; four
+# configures is what a cold runner stretches.
+add_test(NAME core-cpp.package
+         COMMAND "${CMAKE_COMMAND}"
+                 "-DSOURCE_DIR=${CORE_CPP_SOURCE_DIR}"
+                 "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/package-check"
+                 "-DGENERATOR=${CMAKE_GENERATOR}"
+                 "-DMAKE_PROGRAM=${CMAKE_MAKE_PROGRAM}"
+                 "-DCXX_COMPILER=${CMAKE_CXX_COMPILER}"
+                 "-DBUILD_TYPE=${CMAKE_BUILD_TYPE}"
+                 "-DTOOLCHAIN_FILE=${CMAKE_TOOLCHAIN_FILE}"
+                 -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/check-package.cmake")
+set_tests_properties(core-cpp.package PROPERTIES LABELS "core-cpp;hygiene" TIMEOUT 300)
 
 # core-cpp configures on a Clang without clang-scan-deps, top-level and as a subproject, and still
 # scans when a parent asks: tests/cmake/check-module-scan.cmake says how. NOT `tree-level`: it asks

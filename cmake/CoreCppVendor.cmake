@@ -9,6 +9,8 @@
 #
 #   cmake -DMODE=check -DDEST=<dir> -P <dir>/cmake/CoreCppVendor.cmake
 #
+#   cmake -DMODE=manifest -DSOURCE=<core-cpp tree> -DOUTPUT=<file> -P <tree>/cmake/CoreCppVendor.cmake
+#
 # MODULES is a CMake list, so its -D argument is quoted: an unquoted semicolon is the shell's.
 #
 # sync reads git BLOBS, never a working tree: `git -c core.autocrlf=false -c core.eol=lf cat-file
@@ -31,6 +33,12 @@
 # the one thing a vendored copy may never carry, fails the consumer's own test suite. It also
 # refuses a manifest that says nothing: an emptied copy beside an emptied manifest would otherwise
 # have no file to disagree about and would pass.
+#
+# manifest writes the digests of a tree as it lies on disk, a checkout or a copy, edited or not: the
+# same file set and the same `<sha256>  <path>` lines as a copy's MANIFEST, so an unmodified tree has
+# the lines of its own release archive. It names no repository, ref or commit, because nothing on disk
+# proves one, and no path or time, so equal trees have equal manifests. It needs no git. The build
+# runs it for the MANIFEST an installed package carries (cmake/CoreCppInstall.cmake).
 #
 # sync assembles the whole new copy in <DEST>.core-cpp-vendor-new and puts it in place with two
 # directory renames, through <DEST>.core-cpp-vendor-old: see cmake/CoreCppVendorReplace.cmake for
@@ -59,6 +67,12 @@ set(CORE_CPP_VENDOR_NAMED_FILES
     CHANGELOG.md
     .clang-format
     .clang-tidy)
+
+# The directories core_cpp_vendor_selects() takes files from. MODE=manifest lists these and not the
+# whole tree, which in a checkout also holds .git and the build trees.
+set(CORE_CPP_VENDOR_DIRECTORIES
+    cmake
+    src/core)
 
 # The manifest's name inside the copy, and the two SIBLINGS of DEST a sync uses: it assembles the
 # new copy in one and moves the previous copy into the other, so that putting the new copy in place
@@ -173,15 +187,98 @@ function(core_cpp_vendor_list_files dir outVar)
     set(${outVar} "${found}" PARENT_SCOPE)
 endfunction()
 
+## @brief Writes the manifest @p output: @p header, the file count, and one `<sha256>  <path>` line
+## for each of @p paths, hashed from the files beneath @p root as they lie there.
+##
+## Sorted by path, so the same files always give the same lines in the same order.
+##
+## It is written with LF endings whatever the host, because a consumer COMMITS a copy's manifest: a
+## file(WRITE) opens the file in text mode, so a sync on Windows would write CRLF and two correct
+## syncs of the same tag from two machines would differ in every line. file(CONFIGURE) is the one
+## write in script mode that takes NEWLINE_STYLE. Its @ substitution is why the content's own '@'
+## characters -- `git@github.com:...` is an ordinary REPO -- are routed through a variable that
+## holds one.
+##
+## @param root The directory the paths are relative to.
+## @param paths The files to list; never the manifest itself.
+## @param header The `# ...` lines that precede the count, each ending in a line break.
+## @param output The file to write.
+function(core_cpp_vendor_write_manifest root paths header output)
+    list(SORT paths)
+    list(LENGTH paths count)
+    set(manifest "${header}# files ${count}\n")
+    foreach(path IN LISTS paths)
+        file(SHA256 "${root}/${path}" hash)
+        string(APPEND manifest "${hash}  ${path}\n")
+    endforeach()
+    set(CORE_CPP_VENDOR_AT "@")
+    string(REPLACE "@" "@CORE_CPP_VENDOR_AT@" manifest "${manifest}")
+    file(CONFIGURE OUTPUT "${output}" CONTENT "${manifest}" @ONLY NEWLINE_STYLE UNIX)
+endfunction()
+
 # --- arguments -----------------------------------------------------------------
 
-if(NOT DEFINED MODE OR NOT MODE MATCHES "^(sync|check)$")
+if(NOT DEFINED MODE OR NOT MODE MATCHES "^(sync|check|manifest)$")
     message(FATAL_ERROR
-        "core-cpp-vendor: MODE must be sync or check, not '${MODE}'.\n"
+        "core-cpp-vendor: MODE must be sync, check or manifest, not '${MODE}'.\n"
         "  cmake -DMODE=sync -DREF=<tag> -DDEST=<dir> [-DREPO=<url or path>] [\"-DMODULES=<a;b>\"] "
         "-P <core-cpp checkout>/cmake/CoreCppVendor.cmake\n"
-        "  cmake -DMODE=check -DDEST=<dir> -P <dir>/cmake/CoreCppVendor.cmake")
+        "  cmake -DMODE=check -DDEST=<dir> -P <dir>/cmake/CoreCppVendor.cmake\n"
+        "  cmake -DMODE=manifest -DSOURCE=<core-cpp tree> -DOUTPUT=<file> "
+        "-P <tree>/cmake/CoreCppVendor.cmake")
 endif()
+
+# --- MODE=manifest -------------------------------------------------------------
+#
+# The tree as it is, so it judges nothing about it but that it is core-cpp's.
+if(MODE STREQUAL "manifest")
+    foreach(required IN ITEMS SOURCE OUTPUT)
+        if(NOT DEFINED ${required} OR ${required} STREQUAL "")
+            message(FATAL_ERROR
+                "core-cpp-vendor: ${required} is not set; MODE=manifest writes the digests of the "
+                "tree SOURCE names to the file OUTPUT names.")
+        endif()
+    endforeach()
+    get_filename_component(SOURCE "${SOURCE}" ABSOLUTE)
+    get_filename_component(OUTPUT "${OUTPUT}" ABSOLUTE)
+    if(NOT EXISTS "${SOURCE}/cmake/CoreCppModules.cmake" OR NOT IS_DIRECTORY "${SOURCE}/src/core")
+        message(FATAL_ERROR
+            "core-cpp-vendor: SOURCE '${SOURCE}' is not a core-cpp tree: it needs "
+            "cmake/CoreCppModules.cmake and src/core/.")
+    endif()
+
+    set(candidates ${CORE_CPP_VENDOR_NAMED_FILES})
+    foreach(directory IN LISTS CORE_CPP_VENDOR_DIRECTORIES)
+        core_cpp_vendor_list_files("${SOURCE}/${directory}" found)
+        list(TRANSFORM found PREPEND "${directory}/")
+        list(APPEND candidates ${found})
+    endforeach()
+    set(modules "base")
+    foreach(path IN LISTS candidates)
+        if(path MATCHES "^src/core/([^/]+)/")
+            list(APPEND modules "${CMAKE_MATCH_1}")
+        endif()
+    endforeach()
+    list(REMOVE_DUPLICATES modules)
+
+    set(listed "")
+    foreach(path IN LISTS candidates)
+        # Not there: a named file this tree lacks, or a dangling symbolic link, which is what an
+        # editor's lock file is. Neither can have been compiled.
+        if(NOT EXISTS "${SOURCE}/${path}")
+            continue()
+        endif()
+        core_cpp_vendor_selects("${path}" "${modules}" selected)
+        if(selected)
+            list(APPEND listed "${path}")
+        endif()
+    endforeach()
+    set(header "# core-cpp source files, as they were when this package was built\n")
+    string(APPEND header "# modules ${modules}\n")
+    core_cpp_vendor_write_manifest("${SOURCE}" "${listed}" "${header}" "${OUTPUT}")
+    return()
+endif()
+
 if(NOT DEFINED DEST OR DEST STREQUAL "")
     message(FATAL_ERROR "core-cpp-vendor: DEST is not set; it names the directory the copy lives in.")
 endif()
@@ -657,17 +754,6 @@ endif()
 #
 # The bytes do not depend on where it is written: nothing in the manifest names DEST, and MANIFEST
 # is not among the files it lists, so it never hashes itself.
-#
-# Sorted by path, so the same ref always lists the same files in the same order.
-#
-# It is written with LF endings whatever the host, because the consumer COMMITS this file: a
-# file(WRITE) opens the file in text mode, so a sync on Windows would write CRLF and two correct
-# syncs of the same tag from two machines would differ in every line. file(CONFIGURE) is the one
-# write in script mode that takes NEWLINE_STYLE. Its @ substitution is why the content's own '@'
-# characters -- `git@github.com:...` is an ordinary REPO -- are routed through a variable that
-# holds one. The FILES are unaffected either way: each is written from git's blob through a
-# process's stdout, which is never translated.
-list(SORT copied)
 list(LENGTH copied fileCount)
 set(manifest "# core-cpp vendored copy -- verify it with:\n")
 string(APPEND manifest "#   cmake -DMODE=check -DDEST=<this directory> -P <this directory>/cmake/CoreCppVendor.cmake\n")
@@ -675,15 +761,8 @@ string(APPEND manifest "# repository ${REPO}\n")
 string(APPEND manifest "# ref ${REF}\n")
 string(APPEND manifest "# commit ${commit}\n")
 string(APPEND manifest "# modules ${MODULES}\n")
-string(APPEND manifest "# files ${fileCount}\n")
-foreach(path IN LISTS copied)
-    file(SHA256 "${stagingDir}/${path}" hash)
-    string(APPEND manifest "${hash}  ${path}\n")
-endforeach()
-set(CORE_CPP_VENDOR_AT "@")
-string(REPLACE "@" "@CORE_CPP_VENDOR_AT@" manifest "${manifest}")
-file(CONFIGURE OUTPUT "${stagingDir}/${CORE_CPP_VENDOR_MANIFEST}" CONTENT "${manifest}"
-     @ONLY NEWLINE_STYLE UNIX)
+core_cpp_vendor_write_manifest("${stagingDir}" "${copied}" "${manifest}"
+                               "${stagingDir}/${CORE_CPP_VENDOR_MANIFEST}")
 
 # The staged copy is complete. The replacement is the one part of a sync that can damage a copy
 # that was already there, so it is a module of its own, and a test calls it. Two directory renames

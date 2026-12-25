@@ -3,11 +3,21 @@
 # The core-cpp package, as core_cpp_install() (cmake/CoreCppInstall.cmake) installs it: the
 # dependencies its installed targets link, re-found with the arguments of their rows in
 # cmake/CoreCppDependencies.cmake, then the targets themselves, as core::<name>.
+#
+# It sets, beside what find_package() does:
+#   core-cpp_MANIFEST                    the installed file with the SHA-256 of every source file the
+#                                        libraries were built from
+#   core-cpp_POSITION_INDEPENDENT_CODE   TRUE if every installed library was compiled with CMake's
+#                                        POSITION_INDEPENDENT_CODE, so that on ELF a shared library
+#                                        can link it; FALSE otherwise
 
 @PACKAGE_INIT@
 
 include(CMakeFindDependencyMacro)
 @CORE_CPP_INSTALL_FIND_DEPENDENCIES@
 include("${CMAKE_CURRENT_LIST_DIR}/core-cppTargets.cmake")
+
+set(core-cpp_MANIFEST "${CMAKE_CURRENT_LIST_DIR}/MANIFEST")
+set(core-cpp_POSITION_INDEPENDENT_CODE @CORE_CPP_INSTALL_POSITION_INDEPENDENT_CODE@)
 
 check_required_components(core-cpp)

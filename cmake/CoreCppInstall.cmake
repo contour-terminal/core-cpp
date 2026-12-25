@@ -37,6 +37,19 @@
 # is re-found wherever core::base links it, OpenSSL only for a build with CORE_CPP_WITH_TLS, and
 # nothing that the installed targets do not use.
 #
+# WHAT IT WAS BUILT FROM. The package directory holds a MANIFEST: the SHA-256 of every source file, in
+# the format and over the file set of a vendored copy's (cmake/CoreCppVendor.cmake, MODE=manifest). A
+# consumer that caches anything derived from core-cpp's code keys the cache on it, so it must describe
+# the libraries beside it. Hence the build writes it, not the configure, which a later edit would
+# leave stale, and not the install, which would describe an edit made since the libraries were built.
+# The target runs in every build, because only looking at the tree shows a file added since; each
+# compiled target depends on it, so a build of some targets writes it too, and a parent that added
+# core-cpp EXCLUDE_FROM_ALL. A tree that came with a MANIFEST, as the release archive does, gets a new
+# one all the same: a packager's patch is in the sources and not in the MANIFEST that came with them.
+#
+# POSITION INDEPENDENCE. core-cpp_POSITION_INDEPENDENT_CODE is read from the compiled targets when the
+# build is generated, so it includes what a parent set on them after adding core-cpp.
+#
 # VERSIONING. SameMinorVersion while core-cpp is 0.x, because a minor release may break the API
 # (CHANGELOG.md). At 1.0 this becomes SameMajorVersion.
 #
@@ -166,13 +179,35 @@ function(core_cpp_install)
     endforeach()
     set(CORE_CPP_INSTALL_FIND_DEPENDENCIES "${findDependencies}")
     set(generated "${CORE_CPP_BINARY_DIR}/core-cpp-package")
+
+    add_custom_target(core-cpp-manifest ALL
+        COMMAND "${CMAKE_COMMAND}" -DMODE=manifest "-DSOURCE=${CORE_CPP_SOURCE_DIR}"
+                "-DOUTPUT=${generated}/MANIFEST" -P "${CORE_CPP_SOURCE_DIR}/cmake/CoreCppVendor.cmake"
+        BYPRODUCTS "${generated}/MANIFEST"
+        COMMENT "[core-cpp] hashing the sources for the package's MANIFEST"
+        VERBATIM)
+    # The 1 keeps $<AND:...> well-formed when no compiled target is installable.
+    set(independent "1")
+    foreach(target IN LISTS installable)
+        get_target_property(type ${target} TYPE)
+        if(NOT type STREQUAL "INTERFACE_LIBRARY")
+            add_dependencies(${target} core-cpp-manifest)
+            list(APPEND independent "$<BOOL:$<TARGET_PROPERTY:${target},POSITION_INDEPENDENT_CODE>>")
+        endif()
+    endforeach()
+    list(JOIN independent "," independent)
+    set(CORE_CPP_INSTALL_POSITION_INDEPENDENT_CODE "$<IF:$<AND:${independent}>,TRUE,FALSE>")
+
+    # Two steps: the first fills in the variables, the second the generator expression above.
     configure_package_config_file("${CORE_CPP_SOURCE_DIR}/cmake/core-cppConfig.cmake.in"
-        "${generated}/core-cppConfig.cmake"
+        "${generated}/core-cppConfig.cmake.genex"
         INSTALL_DESTINATION "${CORE_CPP_INSTALL_PACKAGE_DIR}")
+    file(GENERATE OUTPUT "${generated}/core-cppConfig.cmake" INPUT "${generated}/core-cppConfig.cmake.genex")
     write_basic_package_version_file("${generated}/core-cppConfigVersion.cmake"
         VERSION "${core-cpp_VERSION}"
         COMPATIBILITY SameMinorVersion)
     install(FILES "${generated}/core-cppConfig.cmake" "${generated}/core-cppConfigVersion.cmake"
+                  "${generated}/MANIFEST"
         DESTINATION "${CORE_CPP_INSTALL_PACKAGE_DIR}"
         COMPONENT ${CORE_CPP_INSTALL_COMPONENT})
 
