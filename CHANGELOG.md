@@ -9,6 +9,8 @@ workflow refuses one without a section here.
 
 ## [Unreleased]
 
+## [0.28.0] - 2026-12-25
+
 ### Added
 
 - **`core::tui::TypedAhead`**, a parameter of `TerminalInput` and `Terminal` at construction, for an application that
