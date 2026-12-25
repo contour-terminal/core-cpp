@@ -9,6 +9,11 @@ workflow refuses one without a section here.
 
 ## [Unreleased]
 
+### Fixed
+
+- **`core::fs` builds against musl.** Reading a directory on Linux took `dirent64` and `getdents64()` from glibc, which
+  musl does not have. It now makes the system call itself and knows the kernel's record, which is the same everywhere.
+
 ## [0.28.0] - 2026-12-25
 
 ### Added
