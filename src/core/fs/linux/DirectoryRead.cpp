@@ -12,6 +12,8 @@
 #include <core/fs/posix/DirectoryRead.hpp>
 #include <core/fs/posix/PosixSystem.hpp>
 
+#include <sys/syscall.h>
+
 #include <algorithm>
 #include <cerrno>
 #include <cstddef>
@@ -25,8 +27,8 @@
 #include <utility>
 #include <vector>
 
-#include <dirent.h>
 #include <fcntl.h>
+#include <unistd.h>
 
 namespace core::fs::detail
 {
@@ -48,10 +50,12 @@ struct DirectoryReader
 namespace
 {
 
-    /// Where each field of a `dirent64` is, in bytes from the start of its record.
-    constexpr std::size_t LengthOffset = offsetof(struct ::dirent64, d_reclen);
-    constexpr std::size_t TypeOffset = offsetof(struct ::dirent64, d_type);
-    constexpr std::size_t NameOffset = offsetof(struct ::dirent64, d_name);
+    /// Where each field of a record is, in bytes from its start. This is the kernel's `linux_dirent64`, the
+    /// same on every architecture: `u64 d_ino; s64 d_off; u16 d_reclen; u8 d_type; char d_name[]`. No header
+    /// declares it for programs, and only glibc has a `dirent64` of its own; musl has none.
+    constexpr std::size_t LengthOffset = 2 * sizeof(std::uint64_t);
+    constexpr std::size_t TypeOffset = LengthOffset + sizeof(std::uint16_t);
+    constexpr std::size_t NameOffset = TypeOffset + sizeof(std::uint8_t);
 
     std::unexpected<FsError> invalid()
     {
@@ -101,7 +105,9 @@ FsResult<DirectoryBatch> readDirectoryBatch(DirectoryReader& reader)
     auto const held = std::scoped_lock { reader.lock };
     auto const buffer = std::as_writable_bytes(std::span { reader.records });
     auto const count =
-        retryOnInterrupt([&] { return ::getdents64(reader.handle->get(), buffer.data(), buffer.size()); });
+        // The call itself: only glibc has a function for it.
+        retryOnInterrupt(
+            [&] { return ::syscall(SYS_getdents64, reader.handle->get(), buffer.data(), buffer.size()); });
     auto batch = DirectoryBatch {};
     // A directory removed while it is read has nothing more (ENOENT), as readdir says too.
     if (count == 0 || (count < 0 && errno == ENOENT))
