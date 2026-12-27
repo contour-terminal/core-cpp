@@ -9,6 +9,18 @@ workflow refuses one without a section here.
 
 ## [Unreleased]
 
+### Added
+
+- **`core::net_datagram`**, a target with the datagram sockets that need no event loop, the addresses and the resolver.
+  It links `core::base`, `core::net_types` and `core::platform_winsock` alone, and all of it builds with
+  `-fno-exceptions -fno-rtti`, so a program compiled that way can use UDP through core-cpp. `core::net` links it, so
+  a consumer of `core::net` changes nothing; one that lists core-cpp's libraries by file name adds
+  `core-cpp-net_datagram` and `core-cpp-platform_winsock`.
+- **`core::net::IEndpointDatagramSocket`** and **`openEndpointUdpSocket()`**: a UDP socket that sends to a
+  `ResolvedEndpoint` and receives into the caller's buffer. Neither call looks a name up or allocates, `send` never
+  waits, a `receive` with timeout zero does not wait either, and every failure is a `NetError`.
+- **`core::platform_winsock`**, a target with `ensureWinsockInitialized()` alone; `core::platform` links it.
+
 ### Fixed
 
 - **`core::fs` builds against musl.** Reading a directory on Linux took `dirent64` and `getdents64()` from glibc, which

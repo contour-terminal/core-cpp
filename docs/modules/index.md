@@ -12,9 +12,9 @@ namespace is its directory (`src/core/net/` is `core::net`; headers directly in 
 | [cli](cli.md) | `core::cli` | `core::cli` | static | base, log | available |
 | [codec](codec.md) | `core::codec` | `core::codec` | static | base | available |
 | [text](text.md) | `core::text` | `core::text` | static | base, libunicode | IDNA domain names, native only, with `CORE_CPP_WITH_TEXT` |
-| [platform](platform.md) | `core::platform` | `core::platform` | static | base, log | available |
+| [platform](platform.md) | `core::platform` | `core::platform_winsock`, `core::platform` | static | base, log | available |
 | [async](async.md) | `core::async` | `core::async` | static (shared with `CORE_CPP_BUILD_SHARED`); nearly all headers | Threads | `StopToken`, `Task`, `whenAll`, `whenAny`, `DetachedTask`, `syncRun`, `ParkedWork`, `IExecutor`, `ResumeOn`, `ThreadPoolExecutor` and `AsyncQueue` |
-| [net](net.md) | `core::net` | `core::net_types`, `core::net`, `core::net_tls` | header-only, static, static | async, platform; OpenSSL for `net_tls` | contour's event loop, sockets, TLS and HTTP server available; the merge with fastcached's: Tasks B2 to B11 |
+| [net](net.md) | `core::net` | `core::net_types`, `core::net_datagram`, `core::net`, `core::net_tls` | header-only, static, static, static | `net_datagram`: base, `platform_winsock`; `net`: also async, platform; OpenSSL for `net_tls` | contour's event loop, sockets, TLS and HTTP server available; the merge with fastcached's: Tasks B2 to B11 |
 | [fs](fs.md) | `core::fs` | `core::fs` | static | base, log, async, platform; ntdll and advapi32 on Windows | descriptor-relative file system, native only, with `CORE_CPP_WITH_FS` |
 | [http](http.md) | `core::http` | `core::http` | static | base, async, net | HTTP/1.1 messages, framing, client and server, native only, with `CORE_CPP_WITH_HTTP` |
 | [tui](tui.md) | `core::tui` | `core::tui_output`, `core::tui` | static | `tui_output`: base; `tui`: also platform, async, net, libunicode, stb (optional) | endo's terminal UI available, native only; its runtime is composed on `core::net::EventLoop` (Task B12) |

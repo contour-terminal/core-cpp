@@ -14,8 +14,8 @@
 /// own their bind sequence, so `BindAndListen`, `BoundPortOf` and `ReusePort` are deliberately
 /// not here.
 
+#include <core/net/NetDatagramExport.hpp>
 #include <core/net/NetError.hpp>
-#include <core/net/NetExport.hpp>
 
 #include <array>
 #include <cstddef>
@@ -99,7 +99,7 @@ class IAddressResolver
 };
 
 /// The `getaddrinfo`-backed resolver: the one place in this library that issues the lookup.
-class CORE_NET_API SystemAddressResolver final: public IAddressResolver
+class CORE_NET_DATAGRAM_API SystemAddressResolver final: public IAddressResolver
 {
   public:
     /// @copydoc IAddressResolver::resolve
@@ -124,20 +124,20 @@ struct ResolverErrorRow
 };
 
 /// Every code this platform's `getaddrinfo` can return, classified: one table per OS, in
-/// `posix/SocketsPosix.cpp` and `windows/SocketsWin32.cpp`.
+/// `posix/ResolverErrors.cpp` and `windows/ResolverErrors.cpp`.
 ///
 /// A code no row names is @c NetErrorCode::AddressError (@c detail::classifyResolverError). Each
 /// platform's test asserts the table complete -- POSIX by asking `gai_strerror` which codes its libc
 /// knows -- so a new code is a failing case until its row is a decision.
 /// @return The table; each code appears once.
-[[nodiscard]] CORE_NET_API std::span<ResolverErrorRow const> resolverErrorTable() noexcept;
+[[nodiscard]] CORE_NET_DATAGRAM_API std::span<ResolverErrorRow const> resolverErrorTable() noexcept;
 
 /// @return The process-wide @c SystemAddressResolver, for a caller with no resolver of its own.
 ///
 /// An ambient resource with a name, in the shape this tree already uses for
 /// @c platform::defaultSteadyClock: a default argument a caller can replace, rather than a
 /// hard-coded call nobody can reach past.
-[[nodiscard]] CORE_NET_API IAddressResolver& defaultAddressResolver() noexcept;
+[[nodiscard]] CORE_NET_DATAGRAM_API IAddressResolver& defaultAddressResolver() noexcept;
 
 /// Formats the address held in @p endpoint as a printable host string — an IPv4 dotted-quad
 /// ("203.0.113.7") or an IPv6 textual address ("::1").
@@ -146,7 +146,7 @@ struct ResolverErrorRow
 /// address, and that is how the accept path already formats it.
 /// @param endpoint The endpoint whose stored sockaddr is rendered.
 /// @return The printable host, or "" for an empty or unknown-family endpoint.
-[[nodiscard]] CORE_NET_API std::string formatPeerAddress(ResolvedEndpoint const& endpoint);
+[[nodiscard]] CORE_NET_DATAGRAM_API std::string formatPeerAddress(ResolvedEndpoint const& endpoint);
 
 namespace detail
 {
@@ -164,7 +164,7 @@ namespace detail
     /// it would be handed to `::connect` as an address and could not resolve at all.
     /// @param host Host text, unbracketed.
     /// @return True when @p host parses as an IPv4 or IPv6 literal.
-    [[nodiscard]] CORE_NET_API bool isNumericHost(std::string_view host) noexcept;
+    [[nodiscard]] CORE_NET_DATAGRAM_API bool isNumericHost(std::string_view host) noexcept;
 
     /// Parses a literal address into the endpoint a lookup of it would produce, with no lookup.
     ///
@@ -178,8 +178,8 @@ namespace detail
     /// @param port The port to carry, in host byte order.
     /// @return A `sockaddr_in` or `sockaddr_in6` endpoint whose protocol is TCP, or nothing when
     ///         @p host is not a literal.
-    [[nodiscard]] CORE_NET_API std::optional<ResolvedEndpoint> endpointOfLiteral(std::string_view host,
-                                                                                 std::uint16_t port) noexcept;
+    [[nodiscard]] CORE_NET_DATAGRAM_API std::optional<ResolvedEndpoint> endpointOfLiteral(
+        std::string_view host, std::uint16_t port) noexcept;
 
     /// The longest host text an asynchronous resolver looks up: a DNS name's 253 bytes.
     constexpr auto MaxLookupHostLength = std::size_t { 253 };
@@ -192,12 +192,12 @@ namespace detail
     /// of the three takes a slot, a thread, or a lookup; @c bind keeps its passive wildcard.
     /// @param host Host text, unbracketed.
     /// @return Nothing, or @c NetErrorCode::AddressError naming which rule @p host broke.
-    [[nodiscard]] CORE_NET_API std::expected<void, NetError> checkLookupHost(std::string_view host);
+    [[nodiscard]] CORE_NET_DATAGRAM_API std::expected<void, NetError> checkLookupHost(std::string_view host);
 
     /// @param gaiCode A failure code `getaddrinfo` returned.
     /// @return Its row's category in @c resolverErrorTable, or @c NetErrorCode::AddressError -- the
     ///         documented catch-all, a permanent resolver failure -- for a code no row names.
-    [[nodiscard]] CORE_NET_API NetErrorCode classifyResolverError(int gaiCode) noexcept;
+    [[nodiscard]] CORE_NET_DATAGRAM_API NetErrorCode classifyResolverError(int gaiCode) noexcept;
 
     /// The OS error number behind a `getaddrinfo` failure, for @c NetError::systemCode.
     ///
@@ -206,7 +206,7 @@ namespace detail
     /// itself the `WSAGetLastError` value.
     /// @param gaiCode A failure code `getaddrinfo` returned.
     /// @return The OS error number, or 0.
-    [[nodiscard]] CORE_NET_API int resolverSystemCode(int gaiCode) noexcept;
+    [[nodiscard]] CORE_NET_DATAGRAM_API int resolverSystemCode(int gaiCode) noexcept;
 
     /// Copies a raw sockaddr into a platform-free @c ResolvedEndpoint, reading the family from
     /// the sockaddr itself.
@@ -214,8 +214,8 @@ namespace detail
     /// @param length Valid byte count (a `socklen_t` value).
     /// @return The captured endpoint; an all-zero endpoint when @p length is 0 or exceeds
     ///         @c ResolvedEndpoint::StorageSize.
-    [[nodiscard]] CORE_NET_API ResolvedEndpoint endpointFromSockaddr(void const* sockaddr,
-                                                                     std::uint32_t length) noexcept;
+    [[nodiscard]] CORE_NET_DATAGRAM_API ResolvedEndpoint endpointFromSockaddr(void const* sockaddr,
+                                                                              std::uint32_t length) noexcept;
 
     /// Reads the port out of a raw sockaddr.
     ///
@@ -225,8 +225,8 @@ namespace detail
     /// @param sockaddr Pointer to a `sockaddr` / `sockaddr_in` / `sockaddr_in6`.
     /// @param length Valid byte count (a `socklen_t` value).
     /// @return The port in host byte order, or 0 for a family that has none.
-    [[nodiscard]] CORE_NET_API std::uint16_t portOfSockaddr(void const* sockaddr,
-                                                            std::uint32_t length) noexcept;
+    [[nodiscard]] CORE_NET_DATAGRAM_API std::uint16_t portOfSockaddr(void const* sockaddr,
+                                                                     std::uint32_t length) noexcept;
 
 } // namespace detail
 

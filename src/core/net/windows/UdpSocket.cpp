@@ -1,18 +1,35 @@
 // SPDX-License-Identifier: Apache-2.0
+
+// winsock2.h MUST precede windows.h / ws2tcpip.h (which project headers pull in), so this block
+// leads every Win32 net translation unit.
+// clang-format off
+#include <winsock2.h>
+#include <windows.h>
+#include <ws2tcpip.h>
+#include <mswsock.h>
+// clang-format on
+
 #include <core/net/UdpSocket.hpp>
 
 #include <core/net/detail/DatagramAddressing.hpp>
 #include <core/net/detail/DatagramReceiveBuffer.hpp>
+#include <core/net/detail/EndpointDatagram.hpp>
 #include <core/net/detail/SocketErrors.hpp>
 #include <core/net/windows/InvalidSocket.hpp>
 #include <core/platform/WinsockInit.hpp>
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
+#include <climits>
 #include <cstddef>
+#include <cstdint>
+#include <expected>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
+#include <string_view>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -166,6 +183,93 @@ namespace
         std::atomic<bool> _closed { false };
     };
 
+    /// A non-blocking UDP socket over Winsock.
+    class WindowsEndpointSocket final: public IEndpointDatagramSocket
+    {
+      public:
+        /// Takes ownership of an already-bound, non-blocking socket.
+        /// @param socket The native handle.
+        /// @param local What it bound.
+        WindowsEndpointSocket(SOCKET socket, ResolvedEndpoint const& local):
+            _socket { socket }, _local { local }
+        {
+        }
+
+        ~WindowsEndpointSocket() override { ::closesocket(_socket); }
+
+        WindowsEndpointSocket(WindowsEndpointSocket const&) = delete;
+        WindowsEndpointSocket(WindowsEndpointSocket&&) = delete;
+        WindowsEndpointSocket& operator=(WindowsEndpointSocket const&) = delete;
+        WindowsEndpointSocket& operator=(WindowsEndpointSocket&&) = delete;
+
+        std::expected<void, NetError> send(std::span<std::byte const> payload,
+                                           ResolvedEndpoint const& to) override
+        {
+            if (auto refused = detail::checkEndpointSend(_closed.load(std::memory_order_acquire), _local, to);
+                !refused.has_value())
+                return refused;
+            auto const sent = ::sendto(_socket,
+                                       reinterpret_cast<char const*>(payload.data()),
+                                       static_cast<int>(std::min<std::size_t>(payload.size(), INT_MAX)),
+                                       0,
+                                       reinterpret_cast<sockaddr const*>(to.storage.data()),
+                                       static_cast<int>(to.length));
+            if (sent == SOCKET_ERROR)
+                return std::unexpected(lastError("sendto"));
+            return detail::checkWholeSend(static_cast<std::size_t>(sent), payload.size());
+        }
+
+        std::expected<DatagramArrival, NetError> receive(std::span<std::byte> buffer,
+                                                         std::chrono::milliseconds timeout) override
+        {
+            return detail::receiveWithin(
+                _closed,
+                timeout,
+                [&] { return receiveNow(buffer); },
+                [&](int milliseconds) { return waitReadable(milliseconds); });
+        }
+
+        [[nodiscard]] ResolvedEndpoint localEndpoint() const override { return _local; }
+
+        void close() noexcept override { _closed.store(true, std::memory_order_release); }
+
+      private:
+        /// @param buffer Where the payload goes.
+        /// @return The datagram that is there, or why there is none. Winsock says itself that one was
+        ///         longer than the buffer, with `WSAEMSGSIZE`, which is `MessageTooLarge`.
+        [[nodiscard]] std::expected<DatagramArrival, NetError> receiveNow(std::span<std::byte> buffer) const
+        {
+            auto from = sockaddr_storage {};
+            auto fromLength = static_cast<int>(sizeof(from));
+            auto const received = ::recvfrom(_socket,
+                                             reinterpret_cast<char*>(buffer.data()),
+                                             static_cast<int>(std::min<std::size_t>(buffer.size(), INT_MAX)),
+                                             0,
+                                             reinterpret_cast<sockaddr*>(&from),
+                                             &fromLength);
+            if (received == SOCKET_ERROR)
+                return std::unexpected(lastError({}));
+            return DatagramArrival { .size = static_cast<std::size_t>(received),
+                                     .from = detail::endpointFromSockaddr(
+                                         &from, static_cast<std::uint32_t>(fromLength)) };
+        }
+
+        /// @param milliseconds How long to wait at most.
+        /// @return Whether something is there to be received, or why the wait failed.
+        [[nodiscard]] std::expected<bool, NetError> waitReadable(int milliseconds) const
+        {
+            auto entry = WSAPOLLFD { .fd = _socket, .events = POLLRDNORM, .revents = 0 };
+            auto const ready = ::WSAPoll(&entry, 1, milliseconds);
+            if (ready == SOCKET_ERROR)
+                return std::unexpected(lastError("WSAPoll"));
+            return ready > 0;
+        }
+
+        SOCKET _socket;
+        ResolvedEndpoint _local;
+        std::atomic<bool> _closed { false };
+    };
+
     /// Applies the sharing policy to @p socket before it binds.
     ///
     /// **Exclusive is the default on POSIX and has to be asked for here**, which is the same
@@ -198,7 +302,104 @@ namespace
                             sizeof(exclusive))
                == 0;
     }
+
+    /// Opens a UDP socket and binds it.
+    /// @param address The address to bind.
+    /// @param length Its length.
+    /// @param broadcast Whether the socket may send to a broadcast address.
+    /// @param sharing Whether other sockets may hold the same address.
+    /// @param reach Which IP versions an IPv6 socket hears.
+    /// @return The socket, which the caller owns, or why it could not be bound.
+    [[nodiscard]] std::expected<SOCKET, NetError> bindSocket(sockaddr const* address,
+                                                             int length,
+                                                             BroadcastMode broadcast,
+                                                             PortSharing sharing,
+                                                             detail::Ipv6Reach reach)
+    {
+        auto const socket = ::socket(address->sa_family, SOCK_DGRAM, IPPROTO_UDP);
+        if (socket == detail::InvalidSocket)
+            return std::unexpected(lastError("socket"));
+
+        // Reads the error before the socket is closed, which may change it.
+        auto const abandon = [socket](char const* context) {
+            auto failure = lastError(context);
+            ::closesocket(socket);
+            return std::unexpected(std::move(failure));
+        };
+
+        if (!applySharing(socket, sharing))
+            return abandon("setsockopt SO_EXCLUSIVEADDRUSE");
+
+        int const enable = 1;
+        auto const* const enableBytes = reinterpret_cast<char const*>(&enable);
+        if (broadcast == BroadcastMode::On)
+            std::ignore = ::setsockopt(socket, SOL_SOCKET, SO_BROADCAST, enableBytes, sizeof(enable));
+
+        auto const isIpv6Only = address->sa_family == AF_INET6 && reach == detail::Ipv6Reach::Ipv6Only;
+        if (isIpv6Only && ::setsockopt(socket, IPPROTO_IPV6, IPV6_V6ONLY, enableBytes, sizeof(enable)) != 0)
+            return abandon("setsockopt IPV6_V6ONLY");
+
+        if (::bind(socket, address, length) != 0)
+            return abandon("bind");
+        return socket;
+    }
+
+    /// Makes @p socket non-blocking and deaf to the ICMP port-unreachable of an earlier send, which
+    /// Winsock would otherwise report as a failure of the next receive.
+    /// @param socket The socket.
+    /// @return Nothing, or which of the two failed.
+    [[nodiscard]] std::expected<void, NetError> configureEndpointSocket(SOCKET socket)
+    {
+        auto nonBlocking = u_long { 1 };
+        if (::ioctlsocket(socket, static_cast<long>(FIONBIO), &nonBlocking) != 0)
+            return std::unexpected(lastError("ioctlsocket(FIONBIO)"));
+
+        auto reportReset = BOOL { FALSE };
+        auto returned = DWORD { 0 };
+        if (::WSAIoctl(socket,
+                       SIO_UDP_CONNRESET,
+                       &reportReset,
+                       sizeof(reportReset),
+                       nullptr,
+                       0,
+                       &returned,
+                       nullptr,
+                       nullptr)
+            == SOCKET_ERROR)
+            return std::unexpected(lastError("WSAIoctl(SIO_UDP_CONNRESET)"));
+        return {};
+    }
 } // namespace
+
+std::expected<std::unique_ptr<IEndpointDatagramSocket>, NetError> openEndpointUdpSocket(
+    ResolvedEndpoint const& local, BroadcastMode broadcast, PortSharing sharing)
+{
+    platform::ensureWinsockInitialized();
+
+    if (auto refused = detail::checkIpEndpoint(local); !refused.has_value())
+        return std::unexpected(std::move(refused.error()));
+
+    auto const bound = bindSocket(reinterpret_cast<sockaddr const*>(local.storage.data()),
+                                  static_cast<int>(local.length),
+                                  broadcast,
+                                  sharing,
+                                  detail::Ipv6Reach::Ipv6Only);
+    if (!bound.has_value())
+        return std::unexpected(bound.error());
+
+    // From here the socket object owns the handle, and closes it on every way out.
+    auto actual = sockaddr_storage {};
+    auto actualLength = static_cast<int>(sizeof(actual));
+    auto const named = ::getsockname(*bound, reinterpret_cast<sockaddr*>(&actual), &actualLength);
+    auto const namedError = detail::lastSocketError();
+    auto socket = std::make_unique<WindowsEndpointSocket>(
+        *bound, detail::endpointFromSockaddr(&actual, static_cast<std::uint32_t>(actualLength)));
+    if (named != 0)
+        return std::unexpected(detail::socketError(namedError, "getsockname"));
+    if (auto configured = configureEndpointSocket(*bound); !configured.has_value())
+        return std::unexpected(std::move(configured.error()));
+    return socket;
+}
 
 std::expected<std::unique_ptr<IDatagramSocket>, NetError> openUdpSocket(std::string_view bindAddress,
                                                                         std::uint16_t port,
@@ -237,33 +438,17 @@ std::expected<std::unique_ptr<IDatagramSocket>, NetError> detail::openUdpSocketW
     while (next != nullptr)
     {
         auto const* const candidate = std::exchange(next, next->ai_next);
-        auto const socket = ::socket(candidate->ai_family, candidate->ai_socktype, candidate->ai_protocol);
-        if (socket == detail::InvalidSocket)
+        auto const opened = bindSocket(candidate->ai_addr,
+                                       static_cast<int>(candidate->ai_addrlen),
+                                       broadcast,
+                                       sharing,
+                                       detail::Ipv6Reach::PlatformDefault);
+        if (!opened.has_value())
         {
-            failure = lastError("socket");
+            failure = opened.error();
             continue;
         }
-
-        if (!applySharing(socket, sharing))
-        {
-            failure = lastError("setsockopt SO_EXCLUSIVEADDRUSE");
-            ::closesocket(socket);
-            continue;
-        }
-
-        if (broadcast == BroadcastMode::On)
-        {
-            int const enable = 1;
-            std::ignore = ::setsockopt(
-                socket, SOL_SOCKET, SO_BROADCAST, reinterpret_cast<char const*>(&enable), sizeof(enable));
-        }
-
-        if (::bind(socket, candidate->ai_addr, static_cast<int>(candidate->ai_addrlen)) != 0)
-        {
-            failure = lastError("bind");
-            ::closesocket(socket);
-            continue;
-        }
+        auto const socket = *opened;
 
         // Read back what was actually bound rather than echoing what was asked for — see
         // `IDatagramSocket::boundAddress`. Through the same decoder the receive path uses, so there

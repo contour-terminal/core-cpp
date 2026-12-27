@@ -1,12 +1,13 @@
 # net
 
 The event loop and its backends, sockets, timers, TLS and an HTTP server. Namespace `core::net`,
-directory `src/core/net/`. Three targets:
+directory `src/core/net/`. Four targets:
 
 | Target | Kind | What it has | Builds |
 |---|---|---|---|
 | `core::net_types` | header-only | `NetError`, `NetErrorCode`, `IoResult` | everywhere, Emscripten included |
-| `core::net` | static | everything else below | Linux, macOS, the BSDs, Windows; under single-threaded WebAssembly, the `IoBackend` contract, the host-driven backend, the event loop and its timers |
+| `core::net_datagram` | static | the datagram sockets that need no event loop, and the addresses: `IEndpointDatagramSocket`, `IDatagramSocket`, `UdpSocket.hpp`, `SharedPortDatagram.hpp`, `SocketAddress.hpp`, `IpSocketAddress.hpp`, `testing/InMemoryDatagram.hpp`. Links `core::base` and `core::platform_winsock` alone, and builds [without exceptions](#datagrams-without-exceptions) | natively; under WebAssembly the addresses alone |
+| `core::net` | static | everything else below; links `core::net_datagram` | Linux, macOS, the BSDs, Windows; under single-threaded WebAssembly, the `IoBackend` contract, the host-driven backend, the event loop and its timers |
 | `core::net_tls` | static | the TLS socket and its session, the trust stores and the platform chain verifiers, OpenSSH public keys and SSHSIG verification, the ssh-agent client. Links OpenSSL, and Security.framework and CoreFoundation on macOS or `crypt32` on Windows, all PRIVATE | with `CORE_CPP_WITH_TLS`, natively |
 
 !!! note "Status"
@@ -62,6 +63,7 @@ directory `src/core/net/`. Three targets:
 | `<core/net/AcceptLoopHealth.hpp>` | `AcceptLoopHealth`: the accept loops of a process that gave up while they were meant to be serving, for a liveness probe |
 | `<core/net/LingeringClose.hpp>` | `closeLingering()`: half-close, drain the peer within `LingerBounds` (time, bytes, reads), then close, so a reply written over a request left unread is not destroyed by the reset a bare close sends |
 | `<core/net/IDatagramSocket.hpp>`, `<core/net/UdpSocket.hpp>` | `IDatagramSocket` (`send`, a bounded `receive`, `close`, `boundAddress`), `DatagramAddress`, `ReceivedDatagram`, `DatagramWait`; `openUdpSocket()` with `BroadcastMode` and `PortSharing`, answering WHY a bind failed. Blocking, on a thread of its own: a datagram socket is not an `ISocket` |
+| `<core/net/IEndpointDatagramSocket.hpp>` | `IEndpointDatagramSocket` (`send` to a `ResolvedEndpoint`, `receive` into the caller's buffer with a timeout that may be zero, `localEndpoint`, `close`), `DatagramArrival`; `openEndpointUdpSocket()` in `UdpSocket.hpp`. For a program with a loop of its own that sends and receives many datagrams a second: neither call looks a name up or allocates, `send` never waits, and every failure is a `NetError` |
 | `<core/net/IAsyncDatagramSocket.hpp>` | `IAsyncDatagramSocket` (`bind`, `connect` with a remote or `std::nullopt`, coroutine `receive(maxBytes)` and `send(payload, to)`, `localEndpoint`, `remoteEndpoint`, `option`/`setOption` for the buffer sizes and the hop limit, `close`), `AsyncDatagram`; `openAsyncDatagramSocket(loop, family)`. A UDP socket on an `EventLoop`: readiness on POSIX, the completion port on Windows. A datagram longer than `maxBytes` is `MessageTooLarge` and dropped, never cut short; a state that forbids a call answers `BadHandle` with systemCode 0 |
 | `<core/net/ITcpSocket.hpp>`, `<core/net/SocketOption.hpp>` | `ITcpSocket` (`bind`, then `connect` or `listen`; `localEndpoint`, `option`/`setOption`) and `openTcpSocket(loop, family)`; `SocketOption`, `OptionScale`, `SocketOptionRow` and `socketOptionTable()`, the per-platform option rows every socket reads and writes through |
 | `<core/net/StandardStreams.hpp>` | `IInputStream` (coroutine `read(maxBytes)` answering a `StreamRead` with `InputEnd`), `IOutputStream` (coroutine `write(bytes)`), `StandardStreamHandles`, `processStandardHandles()`, `StreamKind` and `classifyStreamHandle()`, and `openStandardStreams(loop, blocking, handles, maxReadChunk)`. A POSIX pipe, socket or terminal input waits on the loop and reads only once a zero-timeout `poll` confirms it; a regular file, `/dev/null`, every Windows handle, and an input whose registration the backend refuses read on the blocking executor, where a stop ends the wait and the bytes the worker read are the next read's. Output always goes through the executor, in order. No descriptor's `O_NONBLOCK` is touched: it is shared with the parent. One read and one write in flight; a second answers `BadHandle` with systemCode 0 |
@@ -326,11 +328,42 @@ These are contour's, carried as they are:
   under a millisecond rounds UP to one rather than truncating to zero, which would turn the wait
   into a poll and spin the loop.
 
+## Datagrams without exceptions
+
+`core::net_datagram` is for a program that is compiled with `-fno-exceptions`, as the modules of some
+engines are. Nothing in its link closure throws, catches or asks for RTTI: `core::net_types`,
+`core::base` and `core::platform_winsock` (Winsock's start-up; empty elsewhere).
+
+```cpp
+auto const local = core::net::IpSocketAddress { .address = core::net::Ipv4Address {}, .port = 7777 };
+auto const socket = core::net::openEndpointUdpSocket(toEndpoint(local)); // std::expected, as everything here
+auto buffer = std::array<std::byte, 1500> {};
+// Once per frame: everything that has arrived, and then on with the frame.
+while (auto const arrival = (*socket)->receive(buffer, 0ms))
+    handle(std::span { buffer }.first(arrival->size), arrival->from); // answer with (*socket)->send(bytes, from)
+```
+
+- **What a receive answers.** `WouldBlock` when nothing was there and the timeout was zero, `Timeout` when
+  nothing came in time, `Cancelled` when `close()` was called meanwhile, `BadHandle` after it, and
+  `MessageTooLarge` for a datagram longer than the buffer, which is dropped whole.
+- **Resolve a name once.** `IAddressResolver::resolveClassified()` gives the endpoints; it blocks, so not on
+  a thread that has a frame to finish. The endpoints say TCP as their protocol, which the socket ignores.
+- **`IDatagramSocket` is in the same library.** It takes a host as text, looks it up on every send, and
+  waits at least a millisecond in `receive`: made for a few datagrams a minute.
+- **The coroutine side is not in it.** `core::async::Task` rethrows what its body threw and
+  `EventLoop` unwinds a stopped flow with `OperationCancelled`, so `core::net` needs exceptions.
+
+`tests/consumer-net-datagram` is that consumer. It builds the closure with `-fno-exceptions -fno-rtti
+-Werror`, holds it to the four targets above, and CI's `consumer-smoke (net-datagram)` runs it with clang
+and GCC.
+
 ## Tests
 
 | Test | Binary | Labels | What |
 |---|---|---|---|
 | `core-cpp.net_types` | `core-cpp-net_types-test` | `core-cpp`, `net` | `NetError_test.cpp`; runs under Emscripten too |
+| `core-cpp.net_datagram` | `core-cpp-net_datagram-test` | `core-cpp`, `net`, `loopback` | the datagram sockets, the addresses and the error tables, linked without `core::net` |
+| `core-cpp.net_datagram_alloc` | `core-cpp-net_datagram_alloc-test` | `core-cpp`, `net`, `loopback` | a send and a receive through endpoints allocate nothing; not under a sanitizer |
 | `core-cpp.net_backend` | `core-cpp-net_backend-test` | `core-cpp`, `net` | the backend contract that needs no kernel (`selectReadinessCallback`, the ready batch, the timeout conversion) and the host-driven backend over `ManualHostScheduler`; runs under Emscripten too |
 | `core-cpp.net` | `core-cpp-net-test` | `core-cpp`, `net`, `loopback` | the event loop, the backends' parity, sockets, AF_UNIX and descriptor passing (POSIX), the buffered reader, the write queue, the HTTP server |
 | `core-cpp.net_tls` | `core-cpp-net_tls-test` | `core-cpp`, `net`, `loopback` | `Tls_test.cpp`, `TlsContext_test.cpp` and `TlsSocket_test.cpp`, with `CORE_CPP_WITH_TLS`; the last two hold the TLS socket against `testing::StrictTlsPeer`, OpenSSL driven by hand, which reads a FIN with no `close_notify` as the truncation it is |

@@ -816,6 +816,16 @@ jobs:
           cmake --build "$tree" --target core-cpp-static-crt-smoke
           ctest --test-dir "$tree" -R '^core-cpp\.static-crt-smoke$' --output-on-failure
 
+      # The consumer without exceptions, with the compiler whose switch for it is another one.
+      - name: A consumer without exceptions sends and receives datagrams
+        if: matrix.preset == 'cl-release'
+        run: |
+          tree="$RUNNER_TEMP/consumer-net-datagram"
+          cmake -S tests/consumer-net-datagram -B "$tree" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_CXX_COMPILER=cl -DCORE_CPP_SOURCE_DIR="$GITHUB_WORKSPACE"
+          cmake --build "$tree"
+          ctest --test-dir "$tree" --output-on-failure --no-tests=error
+
       # The one tree-level check that also runs off the style job, on one leg (Ruling R96).
       # core-cpp.vendor-selftest carries the label because its input is the tree -- but what it
       # asserts is that the vendoring tool reads git blobs with core.autocrlf=false, refuses a CR
@@ -1459,6 +1469,10 @@ jobs:
   #             net, and renders a component into a string through Screen. It is built a second
   #             time with -fno-exceptions -fno-rtti, everything in it included -- core::base,
   #             core::tui_output, core::tui_core and libunicode -- as a WebAssembly guest builds them.
+  #   net-datagram  a program built without exceptions and RTTI sends and receives datagrams through
+  #             core::net_datagram. The project sets the flags for core-cpp too, so a throw or a try block
+  #             in the link closure fails the build, and holds that closure to four targets. With clang,
+  #             with GCC, and with exceptions as an ordinary consumer.
   consumer-smoke:
     name: consumer-smoke (${{ matrix.leg }})
     runs-on: ubuntu-24.04
@@ -1466,7 +1480,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        leg: [cpm, vendored, wasm, tui-output, tui-core]
+        leg: [cpm, vendored, wasm, tui-output, tui-core, net-datagram]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -1487,7 +1501,7 @@ jobs:
 
       # --- cpm ---------------------------------------------------------------------------------
       - name: Install clang ${{ env.LLVM_VERSION }}
-        if: matrix.leg == 'cpm' || matrix.leg == 'tui-output' || matrix.leg == 'tui-core'
+        if: matrix.leg == 'cpm' || matrix.leg == 'tui-output' || matrix.leg == 'tui-core' || matrix.leg == 'net-datagram'
         run: |
           scripts/ci-retry.sh wget -q https://apt.llvm.org/llvm.sh
           scripts/ci-retry.sh sudo bash llvm.sh "$LLVM_VERSION"
@@ -1556,6 +1570,21 @@ jobs:
             --target core-cpp-tui_core-test core-cpp-tui_output-test core-cpp-tui_core
           ctest --test-dir "$RUNNER_TEMP/tui-core-only" --output-on-failure --no-tests=error \
             -R '^core-cpp\.(tui_core|tui_output|tui-core-symbols)$'
+
+      # --- net-datagram ------------------------------------------------------------------------
+      - name: A consumer without exceptions sends and receives datagrams
+        if: matrix.leg == 'net-datagram'
+        run: |
+          smoke() {
+            cmake -S tests/consumer-net-datagram -B "$RUNNER_TEMP/$1" -G Ninja \
+              -DCMAKE_BUILD_TYPE=Debug -DCORE_CPP_SOURCE_DIR="$GITHUB_WORKSPACE" "${@:2}"
+            cmake --build "$RUNNER_TEMP/$1"
+            ctest --test-dir "$RUNNER_TEMP/$1" --output-on-failure --no-tests=error
+          }
+          smoke noexcept-clang -DCMAKE_CXX_COMPILER="clang++-$LLVM_VERSION"
+          smoke noexcept-gcc -DCMAKE_CXX_COMPILER=g++-14
+          smoke with-exceptions -DCMAKE_CXX_COMPILER="clang++-$LLVM_VERSION" \
+            -DCORE_CPP_CONSUMER_WITH_EXCEPTIONS=ON
 
       # --- vendored ----------------------------------------------------------------------------
       - name: Export a verbatim copy of this commit

@@ -28,7 +28,9 @@ are `schedule`/`cancelPending`, `ISocket::Read` is `read`, and so on).
 ## Layering
 
 - **`core::async` depends on the standard library only.** `core::net` depends on `async` and
-  `platform`; `core::net_types` (`NetError`, `IoResult`) links nothing. The module table
+  `platform`; `core::net_types` (`NetError`, `IoResult`) links nothing. `core::net_datagram` links neither
+  and builds with `-fno-exceptions -fno-rtti` (`tests/consumer-net-datagram`): no `throw`, no `try` and no
+  coroutine in it or in what it includes. The module table
   enforces the link edges; an include across modules must be a table edge too.
 - **The layer that owns a concept owns its file.** When an include points the wrong way, the
   file moves to the layer that owns it; the table is not widened. An include graph drifts in

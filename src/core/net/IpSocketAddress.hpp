@@ -12,8 +12,8 @@
 /// the only code that knows the layouts (`IpSocketAddress.cpp`, pure over `sockaddr_in` and
 /// `sockaddr_in6`). Like @c ResolvedEndpoint, this header names no platform type.
 
+#include <core/net/NetDatagramExport.hpp>
 #include <core/net/NetError.hpp>
-#include <core/net/NetExport.hpp>
 #include <core/net/SocketAddress.hpp>
 
 #include <array>
@@ -78,7 +78,7 @@ struct IpSocketAddress
 /// both.
 /// @param address The address to convert.
 /// @return The endpoint; its family is the platform's `AF_INET` or `AF_INET6`.
-[[nodiscard]] CORE_NET_API ResolvedEndpoint toEndpoint(IpSocketAddress const& address) noexcept;
+[[nodiscard]] CORE_NET_DATAGRAM_API ResolvedEndpoint toEndpoint(IpSocketAddress const& address) noexcept;
 
 /// Reads an IPv4 or IPv6 endpoint -- what a resolver, `getsockname` or `getpeername` produced -- as
 /// typed values.
@@ -86,7 +86,7 @@ struct IpSocketAddress
 /// @return The address; @c NetErrorCode::Unsupported for an endpoint of any other family (an
 ///         AF_UNIX one, an empty one), and @c NetErrorCode::AddressError for one shorter than its
 ///         family's sockaddr, whose missing bytes would otherwise be read as an address.
-[[nodiscard]] CORE_NET_API std::expected<IpSocketAddress, NetError> toIpSocketAddress(
+[[nodiscard]] CORE_NET_DATAGRAM_API std::expected<IpSocketAddress, NetError> toIpSocketAddress(
     ResolvedEndpoint const& endpoint);
 
 } // namespace core::net

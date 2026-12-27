@@ -2,10 +2,11 @@
 
 # core::net: contour's event loop, sockets, TLS and HTTP server (contour 6777ff05), as contour has
 # them but for the namespaces and core::platform in place of contour's net/platform/. Phase B
-# replaces the EventSource API with IoBackend and merges fastcached's sockets into it. Three targets,
+# replaces the EventSource API with IoBackend and merges fastcached's sockets into it. Four targets,
 # each held to its row in cmake/CoreCppModules.cmake:
 #
 #   core::net_types  NetError and IoResult: header-only, and built everywhere, Emscripten included;
+#   core::net_datagram  the blocking datagram sockets and the addresses, with no event loop;
 #   core::net        everything else. Its row says PLATFORMS wasm-subset: under single-threaded
 #                    Emscripten only the files in the SOURCES_EMSCRIPTEN lists below build, which is
 #                    why the subset's sources appear in both lists. The loop, the sockets and the
@@ -24,6 +25,48 @@ if(WIN32)
     list(APPEND _coreCppNetPrivateLibs ws2_32)
 endif()
 
+# core::net_datagram: the blocking datagram sockets and the addresses they take, for a program that
+# has no event loop. It links neither core::async nor core::platform, and no file of it throws,
+# catches or asks for RTTI, so it builds with -fno-exceptions -fno-rtti
+# (tests/consumer-net-datagram). core::net links it and uses its addresses and its error tables.
+#
+# Under single-threaded Emscripten only the addresses build, because core::net's public headers name
+# them there; there is no socket to open.
+set(_coreCppNetAddressSources IpSocketAddress.cpp SocketAddress.cpp detail/PeerAddress.hpp)
+core_cpp_add_module(net_datagram KIND STATIC
+    HEADERS
+        IDatagramSocket.hpp
+        IEndpointDatagramSocket.hpp
+        IpSocketAddress.hpp
+        SharedPortDatagram.hpp
+        SocketAddress.hpp
+        UdpSocket.hpp
+        testing/DatagramPayload.hpp
+        testing/InMemoryDatagram.hpp
+    SOURCES
+        ${_coreCppNetAddressSources}
+        SharedPortDatagram.cpp
+        detail/DatagramAddressing.hpp
+        detail/DatagramReceiveBuffer.hpp
+        detail/EndpointDatagram.hpp
+        detail/SocketErrors.hpp
+        testing/InMemoryDatagram.cpp
+    SOURCES_POSIX
+        posix/FdUtils.hpp
+        posix/ResolverErrors.cpp
+        posix/SocketErrors.cpp
+        posix/UdpSocket.cpp
+    SOURCES_WINDOWS
+        windows/InvalidSocket.hpp
+        windows/ResolverErrors.cpp
+        windows/SocketErrors.cpp
+        windows/UdpSocket.cpp
+    SOURCES_EMSCRIPTEN
+        ${_coreCppNetAddressSources}
+        posix/ResolverErrors.cpp
+    PUBLIC_LIBS core::net_types core::base
+    PRIVATE_LIBS core::platform_winsock ${_coreCppNetPrivateLibs})
+
 # Threads::Threads, and PUBLIC for the same reason core::base declares it: net's own headers
 # (EventLoop.hpp above all) expose std::mutex and std::thread, so consumers instantiate them too.
 # net states it itself rather than inheriting it through core::platform and core::base, because it
@@ -32,7 +75,7 @@ endif()
 # would force -pthread, and with it SharedArrayBuffer, onto every consumer: CORE_CPP_USE_THREADS is
 # the gate core::base uses for the same reason, and nothing in the WebAssembly subset below has a
 # mutex or a thread in it.
-set(_coreCppNetPublicLibs core::net_types core::async core::platform)
+set(_coreCppNetPublicLibs core::net_types core::net_datagram core::async core::platform)
 if(CORE_CPP_USE_THREADS)
     list(APPEND _coreCppNetPublicLibs Threads::Threads)
 endif()
@@ -137,13 +180,11 @@ core_cpp_add_module(net KIND STATIC
         IAsyncDatagramSocket.hpp
         ICompletionPort.hpp
         IConnector.hpp
-        IDatagramSocket.hpp
         IHostScheduler.hpp
         IListener.hpp
         InterruptibleSleep.hpp
         IoAwaitable.hpp
         IoBackend.hpp
-        IpSocketAddress.hpp
         ISocket.hpp
         ITcpSocket.hpp
         ITlsContext.hpp
@@ -153,8 +194,6 @@ core_cpp_add_module(net KIND STATIC
         ListenBacklog.hpp
         PlatformLoop.hpp
         ReadinessDial.hpp
-        SharedPortDatagram.hpp
-        SocketAddress.hpp
         SocketBuffers.hpp
         SocketContract.hpp
         SocketDeadline.hpp
@@ -167,7 +206,6 @@ core_cpp_add_module(net KIND STATIC
         TcpClient.hpp
         TerminationRequests.hpp
         ThreadedAddressResolver.hpp
-        UdpSocket.hpp
         WithTimeout.hpp
         WriteQueue.hpp
         detail/CompletionHook.hpp
@@ -183,10 +221,8 @@ core_cpp_add_module(net KIND STATIC
         detail/WorkerIdentity.hpp
         testing/BackendMatrix.hpp
         testing/CoroTestSupport.hpp
-        testing/DatagramPayload.hpp
         testing/FailingListener.hpp
         testing/InMemoryAsyncDatagram.hpp
-        testing/InMemoryDatagram.hpp
         testing/InMemorySocket.hpp
         testing/InMemoryTransport.hpp
         testing/ManualHostScheduler.hpp
@@ -212,12 +248,9 @@ core_cpp_add_module(net KIND STATIC
         ExecutorAddressResolver.cpp
         HealthProbe.cpp
         HttpServer.cpp
-        IpSocketAddress.cpp
         ISocket.cpp
         LingeringClose.cpp
         ReadinessDial.cpp
-        SharedPortDatagram.cpp
-        SocketAddress.cpp
         SocketContract.cpp
         SocketOption.cpp
         Sockets.cpp
@@ -227,18 +260,13 @@ core_cpp_add_module(net KIND STATIC
         ThreadedAddressResolver.cpp
         WriteQueue.cpp
         testing/InMemoryAsyncDatagram.cpp
-        testing/InMemoryDatagram.cpp
         testing/InMemorySocket.cpp
         ${_coreCppNetDefaultBackend}
         detail/BlockingPrimitives.hpp
-        detail/DatagramAddressing.hpp
         detail/DatagramChannel.hpp
-        detail/DatagramReceiveBuffer.hpp
         detail/DialPrimitives.hpp
         detail/OperationClaim.hpp
-        detail/PeerAddress.hpp
         detail/SocketEndpoint.hpp
-        detail/SocketErrors.hpp
         detail/SocketOptionAccess.hpp
         detail/SshAgentEndpoint.hpp
         detail/StandardStreamPrimitives.hpp
@@ -250,7 +278,6 @@ core_cpp_add_module(net KIND STATIC
         posix/DialPrimitives.cpp
         posix/AcceptLoop.hpp
         posix/BlockingPrimitives.cpp
-        posix/FdUtils.hpp
         posix/PollBackend.cpp
         posix/PollBackend.hpp
         posix/PosixListener.cpp
@@ -259,7 +286,6 @@ core_cpp_add_module(net KIND STATIC
         posix/PosixSocket.hpp
         posix/PosixTcpSocket.cpp
         posix/ReadinessDatagramSocket.cpp
-        posix/SocketErrors.cpp
         posix/SocketOptionTable.cpp
         posix/SocketsPosix.cpp
         posix/SshAgentEndpoint.cpp
@@ -267,7 +293,6 @@ core_cpp_add_module(net KIND STATIC
         posix/StreamKindTable.cpp
         posix/StreamSocketOptions.cpp
         posix/TerminationRequests.cpp
-        posix/UdpSocket.cpp
         posix/UnixListener.cpp
         posix/UnixListener.hpp
         testing/posix/InMemoryTransport.cpp
@@ -283,7 +308,6 @@ core_cpp_add_module(net KIND STATIC
         testing/windows/RawSockets.cpp
         windows/BlockingPrimitives.cpp
         windows/DialPrimitives.cpp
-        windows/InvalidSocket.hpp
         windows/IocpBackend.cpp
         windows/IocpBackend.hpp
         windows/IocpDatagramSocket.cpp
@@ -296,7 +320,6 @@ core_cpp_add_module(net KIND STATIC
         windows/NamedPipe.hpp
         windows/NetworkEvents.cpp
         windows/NetworkEvents.hpp
-        windows/SocketErrors.cpp
         windows/SocketOptionTable.cpp
         windows/SocketsWin32.cpp
         windows/SshAgentEndpoint.cpp
@@ -304,7 +327,6 @@ core_cpp_add_module(net KIND STATIC
         windows/StreamKindTable.cpp
         windows/StreamSocketOptions.cpp
         windows/TerminationRequests.cpp
-        windows/UdpSocket.cpp
         windows/UnixSocketPath.cpp
         windows/UnixSocketPath.hpp
         windows/WaitCompletionPacket.cpp
@@ -377,6 +399,25 @@ core_cpp_add_module(net_tls KIND STATIC
 # The error vocabulary alone, in every build: under Emscripten this is what proves net_types builds.
 core_cpp_add_test(net NAME net_types SOURCES NetError_test.cpp)
 
+# The datagram half alone, linked without core::net. windows/SocketErrors_test.cpp is not here: it
+# holds windows/WinsockError.hpp to the table too, which is core::net's.
+if(NOT EMSCRIPTEN)
+core_cpp_add_test(net NAME net_datagram
+    SOURCES
+        EndpointDatagramSocket_test.cpp
+        IpSocketAddress_test.cpp
+        SharedPortDatagram_test.cpp
+        UdpSocket_test.cpp
+        testing/InMemoryDatagram_test.cpp
+    SOURCES_POSIX
+        posix/ResolverErrors_test.cpp
+        posix/SocketErrors_test.cpp
+    SOURCES_WINDOWS
+        windows/ResolverErrors_test.cpp
+    LABELS loopback
+    TIMEOUT 120)
+endif()
+
 # Nearly every case moves bytes over a socket: a real one, a socketpair, or on Windows the loopback
 # TCP pair that backs SystemPipe and the in-memory transport alike, hence the label on the binary.
 # The backend contract, and the host-driven backend over testing::ManualHostScheduler: a binary of
@@ -397,6 +438,12 @@ if(NOT CORE_CPP_SANITIZERS AND NOT (WIN32 AND CORE_CPP_BUILD_SHARED))
     core_cpp_add_test(net NAME net_alloc
         SOURCES CallbackAllocation_test.cpp ../testing/ReplacedGlobalAllocation.cpp
         SOURCES_EMSCRIPTEN CallbackAllocation_test.cpp ../testing/ReplacedGlobalAllocation.cpp)
+    # The same for a send and a receive of a datagram, which must cost none.
+    if(NOT EMSCRIPTEN)
+        core_cpp_add_test(net NAME net_datagram_alloc
+            SOURCES DatagramAllocation_test.cpp ../testing/ReplacedGlobalAllocation.cpp
+            LABELS loopback)
+    endif()
 endif()
 
 # Everything that needs a loop, a socket or a descriptor, and so nothing that builds under
@@ -430,12 +477,10 @@ core_cpp_add_test(net
         HttpServer_test.cpp
         IAdmissionControl_test.cpp
         IoAwaitable_test.cpp
-        IpSocketAddress_test.cpp
         LingeringClose_test.cpp
         ListenBacklog_test.cpp
         LoopTeardown_test.cpp
         ReadinessDial_test.cpp
-        SharedPortDatagram_test.cpp
         SocketAddress_test.cpp
         SocketClosedStates_test.cpp
         SocketDeadline_test.cpp
@@ -447,13 +492,11 @@ core_cpp_add_test(net
         TcpClient_test.cpp
         TcpSocket_test.cpp
         ThreadedAddressResolver_test.cpp
-        UdpSocket_test.cpp
         WaitReadable_test.cpp
         WithTimeout_test.cpp
         WriteQueue_test.cpp
         detail/ParkedCall_test.cpp
         testing/FailingListener_test.cpp
-        testing/InMemoryDatagram_test.cpp
         testing/InMemorySocket_test.cpp
         testing/ParkingReadableSocket_test.cpp
         testing/ScriptedAddressResolver_test.cpp
@@ -487,8 +530,6 @@ core_cpp_add_test(net
         posix/AdoptListener_test.cpp
         posix/FdPassing_test.cpp
         posix/PortSharing_test.cpp
-        posix/ResolverErrors_test.cpp
-        posix/SocketErrors_test.cpp
         posix/SshAgentEndpoint_test.cpp
         posix/StandardStreams_test.cpp
         posix/StandardStreamsTestSupport.cpp
@@ -504,7 +545,6 @@ core_cpp_add_test(net
         windows/NamedPipe_test.cpp
         windows/NetworkEvents_test.cpp
         windows/PortSharing_test.cpp
-        windows/ResolverErrors_test.cpp
         windows/SocketErrors_test.cpp
         windows/SshAgentEndpoint_test.cpp
         windows/StandardStreamsTestSupport.cpp

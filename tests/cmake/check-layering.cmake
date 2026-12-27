@@ -96,7 +96,7 @@ set(scenarios
     "row-without-deps-links-a-module-dep|core-cpp-net_x links core::async|core_cpp_module_target(NAME net_x MODULE net KIND INTERFACE PLATFORMS any)\ncore_cpp_layering_stand_in(async)\ncore_cpp_layering_add(net net_x core::async)"
 
     # A row's DEPS are refused where the row is declared unless its module may link each of them.
-    "row-deps-outside-its-module|core_cpp_module_target\\(net_x\\): DEPS names 'base'|core_cpp_module_target(NAME net_x MODULE net KIND INTERFACE PLATFORMS any DEPS async base)"
+    "row-deps-outside-its-module|core_cpp_module_target\\(net_x\\): DEPS names 'log'|core_cpp_module_target(NAME net_x MODULE net KIND INTERFACE PLATFORMS any DEPS async log)"
     "row-deps-an-undeclared-sibling|core_cpp_module_target\\(net_x\\): DEPS names 'net_y'|core_cpp_module_target(NAME net_x MODULE net KIND INTERFACE PLATFORMS any DEPS net_y)\ncore_cpp_module_target(NAME net_y MODULE net KIND INTERFACE PLATFORMS any)"
     "row-deps-itself|core_cpp_module_target\\(net_x\\): DEPS names 'net_x'|core_cpp_module_target(NAME net_x MODULE net KIND INTERFACE PLATFORMS any DEPS net_x)"
 
