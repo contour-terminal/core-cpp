@@ -20,9 +20,12 @@
 #include <core/net/IoBackend.hpp>
 #include <core/net/detail/ReadyBatch.hpp>
 #include <core/net/detail/WakeupChannel.hpp>
+#include <core/platform/SystemPipe.hpp>
+#include <core/platform/UniqueFd.hpp>
 
 #include <cstddef>
 #include <expected>
+#include <memory>
 #include <optional>
 #include <unordered_map>
 
@@ -33,12 +36,15 @@ namespace core::net
 class KqueueBackend final: public IoBackend
 {
   public:
-    /// Creates the kqueue and the wakeup channel.
-    /// @note If `kqueue()` fails — descriptor exhaustion — @c good() reports false and
-    ///       every @c attach refuses, so @c makeBackend answers null and
-    ///       @c makeDefaultBackend falls back to @c PollBackend.
-    /// @throws std::runtime_error if the wakeup channel cannot be created or registered.
-    KqueueBackend();
+    /// Creates the kqueue and the wakeup channel, and registers the channel.
+    /// @return The backend, or why the system refused it: descriptor exhaustion in practice.
+    ///         @c makeDefaultBackend then falls back to @c PollBackend.
+    [[nodiscard]] static std::expected<std::unique_ptr<KqueueBackend>, NetError> create();
+
+    /// Use @c create, which registers the wakeup channel too.
+    /// @param instance The kqueue.
+    /// @param wakeupPipe What the wakeup channel is made over.
+    KqueueBackend(platform::UniqueFd instance, std::unique_ptr<platform::SystemPipe> wakeupPipe);
     ~KqueueBackend() override;
 
     KqueueBackend(KqueueBackend const&) = delete;
@@ -71,9 +77,6 @@ class KqueueBackend final: public IoBackend
     [[nodiscard]] WaitResult wait(std::optional<platform::SteadyDuration> timeout) override;
 
     void wake() noexcept override { _wakeup.signal(); }
-
-    /// @return True if the kqueue was created successfully.
-    [[nodiscard]] bool good() const noexcept { return _kq >= 0; }
 
   private:
     /// One registered handler: what it is watched for, and through which descriptor.
@@ -120,16 +123,8 @@ class KqueueBackend final: public IoBackend
     /// @param watched The descriptor a registration that was armed watched.
     void forgetArmed(platform::NativeHandle watched) noexcept;
 
-    /// The wakeup channel is declared BEFORE the kernel descriptor, and the order is
-    /// load-bearing rather than tidy: @c detail::WakeupChannel's constructor throws
-    /// under descriptor exhaustion, a constructor that throws from its mem-init list
-    /// does not run the class destructor, and an `int` has none of its own. Built the
-    /// other way round, the kqueue was created first and leaked on exactly the pressure
-    /// that makes a descriptor worth having -- which also made
-    /// @c makeDefaultBackend()'s documented fallback to @c PollBackend less likely to
-    /// succeed. Declared first, it is constructed first and `kqueue()` is never reached.
     detail::WakeupChannel _wakeup; ///< How another thread breaks a wait in flight.
-    int _kq = -1;                  ///< The kqueue (owned).
+    platform::UniqueFd _kq;        ///< The kqueue.
     detail::ReadyBatch _batch;     ///< What this wait found ready, and what `detach` withdraws from.
 
     /// The live registrations, keyed by the handler's address — which is the

@@ -90,7 +90,7 @@ Task<std::expected<std::string, core::net::NetError>> receive(ISocket* socket)
 /// A `TlsSocket` over one end of a socket pair, the strict peer over the other, and the loop.
 struct Conversation
 {
-    std::unique_ptr<core::net::IoBackend> backend = core::net::makeDefaultBackend();
+    std::unique_ptr<core::net::IoBackend> backend = core::net::makeDefaultBackend().value();
     EventLoop loop { *backend };
     std::unique_ptr<ISocket> wire; ///< The strict peer's plaintext end.
     std::unique_ptr<ISocket> tls;  ///< The code under test.
@@ -585,7 +585,7 @@ TEST_CASE("A read beside a parked write never puts a second write into the inner
 
 TEST_CASE("A TLS socket forwards armKeepAlive to its inner transport", "[net][tls][keepalive]")
 {
-    auto loopBackend = core::net::makeDefaultBackend();
+    auto loopBackend = core::net::makeDefaultBackend().value();
     auto loop = EventLoop { *loopBackend };
     auto context = core::net::makeSelfSignedServerContext();
     REQUIRE(context.has_value());
@@ -606,7 +606,7 @@ TEST_CASE("A TLS socket forwards armKeepAlive to its inner transport", "[net][tl
 TEST_CASE("A TLS socket forwards its local and remote endpoints to its inner transport",
           "[net][tls][endpoints]")
 {
-    auto loopBackend = core::net::makeDefaultBackend();
+    auto loopBackend = core::net::makeDefaultBackend().value();
     auto loop = EventLoop { *loopBackend };
     auto context = core::net::makeSelfSignedServerContext();
     REQUIRE(context.has_value());
@@ -672,7 +672,7 @@ class OptionRecordingSocket final: public core::net::testing::SocketDecorator
 
 TEST_CASE("A TLS socket forwards socket options to its inner transport", "[net][tls][socket-option]")
 {
-    auto loopBackend = core::net::makeDefaultBackend();
+    auto loopBackend = core::net::makeDefaultBackend().value();
     auto loop = EventLoop { *loopBackend };
     auto context = core::net::makeSelfSignedServerContext();
     REQUIRE(context.has_value());

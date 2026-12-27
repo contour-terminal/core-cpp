@@ -5,17 +5,32 @@
 
 #include <cerrno>
 #include <cstdint>
-#include <stdexcept>
+#include <expected>
+#include <utility>
 
 #include <unistd.h>
 
 namespace core::platform
 {
 
-Wakeup::Wakeup(): _handle { eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC) }
+std::expected<Wakeup, PlatformError> Wakeup::create()
 {
-    if (_handle == InvalidHandle)
-        throw std::runtime_error("Failed to create eventfd");
+    auto wakeup = Wakeup {};
+    wakeup._handle = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+    if (wakeup._handle == InvalidHandle)
+        return std::unexpected(PlatformError::PipeCreationFailed);
+    return wakeup;
+}
+
+Wakeup::Wakeup(Wakeup&& other) noexcept: _handle { std::exchange(other._handle, InvalidHandle) }
+{
+}
+
+Wakeup& Wakeup::operator=(Wakeup&& other) noexcept
+{
+    // Swapped, so that what this held is closed with @p other.
+    std::swap(_handle, other._handle);
+    return *this;
 }
 
 Wakeup::~Wakeup()

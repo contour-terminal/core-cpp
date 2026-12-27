@@ -188,7 +188,7 @@ TEST_CASE("write completes a payload larger than the send buffer", "[net][socket
     // here and silently truncate every large reply this library ever sends.
     for (auto const& backend: BackendMatrix)
     {
-        auto source = core::net::makeBackend(backend.kind);
+        auto source = core::net::makeBackend(backend.kind).value_or(nullptr);
         if (!source)
             continue;
         DYNAMIC_SECTION("backend=" << backend.name)
@@ -219,7 +219,7 @@ TEST_CASE("writeVectored round-trips a small gathered reply", "[net][socket][rea
     // straight into a payload nobody wants to copy.
     for (auto const& backend: BackendMatrix)
     {
-        auto source = core::net::makeBackend(backend.kind);
+        auto source = core::net::makeBackend(backend.kind).value_or(nullptr);
         if (!source)
             continue;
         DYNAMIC_SECTION("backend=" << backend.name)
@@ -267,7 +267,7 @@ TEST_CASE("writeVectored streams a large value across partial writes", "[net][so
     // by whole segments would send the same bytes twice and the comparison below would fail.
     for (auto const& backend: BackendMatrix)
     {
-        auto source = core::net::makeBackend(backend.kind);
+        auto source = core::net::makeBackend(backend.kind).value_or(nullptr);
         if (!source)
             continue;
         DYNAMIC_SECTION("backend=" << backend.name)
@@ -312,7 +312,7 @@ TEST_CASE("close() resolves a parked read with a Cancelled VALUE", "[net][socket
     // carries on. A throw here would make a closed socket indistinguishable from a cancelled flow.
     for (auto const& backend: BackendMatrix)
     {
-        auto source = core::net::makeBackend(backend.kind);
+        auto source = core::net::makeBackend(backend.kind).value_or(nullptr);
         if (!source)
             continue;
         DYNAMIC_SECTION("backend=" << backend.name)
@@ -345,7 +345,7 @@ TEST_CASE("The DESTRUCTOR unwinds a parked read rather than resolving it", "[net
     // whose socket has gone.
     for (auto const& backend: BackendMatrix)
     {
-        auto source = core::net::makeBackend(backend.kind);
+        auto source = core::net::makeBackend(backend.kind).value_or(nullptr);
         if (!source)
             continue;
         DYNAMIC_SECTION("backend=" << backend.name)
@@ -377,7 +377,7 @@ TEST_CASE("A stop on the flow's own token unwinds a parked read", "[net][socket]
     // exists — without it the read stays parked and the case HANGS rather than failing.
     for (auto const& backend: BackendMatrix)
     {
-        auto source = core::net::makeBackend(backend.kind);
+        auto source = core::net::makeBackend(backend.kind).value_or(nullptr);
         if (!source)
             continue;
         DYNAMIC_SECTION("backend=" << backend.name)
@@ -412,7 +412,7 @@ TEST_CASE("A receive deadline bounds one read, on the loop's own timer heap",
     // and its symptom would be a wait that is too long: a hang, not a failure.
     for (auto const& backend: BackendMatrix)
     {
-        auto source = core::net::makeBackend(backend.kind);
+        auto source = core::net::makeBackend(backend.kind).value_or(nullptr);
         if (!source)
             continue;
         DYNAMIC_SECTION("backend=" << backend.name)
@@ -448,7 +448,7 @@ TEST_CASE("A non-positive receive deadline removes the bound", "[net][socket][re
     // merely long: a socket that clamped a cleared deadline to some default would still show one.
     for (auto const& backend: BackendMatrix)
     {
-        auto source = core::net::makeBackend(backend.kind);
+        auto source = core::net::makeBackend(backend.kind).value_or(nullptr);
         if (!source)
             continue;
         // Both spellings of "no bound" get their OWN section, rather than sharing one through a
@@ -522,7 +522,7 @@ TEST_CASE("A read that answers cancels the deadline it armed", "[net][socket][re
     // a connection doing one read per request would accumulate one stale timer per request.
     for (auto const& backend: BackendMatrix)
     {
-        auto source = core::net::makeBackend(backend.kind);
+        auto source = core::net::makeBackend(backend.kind).value_or(nullptr);
         if (!source)
             continue;
         DYNAMIC_SECTION("backend=" << backend.name)
@@ -565,7 +565,7 @@ TEST_CASE("A socket operation created and never awaited leaves the socket safe t
     // not the assertion.
     for (auto const& backend: BackendMatrix)
     {
-        auto source = core::net::makeBackend(backend.kind);
+        auto source = core::net::makeBackend(backend.kind).value_or(nullptr);
         if (!source)
             continue;
         DYNAMIC_SECTION("backend=" << backend.name)
@@ -648,7 +648,7 @@ TEST_CASE("waitReadable on an adopted pipe parks and counts, before any read",
     // "nothing yet".
     for (auto const& backend: BackendMatrix)
     {
-        auto source = core::net::makeBackend(backend.kind);
+        auto source = core::net::makeBackend(backend.kind).value_or(nullptr);
         if (!source)
             continue;
         DYNAMIC_SECTION("backend=" << backend.name)
@@ -701,7 +701,7 @@ TEST_CASE("waitReadable on an adopted pipe reports EOF as zero", "[net][socket][
     // POLLHUP is what separates them, and without it this case hangs rather than fails.
     for (auto const& backend: BackendMatrix)
     {
-        auto source = core::net::makeBackend(backend.kind);
+        auto source = core::net::makeBackend(backend.kind).value_or(nullptr);
         if (!source)
             continue;
         DYNAMIC_SECTION("backend=" << backend.name)

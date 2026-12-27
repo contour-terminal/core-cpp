@@ -115,8 +115,8 @@ TEST_CASE("PortSharing::Shared lets a listener per loop bind one port, and each 
     // hash on Linux, the newest listener on macOS -- so the case does not race them. The first
     // accepts while it is alone; the second binds while the first still holds the port, which is
     // the property; and once the first is closed, the second accepts.
-    auto firstBackend = core::net::makeDefaultBackend();
-    auto secondBackend = core::net::makeDefaultBackend();
+    auto firstBackend = core::net::makeDefaultBackend().value();
+    auto secondBackend = core::net::makeDefaultBackend().value();
     auto firstLoop = EventLoop { *firstBackend };
     auto secondLoop = EventLoop { *secondBackend };
     auto const shared = [](std::uint16_t port) {

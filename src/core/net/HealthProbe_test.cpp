@@ -92,7 +92,8 @@ class ServedLoop
     // loop it is pinned to. The thread is joined explicitly, in the destructor's body, before any
     // member goes: a `std::thread` rather than a `std::jthread`, because AppleClang's libc++ has no
     // `<stop_token>` and so no `jthread`.
-    core::net::PlatformLoop _loop;
+    std::unique_ptr<core::net::PlatformLoop> _ownedLoop = core::net::PlatformLoop::create().value();
+    core::net::PlatformLoop& _loop = *_ownedLoop;
     std::unique_ptr<IListener> _listener;
     std::unique_ptr<ISocket> _held;
     std::thread _thread;
@@ -196,7 +197,8 @@ TEST_CASE("The health probe times out, rather than hangs, against a peer that ac
 
 TEST_CASE("The health probe fails, quickly, when nothing is listening", "[net][health]")
 {
-    auto loop = core::net::PlatformLoop {};
+    auto const ownedLoop = core::net::PlatformLoop::create().value();
+    auto& loop = *ownedLoop;
     auto listener = core::net::listen(loop, "127.0.0.1", 0);
     REQUIRE(listener.has_value());
     auto const port = (*listener)->boundPort();

@@ -103,7 +103,7 @@ Task<void> dialAndWrite(EventLoop* loop, std::uint16_t port, std::string_view pa
 
 TEST_CASE("an adopted listener accepts, and reports the port it was already bound to", "[net]")
 {
-    auto source = core::net::makeBackend(core::net::preferredBackendKind());
+    auto source = core::net::makeBackend(core::net::preferredBackendKind()).value_or(nullptr);
     REQUIRE(source != nullptr);
     auto loop = EventLoop { *source };
 
@@ -127,7 +127,7 @@ TEST_CASE("an adopted listener accepts, and reports the port it was already boun
 
 TEST_CASE("adopting a handle that is not a socket is refused rather than accepted", "[net]")
 {
-    auto source = core::net::makeBackend(core::net::preferredBackendKind());
+    auto source = core::net::makeBackend(core::net::preferredBackendKind()).value_or(nullptr);
     REQUIRE(source != nullptr);
     auto loop = EventLoop { *source };
 
@@ -299,7 +299,7 @@ class RefusingPortBackend final: public core::net::IoBackend
 /// @return The platform's backend, checked to lend a completion port.
 [[nodiscard]] std::unique_ptr<core::net::IoBackend> portBackend()
 {
-    auto backend = core::net::makeBackend(core::net::preferredBackendKind());
+    auto backend = core::net::makeBackend(core::net::preferredBackendKind()).value_or(nullptr);
     REQUIRE(backend != nullptr);
     REQUIRE(backend->completionPort() != nullptr);
     return backend;
@@ -318,7 +318,7 @@ class RefusingPortBackend final: public core::net::IoBackend
 
 TEST_CASE("adopting a handle that is no socket leaves it to the caller", "[net]")
 {
-    auto source = core::net::makeBackend(core::net::preferredBackendKind());
+    auto source = core::net::makeBackend(core::net::preferredBackendKind()).value_or(nullptr);
     REQUIRE(source != nullptr);
     auto loop = EventLoop { *source };
 
@@ -384,7 +384,7 @@ TEST_CASE("a socket still refused once released is left open for the caller", "[
 
 TEST_CASE("a listener another completion port holds is adopted and accepts", "[net]")
 {
-    auto source = core::net::makeBackend(core::net::preferredBackendKind());
+    auto source = core::net::makeBackend(core::net::preferredBackendKind()).value_or(nullptr);
     REQUIRE(source != nullptr);
     auto loop = EventLoop { *source };
 
@@ -414,7 +414,7 @@ TEST_CASE("a listener another completion port holds is adopted and accepts", "[n
 
 TEST_CASE("an adopted listener is not inherited", "[net]")
 {
-    auto source = core::net::makeBackend(core::net::preferredBackendKind());
+    auto source = core::net::makeBackend(core::net::preferredBackendKind()).value_or(nullptr);
     REQUIRE(source != nullptr);
     auto loop = EventLoop { *source };
 
@@ -437,7 +437,7 @@ TEST_CASE("an adopted listener is not inherited", "[net]")
 
 TEST_CASE("a listener names its native handle", "[net]")
 {
-    auto source = core::net::makeBackend(core::net::preferredBackendKind());
+    auto source = core::net::makeBackend(core::net::preferredBackendKind()).value_or(nullptr);
     REQUIRE(source != nullptr);
     auto loop = EventLoop { *source };
 

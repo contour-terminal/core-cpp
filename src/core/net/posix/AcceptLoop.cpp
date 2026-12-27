@@ -152,15 +152,16 @@ async::Task<AcceptResult> acceptOne(EventLoop* loop,
         // AcceptStep::Park: wait until the listener fd is readable (a connection is pending). A
         // cancelled wait (listener closed / stop requested) throws OperationCancelled, which the
         // accept loop turns into Cancelled.
+        auto watched = std::expected<void, NetError> {};
         try
         {
-            co_await loop->waitReadable(*fd);
+            watched = co_await loop->waitReadable(*fd);
         }
         catch (async::OperationCancelled const&)
         {
             co_return std::unexpected(makeNetError(NetErrorCode::Cancelled, 0, "accept cancelled"));
         }
-        catch (FdRegistrationFailed const& refused)
+        if (!watched.has_value())
         {
             // The loop could not watch the listening descriptor THIS time. Reported as what the
             // backend said, which its one socket-error table already classified: a refusal for want
@@ -173,15 +174,16 @@ async::Task<AcceptResult> acceptOne(EventLoop* loop,
             // And a refusal is never a CLOSE: one whose errno classifies as `Cancelled` (`EINTR`)
             // would read as the listener's own close and stop the loop quietly with the port open,
             // so it is a failure nothing classifies instead, which is backed off on.
-            auto code = refused.reason.code;
+            auto const& refusal = watched.error();
+            auto code = refusal.code;
             if (code == NetErrorCode::Ok)
                 code = NetErrorCode::BadHandle;
             else if (code == NetErrorCode::Cancelled)
                 code = NetErrorCode::SystemError;
-            co_return std::unexpected(makeNetError(code,
-                                                   refused.reason.systemCode,
-                                                   "accept: the loop could not watch the listener ("
-                                                       + refused.reason.toString() + ")"));
+            co_return std::unexpected(
+                makeNetError(code,
+                             refusal.systemCode,
+                             "accept: the loop could not watch the listener (" + refusal.toString() + ")"));
         }
         // Asked before `*closed` and `*fd` are: the listener's `close()` woke this park, and
         // its owner may have destroyed it before the loop got here.

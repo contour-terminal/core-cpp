@@ -16,9 +16,12 @@
 
 #include <core/net/EventLoop.hpp>
 #include <core/net/IoBackend.hpp>
+#include <core/net/NetError.hpp>
 #include <core/platform/Clock.hpp>
 
+#include <expected>
 #include <memory>
+#include <utility>
 
 namespace core::net
 {
@@ -42,10 +45,13 @@ namespace detail
         OwnedBackend& operator=(OwnedBackend&&) = delete;
 
       protected:
-        OwnedBackend(): _ownedBackend { makeDefaultBackend() } {}
+        explicit OwnedBackend(std::unique_ptr<IoBackend> backend) noexcept:
+            _ownedBackend { std::move(backend) }
+        {
+        }
         ~OwnedBackend() = default;
 
-        /// Never null: @c makeDefaultBackend throws instead. Named apart from @c EventLoop's own
+        /// Never null. Named apart from @c EventLoop's own
         /// `_backend`, because a name found in two base classes is ambiguous whatever its access.
         std::unique_ptr<IoBackend> _ownedBackend;
     };
@@ -61,11 +67,26 @@ namespace detail
 class PlatformLoop final: private detail::OwnedBackend, public EventLoop
 {
   public:
+    /// Makes the platform's default backend and a loop over it.
     /// @param clock The monotonic time source for deadlines (not owned; outlives the loop).
     /// @param options The loop's configuration; see @c EventLoopOptions.
-    explicit PlatformLoop(platform::IClock& clock = platform::defaultSteadyClock(),
+    /// @return The loop, on the heap because its flows and handlers hold its address; or why no
+    ///         backend could be made.
+    [[nodiscard]] static std::expected<std::unique_ptr<PlatformLoop>, NetError> create(
+        platform::IClock& clock = platform::defaultSteadyClock(), EventLoopOptions const& options = {})
+    {
+        return makeDefaultBackend().transform([&](std::unique_ptr<IoBackend> backend) {
+            return std::make_unique<PlatformLoop>(std::move(backend), clock, options);
+        });
+    }
+
+    /// @param backend The backend to own; not null.
+    /// @param clock The monotonic time source for deadlines (not owned; outlives the loop).
+    /// @param options The loop's configuration; see @c EventLoopOptions.
+    explicit PlatformLoop(std::unique_ptr<IoBackend> backend,
+                          platform::IClock& clock = platform::defaultSteadyClock(),
                           EventLoopOptions const& options = {}):
-        detail::OwnedBackend {}, EventLoop { *_ownedBackend, clock, options }
+        detail::OwnedBackend { std::move(backend) }, EventLoop { *_ownedBackend, clock, options }
     {
     }
 

@@ -203,7 +203,8 @@ TEST_CASE("receiveExactly gives up on a peer that accepts and then goes silent",
     // The property `ioTimeout` exists for, and why it is armed where the socket is minted: a dial
     // that succeeds says only that the peer accepted, and a peer that then never answers parks the
     // calling thread forever.
-    auto loop = core::net::PlatformLoop {};
+    auto const ownedLoop = core::net::PlatformLoop::create().value();
+    auto& loop = *ownedLoop;
     auto listener = core::net::listen(loop, "127.0.0.1", 0);
     REQUIRE(listener.has_value());
 
@@ -227,7 +228,8 @@ TEST_CASE("A socket with a timeout armed still transfers normally", "[net][tcpcl
 {
     // Guards the over-correction: a timeout applied as an immediate deadline would fail every
     // transfer, and the case above would still pass.
-    auto loop = core::net::PlatformLoop {};
+    auto const ownedLoop = core::net::PlatformLoop::create().value();
+    auto& loop = *ownedLoop;
     auto listener = core::net::listen(loop, "127.0.0.1", 0);
     REQUIRE(listener.has_value());
 

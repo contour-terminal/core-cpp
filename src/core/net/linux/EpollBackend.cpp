@@ -11,7 +11,7 @@
 #include <cstdint>
 #include <memory>
 #include <span>
-#include <stdexcept>
+#include <utility>
 
 #include <unistd.h>
 
@@ -55,20 +55,31 @@ struct EpollBackend::ReadyEvents
     std::array<epoll_event, ReadyBatchSize> entries {};
 };
 
-EpollBackend::EpollBackend():
-    _events { std::make_unique<ReadyEvents>() }, _epollFd { ::epoll_create1(EPOLL_CLOEXEC) }
+std::expected<std::unique_ptr<EpollBackend>, NetError> EpollBackend::create()
 {
-    // A backend whose epoll instance failed to materialise reports `good() == false`
-    // and is discarded by makeBackend, which falls back to poll(2).
-    if (_epollFd < 0)
-        return;
+    auto instance = platform::UniqueFd { ::epoll_create1(EPOLL_CLOEXEC) };
+    if (!instance.isOpen())
+        return std::unexpected { detail::socketError(errno, "epoll_create1") };
+    return detail::WakeupChannel::openPipe().and_then(
+        [&](std::unique_ptr<platform::SystemPipe> pipe)
+            -> std::expected<std::unique_ptr<EpollBackend>, NetError> {
+            auto backend = std::make_unique<EpollBackend>(std::move(instance), std::move(pipe));
+            // The wakeup channel goes through the ordinary attach/setInterest path, so the path
+            // shutdown depends on is the path every case exercises. A loop that cannot be woken
+            // across threads deadlocks at shutdown with no message, so a refusal here is a backend
+            // that was not made.
+            auto& wakeup = backend->_wakeup.handler();
+            return backend->attach(wakeup)
+                .and_then([&] { return backend->setInterest(wakeup, Interest::Read); })
+                .transform([&] { return std::move(backend); });
+        });
+}
 
-    // The wakeup channel goes through the ordinary attach/setInterest path, so the
-    // path shutdown depends on is the path every case exercises. Its failure is not
-    // survivable and not reportable from here: a loop that cannot be woken across
-    // threads deadlocks at shutdown with no message.
-    if (!attach(_wakeup.handler()) || !setInterest(_wakeup.handler(), Interest::Read))
-        throw std::runtime_error("core::net::EpollBackend: cannot register the wakeup channel");
+EpollBackend::EpollBackend(platform::UniqueFd instance, std::unique_ptr<platform::SystemPipe> wakeupPipe):
+    _events { std::make_unique<ReadyEvents>() },
+    _wakeup { std::move(wakeupPipe) },
+    _epollFd { std::move(instance) }
+{
 }
 
 EpollBackend::~EpollBackend()
@@ -78,15 +89,10 @@ EpollBackend::~EpollBackend()
     for (auto const& [handler, registration]: _registrations)
         if (registration.owned)
             ::close(registration.watched);
-    if (_epollFd >= 0)
-        ::close(_epollFd);
 }
 
 std::expected<void, NetError> EpollBackend::attach(ReadinessHandler& handler)
 {
-    if (_epollFd < 0)
-        return std::unexpected { makeNetError(
-            NetErrorCode::SystemError, 0, "EpollBackend::attach: no epoll instance") };
     if (handler.handle == platform::InvalidHandle)
         return std::unexpected { makeNetError(NetErrorCode::BadHandle, 0, "EpollBackend::attach") };
     // Refused by name rather than handed to the kernel: the handle of a completion registration is
@@ -141,7 +147,7 @@ std::expected<void, NetError> EpollBackend::arm(ReadinessHandler& handler,
     // may share a descriptor, and the handler is what the readiness is dispatched to.
     event.data.ptr = &handler;
     auto const operation = registration.armed ? EPOLL_CTL_MOD : EPOLL_CTL_ADD;
-    if (::epoll_ctl(_epollFd, operation, registration.watched, &event) != 0)
+    if (::epoll_ctl(_epollFd.get(), operation, registration.watched, &event) != 0)
         return std::unexpected { detail::socketError(errno, "EpollBackend::setInterest: epoll_ctl") };
 
     if (!registration.armed)
@@ -157,7 +163,7 @@ void EpollBackend::disarm(Registration& registration) noexcept
         return;
     forgetArmed(registration.watched);
     auto event = epoll_event {};
-    ::epoll_ctl(_epollFd, EPOLL_CTL_DEL, registration.watched, &event);
+    ::epoll_ctl(_epollFd.get(), EPOLL_CTL_DEL, registration.watched, &event);
     registration.armed = false;
     registration.interest = Interest::None;
 }
@@ -194,10 +200,7 @@ void EpollBackend::detach(ReadinessHandler& handler) noexcept
 
 WaitResult EpollBackend::wait(std::optional<platform::SteadyDuration> timeout)
 {
-    if (_epollFd < 0)
-        return WaitResult {};
-
-    auto const ready = ::epoll_wait(_epollFd,
+    auto const ready = ::epoll_wait(_epollFd.get(),
                                     _events->entries.data(),
                                     static_cast<int>(_events->entries.size()),
                                     detail::toTimeoutMillis(timeout));

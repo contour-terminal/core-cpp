@@ -112,16 +112,13 @@ namespace
             auto ignored = DWORD { 0 };
             ::GetOverlappedResult(state->handle, overlapped, &ignored, TRUE);
         } };
-        try
-        {
-            co_await state->loop->waitReadable(event, HandleKind::Waitable);
-        }
-        catch (FdRegistrationFailed& failure)
+        if (auto watched = co_await state->loop->waitReadable(event, HandleKind::Waitable);
+            !watched.has_value())
         {
             // The backend's reason stays; only a refusal that carried none gets a context of ours.
-            if (failure.reason.context.empty())
-                failure.reason.context = "pipe wait registration";
-            co_return std::unexpected(std::move(failure.reason));
+            if (watched.error().context.empty())
+                watched.error().context = "pipe wait registration";
+            co_return std::unexpected(std::move(watched.error()));
         }
         auto transferred = DWORD { 0 };
         if (::GetOverlappedResult(state->handle, overlapped, &transferred, FALSE) == FALSE)

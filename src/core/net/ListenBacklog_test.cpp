@@ -163,7 +163,7 @@ TEST_CASE("The depth a listener asks for is the limit the kernel records", "[net
 {
     // Deterministic where the kernel can be asked (Linux, through TCP_INFO): no burst, no timing.
     auto const ceiling = core::net::testing::listenQueueCeiling();
-    auto backend = core::net::makeDefaultBackend();
+    auto backend = core::net::makeDefaultBackend().value();
     auto loop = EventLoop { *backend };
     auto bound = core::net::listen(loop, ListenOptions { .host = "127.0.0.1", .queueDepth = MeasuredBurst });
     REQUIRE(bound.has_value());
@@ -198,7 +198,7 @@ TEST_CASE("A listener asked for a deep queue holds a burst nobody accepts", "[ne
     auto const burst = std::min(MeasuredBurst, *ceiling);
     INFO("kernel ceiling " << *ceiling << ", burst " << burst);
 
-    auto backend = core::net::makeDefaultBackend();
+    auto backend = core::net::makeDefaultBackend().value();
     auto loop = EventLoop { *backend };
     // Twice the burst, so no platform's own rounding of the queue puts the burst at its edge.
     auto bound = core::net::listen(loop, ListenOptions { .host = "127.0.0.1", .queueDepth = 2 * burst });

@@ -174,7 +174,7 @@ struct Ends
 /// @return The ends, or nothing where @p kind does not build here.
 std::optional<Ends> endsOn(core::net::BackendKind kind, MessageRole role, WireTimeouts timeouts)
 {
-    auto backend = core::net::makeBackend(kind);
+    auto backend = core::net::makeBackend(kind).value_or(nullptr);
     if (!backend)
         return std::nullopt;
     auto loop = std::make_unique<EventLoop>(*backend);
@@ -208,7 +208,7 @@ Task<void> discard(Task<T> task)
 /// Whether @p kind builds on this platform; a case skips the backends that do not.
 bool buildsHere(core::net::BackendKind kind)
 {
-    return core::net::makeBackend(kind) != nullptr;
+    return core::net::makeBackend(kind).value_or(nullptr) != nullptr;
 }
 
 /// What every cancellation case asserts once its race is over: the deadline won, and the
@@ -483,7 +483,7 @@ TEST_CASE("ConnectionLoopback.aServerThatNeverReadsIsBoundedByTheResponseTimeout
             continue;
         DYNAMIC_SECTION("backend=" << backend.name)
         {
-            auto ioBackend = core::net::makeBackend(backend.kind);
+            auto ioBackend = core::net::makeBackend(backend.kind).value_or(nullptr);
             REQUIRE(ioBackend != nullptr);
             auto loop = EventLoop { *ioBackend };
             auto pair = core::net::testing::makeSocketPair(loop);
@@ -520,7 +520,7 @@ TEST_CASE("ConnectionLoopback.aKeptAliveConnectionTheServerClosedIsRetried", "[h
             continue;
         DYNAMIC_SECTION("backend=" << backend.name)
         {
-            auto ioBackend = core::net::makeBackend(backend.kind);
+            auto ioBackend = core::net::makeBackend(backend.kind).value_or(nullptr);
             REQUIRE(ioBackend != nullptr);
             auto loop = EventLoop { *ioBackend };
             auto pooled = core::net::testing::makeSocketPair(loop);

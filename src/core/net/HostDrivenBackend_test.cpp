@@ -217,7 +217,7 @@ TEST_CASE("only the host-driven backend reports itself host-driven", "[net][back
     // backend that answered it wrongly would be a loop that blocks a browser's thread
     // or one that never advances. Every other backend this platform has says no.
     for (auto const& entry: core::net::testing::BackendMatrix)
-        if (auto const other = core::net::makeBackend(entry.kind))
+        if (auto const other = core::net::makeBackend(entry.kind).value_or(nullptr))
             CHECK_FALSE(other->isHostDriven());
 
     auto scripted = core::net::testing::ScriptedBackend {};
@@ -232,7 +232,7 @@ TEST_CASE("the default backend on a host-driven platform is the host-driven one"
     // On Emscripten this is the whole of what makeDefaultBackend() can answer; on
     // every other platform it must NOT be, or a native loop would never block and
     // would spin instead.
-    auto const backend = core::net::makeDefaultBackend();
+    auto const backend = core::net::makeDefaultBackend().value();
     REQUIRE(backend != nullptr);
 
 #ifdef __EMSCRIPTEN__
@@ -245,7 +245,7 @@ TEST_CASE("the default backend on a host-driven platform is the host-driven one"
     // And a host-driven backend never comes from the factory here: it needs the
     // IHostScheduler its host provides, which a no-argument factory has nowhere to
     // take from.
-    CHECK(core::net::makeBackend(core::net::BackendKind::HostDriven) == nullptr);
+    CHECK(core::net::makeBackend(core::net::BackendKind::HostDriven).value_or(nullptr) == nullptr);
 #endif
 }
 

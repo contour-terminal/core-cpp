@@ -15,7 +15,7 @@ using namespace core::platform;
 
 TEST_CASE("Wakeup.signal_and_reset", "[platform][wakeup]")
 {
-    auto wakeup = Wakeup {};
+    auto wakeup = Wakeup::create().value();
 
     // Signal should make the handle readable.
     wakeup.signal();
@@ -39,7 +39,7 @@ TEST_CASE("Wakeup.signal_and_reset", "[platform][wakeup]")
 
 TEST_CASE("Wakeup.signal_before_wait", "[platform][wakeup]")
 {
-    auto wakeup = Wakeup {};
+    auto wakeup = Wakeup::create().value();
 
     // Signal before anyone is waiting.
     wakeup.signal();
@@ -56,7 +56,7 @@ TEST_CASE("Wakeup.signal_before_wait", "[platform][wakeup]")
 
 TEST_CASE("Wakeup.multiple_signals_coalesce", "[platform][wakeup]")
 {
-    auto wakeup = Wakeup {};
+    auto wakeup = Wakeup::create().value();
 
     // Multiple signals should coalesce — a single reset clears them all.
     wakeup.signal();
@@ -74,7 +74,7 @@ TEST_CASE("Wakeup.multiple_signals_coalesce", "[platform][wakeup]")
 
 TEST_CASE("Wakeup.cross_thread_signal", "[platform][wakeup]")
 {
-    auto wakeup = Wakeup {};
+    auto wakeup = Wakeup::create().value();
     auto signaled = std::atomic<bool> { false };
 
     auto worker = std::thread([&] {

@@ -6,7 +6,7 @@
 /// poll(2).
 ///
 /// Always available, and the control every other backend is held against: it needs
-/// no kernel object of its own, so it cannot fail to construct, and it keeps no
+/// no kernel object of its own but the wakeup channel every backend has, and it keeps no
 /// descriptor of its own per registration, so it can never hold a peer's connection
 /// open. What it costs is the wait: poll(2) hands the kernel the whole watch set on
 /// every call and scans it again on return, so a wait is O(registered) where epoll
@@ -20,9 +20,11 @@
 #include <core/net/IoBackend.hpp>
 #include <core/net/detail/ReadyBatch.hpp>
 #include <core/net/detail/WakeupChannel.hpp>
+#include <core/platform/SystemPipe.hpp>
 
 #include <cstddef>
 #include <expected>
+#include <memory>
 #include <optional>
 #include <vector>
 
@@ -35,8 +37,11 @@ class PollBackend final: public IoBackend
 {
   public:
     /// Creates the backend and its wakeup channel.
-    /// @throws std::runtime_error under descriptor exhaustion (@c detail::WakeupChannel).
-    PollBackend();
+    /// @return The backend, or @c NetErrorCode::ResourceExhausted when no wakeup channel could be made.
+    [[nodiscard]] static std::expected<std::unique_ptr<PollBackend>, NetError> create();
+
+    /// @param wakeupPipe What the wakeup channel is made over; @c create opens it.
+    explicit PollBackend(std::unique_ptr<platform::SystemPipe> wakeupPipe);
 
     [[nodiscard]] BackendKind kind() const noexcept override { return BackendKind::Poll; }
 

@@ -115,7 +115,7 @@ struct Ends
 /// @return The ends, or nothing where @p kind does not build here.
 std::optional<Ends> endsOn(core::net::BackendKind kind)
 {
-    auto backend = core::net::makeBackend(kind);
+    auto backend = core::net::makeBackend(kind).value_or(nullptr);
     if (!backend)
         return std::nullopt;
     auto loop = std::make_unique<EventLoop>(*backend);
@@ -202,7 +202,7 @@ Task<void> serveSlowSender(Ends* ends,
 /// Whether @p kind builds on this platform; a case skips the backends that do not.
 bool buildsHere(core::net::BackendKind kind)
 {
-    return core::net::makeBackend(kind) != nullptr;
+    return core::net::makeBackend(kind).value_or(nullptr) != nullptr;
 }
 
 /// Runs @p task under the watchdog and REQUIREs it finished.
@@ -235,7 +235,7 @@ Task<HttpResult<std::string>> fetch(core::http::HttpClient* client, core::http::
 
 TEST_CASE("HttpServerLoopback.aClientRoundTripOnTheDefaultBackend", "[http][server][loopback]")
 {
-    auto backend = core::net::makeDefaultBackend();
+    auto backend = core::net::makeDefaultBackend().value();
     REQUIRE(backend != nullptr);
     auto loop = EventLoop { *backend };
     auto listener = core::net::listen(loop, "127.0.0.1", 0);

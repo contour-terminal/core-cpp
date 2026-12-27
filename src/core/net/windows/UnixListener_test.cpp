@@ -191,7 +191,7 @@ TEST_CASE("A unix listener's socket file goes with it, a stale one is reclaimed 
     // and deletes its file on close.
     for (auto const& backend: BackendMatrix)
     {
-        auto source = core::net::makeBackend(backend.kind);
+        auto source = core::net::makeBackend(backend.kind).value_or(nullptr);
         if (!source)
             continue;
         DYNAMIC_SECTION("backend=" << backend.name)
@@ -228,7 +228,7 @@ TEST_CASE("A unix socket path beyond ASCII is bound, deleted and reclaimed by it
     // bind left its file behind for the next one to trip over.
     for (auto const& backend: BackendMatrix)
     {
-        auto source = core::net::makeBackend(backend.kind);
+        auto source = core::net::makeBackend(backend.kind).value_or(nullptr);
         if (!source)
             continue;
         DYNAMIC_SECTION("backend=" << backend.name)
@@ -278,7 +278,7 @@ TEST_CASE("A unix socket path that is not UTF-8 is refused as a value", "[net][a
     // path too long for `sun_path` is; it threw std::system_error out of listenUnix() before.
     for (auto const& backend: BackendMatrix)
     {
-        auto source = core::net::makeBackend(backend.kind);
+        auto source = core::net::makeBackend(backend.kind).value_or(nullptr);
         if (!source)
             continue;
         DYNAMIC_SECTION("backend=" << backend.name)
@@ -306,7 +306,7 @@ TEST_CASE("listenUnix and connectUnix belong to the loop's transport family", "[
 {
     for (auto const& backend: BackendMatrix)
     {
-        auto source = core::net::makeBackend(backend.kind);
+        auto source = core::net::makeBackend(backend.kind).value_or(nullptr);
         if (!source)
             continue;
         DYNAMIC_SECTION("backend=" << backend.name)

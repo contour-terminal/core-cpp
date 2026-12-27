@@ -5,8 +5,10 @@
 /// have their own copy of this file beside their own backend, and CMake compiles
 /// exactly one of them — which is how no `#ifdef` chooses a backend (Ruling R40).
 #include <core/net/IoBackend.hpp>
+#include <core/net/detail/BackendNotBuilt.hpp>
 #include <core/net/posix/PollBackend.hpp>
 
+#include <expected>
 #include <memory>
 
 namespace core::net
@@ -17,14 +19,14 @@ BackendKind preferredBackendKind() noexcept
     return BackendKind::Poll;
 }
 
-std::unique_ptr<IoBackend> makeBackend(BackendKind kind)
+std::expected<std::unique_ptr<IoBackend>, NetError> makeBackend(BackendKind kind)
 {
     switch (kind)
     {
-        case BackendKind::Poll: return std::make_unique<PollBackend>();
+        case BackendKind::Poll: return PollBackend::create();
 
         // Not built here. Epoll is Linux's, Kqueue the BSDs', and IOCP is
-        // Windows'; a caller asking for one gets a null rather than a silent
+        // Windows'; a caller asking for one is refused rather than given a silent
         // substitution, so a test that means to exercise a specific backend skips
         // instead of testing the wrong one twice.
         case BackendKind::Epoll:
@@ -37,23 +39,17 @@ std::unique_ptr<IoBackend> makeBackend(BackendKind kind)
         // are test doubles, and a production factory is the wrong way to reach one.
         case BackendKind::HostDriven:
         case BackendKind::Scripted:
-        case BackendKind::Null: return nullptr;
+        case BackendKind::Null: return std::unexpected(detail::backendNotBuilt());
 
         case BackendKind::Last: break;
     }
-    return nullptr;
+    return std::unexpected(detail::backendNotBuilt());
 }
 
-std::unique_ptr<IoBackend> makeDefaultBackend()
+std::expected<std::unique_ptr<IoBackend>, NetError> makeDefaultBackend()
 {
-    // Through makeBackend rather than straight to the constructor, although poll(2) is
-    // the only backend here and has no `good()` to fail: it keeps the five
-    // DefaultBackend.cpp files one shape instead of two, so a platform that later gains
-    // a second backend gains the `good()` check and the fallback with it rather than
-    // having to remember them. Task B7 does exactly that to the Windows file.
-    if (auto native = makeBackend(preferredBackendKind()))
-        return native;
-    return std::make_unique<PollBackend>();
+    // The only backend here, so there is nothing to fall back to.
+    return makeBackend(preferredBackendKind());
 }
 
 } // namespace core::net

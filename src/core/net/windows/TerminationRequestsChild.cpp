@@ -38,7 +38,7 @@ core::async::Task<void> awaitInto(
 
 int main()
 {
-    auto const backend = core::net::makeDefaultBackend();
+    auto const backend = core::net::makeDefaultBackend().value();
     auto loop = core::net::EventLoop { *backend };
     auto requests = core::net::makeTerminationRequests(loop);
     if (!requests)

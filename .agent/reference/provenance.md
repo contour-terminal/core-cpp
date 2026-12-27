@@ -388,6 +388,7 @@ others in notes.
 | `src/core/net/IEndpointDatagramSocket.hpp` | origin: core-cpp | - | - | a UDP socket on resolved endpoints and the caller's buffer |
 | `src/core/net/EndpointDatagramSocket_test.cpp` | origin: core-cpp | - | - | the cases of `openEndpointUdpSocket` |
 | `src/core/net/DatagramAllocation_test.cpp` | origin: core-cpp | - | - | a send and a receive through endpoints allocate nothing |
+| `src/core/net/detail/BackendNotBuilt.hpp` | origin: core-cpp | - | - | what every `DefaultBackend.cpp` answers for a backend it does not build |
 | `src/core/net/detail/EndpointDatagram.hpp` | origin: core-cpp | - | - | what both platforms' endpoint sockets decide alike |
 | `src/core/net/posix/ResolverErrors.cpp` | origin: core-cpp | - | - | `resolverErrorTable()`, moved out of `posix/SocketsPosix.cpp` so that `core::net_datagram` has it |
 | `src/core/net/windows/ResolverErrors.cpp` | origin: core-cpp | - | - | `resolverErrorTable()`, moved out of `windows/SocketsWin32.cpp` so that `core::net_datagram` has it |

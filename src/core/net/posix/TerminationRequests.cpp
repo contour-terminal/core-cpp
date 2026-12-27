@@ -156,14 +156,8 @@ namespace
                 if (got < 0 && errno != EAGAIN && errno != EWOULDBLOCK)
                     co_return std::unexpected(makeNetError(
                         NetErrorCode::SystemError, errno, "reading the termination-request pipe"));
-                try
-                {
-                    co_await _loop->waitReadable(_readEnd.get());
-                }
-                catch (FdRegistrationFailed const& failure)
-                {
-                    co_return std::unexpected(failure.reason);
-                }
+                if (auto watched = co_await _loop->waitReadable(_readEnd.get()); !watched.has_value())
+                    co_return std::unexpected(std::move(watched.error()));
             }
         }
 

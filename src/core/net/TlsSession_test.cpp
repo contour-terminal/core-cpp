@@ -44,7 +44,7 @@ constexpr auto ExchangeBound = std::chrono::milliseconds { 10'000 };
 /// Two `TlsSocket`s, one per end of a socket pair, handshaken.
 struct Session
 {
-    std::unique_ptr<core::net::IoBackend> backend = core::net::makeDefaultBackend();
+    std::unique_ptr<core::net::IoBackend> backend = core::net::makeDefaultBackend().value();
     EventLoop loop { *backend };
     std::unique_ptr<ISocket> server;
     std::unique_ptr<ISocket> client;
@@ -88,7 +88,7 @@ struct Session
 
 TEST_CASE("a TLS 1.3-only server refuses a 1.2-only client", "[net][tls][session]")
 {
-    auto backend = core::net::makeDefaultBackend();
+    auto backend = core::net::makeDefaultBackend().value();
     EventLoop loop { *backend };
     auto material = core::net::generateSelfSignedCertificate();
     REQUIRE(material.has_value());
@@ -178,7 +178,7 @@ TEST_CASE("channelBinding before the handshake is an error", "[net][tls][session
 
 TEST_CASE("tlsSessionOf is null for a socket that is not TLS", "[net][tls][session]")
 {
-    auto backend = core::net::makeDefaultBackend();
+    auto backend = core::net::makeDefaultBackend().value();
     EventLoop loop { *backend };
     auto pair = core::net::testing::makeSocketPair(loop);
     REQUIRE(pair.has_value());
@@ -227,7 +227,7 @@ TEST_CASE("channelBinding of a TLS 1.2 session is an error", "[net][tls][session
 {
     // RFC 9266's tls-exporter binding is defined for TLS 1.3 only: under 1.2 the exporter is not
     // bound to the full handshake without extended master secret, so it is refused outright.
-    auto backend = core::net::makeDefaultBackend();
+    auto backend = core::net::makeDefaultBackend().value();
     EventLoop loop { *backend };
     auto material = core::net::generateSelfSignedCertificate();
     REQUIRE(material.has_value());
@@ -253,7 +253,7 @@ TEST_CASE("channelBinding of a TLS 1.2 session is an error", "[net][tls][session
 
 TEST_CASE("a TLS 1.3-only client refuses a 1.2-only server", "[net][tls][session]")
 {
-    auto backend = core::net::makeDefaultBackend();
+    auto backend = core::net::makeDefaultBackend().value();
     EventLoop loop { *backend };
     auto material = core::net::generateSelfSignedCertificate();
     REQUIRE(material.has_value());

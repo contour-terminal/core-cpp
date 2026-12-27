@@ -76,14 +76,16 @@ class ScriptedResolver final: public IAddressResolver
 /// A loopback listener on an ephemeral port, and the loop it belongs to.
 struct Listening
 {
-    core::net::PlatformLoop loop;
+    std::unique_ptr<core::net::PlatformLoop> ownedLoop = core::net::PlatformLoop::create().value();
+    core::net::PlatformLoop& loop = *ownedLoop;
     std::unique_ptr<core::net::IListener> listener;
 };
 
 /// @return The port a listener had, after closing it: nothing listens there now.
 [[nodiscard]] std::uint16_t closedPort()
 {
-    auto loop = core::net::PlatformLoop {};
+    auto const ownedLoop = core::net::PlatformLoop::create().value();
+    auto& loop = *ownedLoop;
     auto listener = core::net::listen(loop, "127.0.0.1", 0);
     REQUIRE(listener.has_value());
     auto const port = (*listener)->boundPort();

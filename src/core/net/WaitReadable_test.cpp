@@ -156,7 +156,7 @@ TEST_CASE("waitReadable answers 0 for an EOF that is already pending", "[net][so
     // without the operation ever parking.
     for (auto const& backend: BackendMatrix)
     {
-        auto source = core::net::makeBackend(backend.kind);
+        auto source = core::net::makeBackend(backend.kind).value_or(nullptr);
         if (!source)
             continue;
         DYNAMIC_SECTION("backend=" << backend.name)
@@ -184,7 +184,7 @@ TEST_CASE("waitReadable answers >0 for pending data and consumes none of it", "[
     // and break every caller.
     for (auto const& backend: BackendMatrix)
     {
-        auto source = core::net::makeBackend(backend.kind);
+        auto source = core::net::makeBackend(backend.kind).value_or(nullptr);
         if (!source)
             continue;
         DYNAMIC_SECTION("backend=" << backend.name)
@@ -215,7 +215,7 @@ TEST_CASE("A PARKED waitReadable answers 0 when the peer closes gracefully", "[n
     // pipelined request, so it either abandons a live peer or waits forever on a dead one.
     for (auto const& backend: BackendMatrix)
     {
-        auto source = core::net::makeBackend(backend.kind);
+        auto source = core::net::makeBackend(backend.kind).value_or(nullptr);
         if (!source)
             continue;
         DYNAMIC_SECTION("backend=" << backend.name)
@@ -247,7 +247,7 @@ TEST_CASE("A PARKED waitReadable answers >0 and still consumes nothing", "[net][
     // the byte survives for the read that follows.
     for (auto const& backend: BackendMatrix)
     {
-        auto source = core::net::makeBackend(backend.kind);
+        auto source = core::net::makeBackend(backend.kind).value_or(nullptr);
         if (!source)
             continue;
         DYNAMIC_SECTION("backend=" << backend.name)
@@ -281,7 +281,7 @@ TEST_CASE("A half-closed peer still receives what it is owed", "[net][socket][wa
     // sentence as a test: the watch sees EOF — count 0 — and the reply still arrives.
     for (auto const& backend: BackendMatrix)
     {
-        auto source = core::net::makeBackend(backend.kind);
+        auto source = core::net::makeBackend(backend.kind).value_or(nullptr);
         if (!source)
             continue;
         DYNAMIC_SECTION("backend=" << backend.name)

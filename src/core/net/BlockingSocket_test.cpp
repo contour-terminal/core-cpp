@@ -63,7 +63,8 @@ namespace
 /// A blocking client connected to a loop socket, both ends in hand.
 struct Connected
 {
-    core::net::PlatformLoop loop; ///< Drives the accepted end.
+    std::unique_ptr<core::net::PlatformLoop> ownedLoop = core::net::PlatformLoop::create().value();
+    core::net::PlatformLoop& loop = *ownedLoop; ///< Drives the accepted end.
     std::unique_ptr<core::net::IListener> listener;
     std::unique_ptr<ISocket> client;   ///< The @c BlockingSocket under test.
     std::unique_ptr<ISocket> accepted; ///< The loop's socket at the other end.

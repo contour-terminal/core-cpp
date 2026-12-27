@@ -166,7 +166,7 @@ int main(int argc, char** argv)
 
     // A NATIVE backend: this is about which thread calls, not about who owns the wait, and a
     // host-driven loop refuses `run()` for a different reason entirely.
-    auto const backend = core::net::makeDefaultBackend();
+    auto const backend = core::net::makeDefaultBackend().value();
     if (!backend)
     {
         std::fputs("loop-affinity-canary: no default backend on this platform\n", stderr);

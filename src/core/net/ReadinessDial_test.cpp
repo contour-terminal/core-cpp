@@ -198,7 +198,7 @@ TEST_CASE("a readiness dial produces a connected socket on every backend", "[net
 {
     for (auto const& backend: BackendMatrix)
     {
-        auto source = core::net::makeBackend(backend.kind);
+        auto source = core::net::makeBackend(backend.kind).value_or(nullptr);
         if (!source)
             continue; // not built on this platform
 
@@ -229,7 +229,7 @@ TEST_CASE("a refused connect completes with the refusal on every backend", "[net
     // FIRST WRITE fails, days later, on one platform only.
     for (auto const& backend: BackendMatrix)
     {
-        auto source = core::net::makeBackend(backend.kind);
+        auto source = core::net::makeBackend(backend.kind).value_or(nullptr);
         if (!source)
             continue;
 
@@ -277,7 +277,7 @@ TEST_CASE("a refused connect completes with the refusal on every backend", "[net
 
 TEST_CASE("a dial that cannot complete is ended by its deadline and takes its descriptor with it", "[net]")
 {
-    auto source = core::net::makeBackend(core::net::preferredBackendKind());
+    auto source = core::net::makeBackend(core::net::preferredBackendKind()).value_or(nullptr);
     REQUIRE(source != nullptr);
     auto loop = EventLoop { *source };
 
@@ -303,7 +303,7 @@ TEST_CASE("a dial that cannot complete is ended by its deadline and takes its de
 
 TEST_CASE("the flow's stop token cancels a dial in flight", "[net]")
 {
-    auto source = core::net::makeBackend(core::net::preferredBackendKind());
+    auto source = core::net::makeBackend(core::net::preferredBackendKind()).value_or(nullptr);
     REQUIRE(source != nullptr);
     auto loop = EventLoop { *source };
 
@@ -357,7 +357,7 @@ TEST_CASE("a whenAny loser's stop cancels a parked dial through the dial's own c
     //
     // The delay arm asserts the dial is parked at the moment it wins, so this case says which arm
     // it covered instead of leaving that to timing.
-    auto source = core::net::makeBackend(core::net::preferredBackendKind());
+    auto source = core::net::makeBackend(core::net::preferredBackendKind()).value_or(nullptr);
     REQUIRE(source != nullptr);
     auto loop = EventLoop { *source };
 
@@ -419,7 +419,7 @@ TEST_CASE("a stop from ANOTHER thread cancels a dial in flight", "[net]")
     // This case is that path. It is also what the dial's own comment is now checkable against: the
     // park id is written ONCE, before the callback can be registered, and `settleDial` retires the
     // park without clearing it.
-    auto source = core::net::makeBackend(core::net::preferredBackendKind());
+    auto source = core::net::makeBackend(core::net::preferredBackendKind()).value_or(nullptr);
     REQUIRE(source != nullptr);
     auto loop = EventLoop { *source };
 

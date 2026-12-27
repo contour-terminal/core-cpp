@@ -208,7 +208,7 @@ DetachedTask publishThenWaitReadable(EventLoop* loop,
 {
     static_cast<void>(sentinel);
     co_await PublishSelf { out };
-    co_await loop->waitReadable(handle);
+    std::ignore = co_await loop->waitReadable(handle);
     co_return;
 }
 
@@ -218,7 +218,7 @@ class BackendLoop
   public:
     /// @param kind Which backend to build.
     explicit BackendLoop(core::net::BackendKind kind):
-        _backend { core::net::makeBackend(kind) },
+        _backend { core::net::makeBackend(kind).value_or(nullptr) },
         _loop { std::make_unique<EventLoop>(
             *_backend, _clock, core::net::EventLoopOptions { .idle = core::net::IdlePolicy::Return }) }
     {
@@ -497,9 +497,8 @@ void cancelPendingTransfersOwnership(EventLoop& loop, core::platform::NativeHand
         // Every backend this case runs against accepts the registration, so the flow HAS parked.
         // Asserted rather than branched on: the branch that used to stand here could not run --
         // `BackendMatrix` excludes `Null`, `Scripted` and `HostDriven`, and the rest accept -- and
-        // if one ever did refuse, the `FdRegistrationFailed` would escape a `DetachedTask` into
-        // `unhandled_exception`, which terminates, so the branch's own cleanup could not run
-        // either. A guard that cannot execute is one nobody can maintain.
+        // if one ever did refuse, the flow would have run to its end and there would be no handle to
+        // cancel. A guard that cannot execute is one nobody can maintain.
         REQUIRE(loop.parkedWaiterCount() == 1);
 
         CHECK(loop.cancelPending(handle));
@@ -528,7 +527,7 @@ TEST_CASE("cancelPending hands the work back, on every backend", "[TestLoop][can
 
     for (auto const& entry: core::net::testing::BackendMatrix)
     {
-        if (!core::net::makeBackend(entry.kind))
+        if (!core::net::makeBackend(entry.kind).value_or(nullptr))
             continue; // not built on this platform
 
         DYNAMIC_SECTION("backend=" << entry.name)
@@ -599,7 +598,7 @@ TEST_CASE("cancelPending on a waiter queued after readiness takes its park too",
 {
     for (auto const& entry: core::net::testing::BackendMatrix)
     {
-        if (!core::net::makeBackend(entry.kind))
+        if (!core::net::makeBackend(entry.kind).value_or(nullptr))
             continue; // not built on this platform
 
         DYNAMIC_SECTION("backend=" << entry.name)

@@ -110,7 +110,7 @@ TEST_CASE("a name is resolved on another thread and resumes on the loop's", "[ne
     scriptExample(inner);
     auto resolver = ThreadedAddressResolver { inner };
 
-    auto backend = core::net::makeBackend(core::net::preferredBackendKind());
+    auto backend = core::net::makeBackend(core::net::preferredBackendKind()).value_or(nullptr);
     REQUIRE(backend != nullptr);
     auto loop = EventLoop { *backend };
 
@@ -157,7 +157,7 @@ TEST_CASE("a full resolver queue is refused rather than waited on", "[net]")
     inner.hold();
     auto resolver = ThreadedAddressResolver { inner, { .threads = 1, .maxQueueDepth = 1 } };
 
-    auto backend = core::net::makeBackend(core::net::preferredBackendKind());
+    auto backend = core::net::makeBackend(core::net::preferredBackendKind()).value_or(nullptr);
     REQUIRE(backend != nullptr);
     auto loop = EventLoop { *backend };
 
@@ -195,7 +195,7 @@ TEST_CASE("stopping the resolver resumes a queued lookup rather than stranding i
     inner.hold();
     auto resolver = ThreadedAddressResolver { inner, { .threads = 1, .maxQueueDepth = 8 } };
 
-    auto backend = core::net::makeBackend(core::net::preferredBackendKind());
+    auto backend = core::net::makeBackend(core::net::preferredBackendKind()).value_or(nullptr);
     REQUIRE(backend != nullptr);
     auto loop = EventLoop { *backend };
 
@@ -283,7 +283,7 @@ TEST_CASE("a stop from another thread ends a lookup that never returns", "[net]"
     inner.hold();
     auto resolver = ThreadedAddressResolver { inner, { .threads = 1, .maxQueueDepth = 8 } };
 
-    auto backend = core::net::makeBackend(core::net::preferredBackendKind());
+    auto backend = core::net::makeBackend(core::net::preferredBackendKind()).value_or(nullptr);
     REQUIRE(backend != nullptr);
     auto loop = EventLoop { *backend };
 
@@ -334,7 +334,7 @@ TEST_CASE("a classified resolver failure survives the hop to and from the resolv
     script.failWithCode(core::net::makeNetError(core::net::NetErrorCode::NameNotFound, 0, "NXDOMAIN"));
     auto resolver = ThreadedAddressResolver { script, { .threads = 1, .maxQueueDepth = 8 } };
 
-    auto backend = core::net::makeBackend(core::net::preferredBackendKind());
+    auto backend = core::net::makeBackend(core::net::preferredBackendKind()).value_or(nullptr);
     REQUIRE(backend != nullptr);
     auto loop = EventLoop { *backend };
 
@@ -362,7 +362,7 @@ TEST_CASE("a held scripted lookup parks the flow until it is released", "[net]")
     auto resolver = ThreadedAddressResolver { script, { .threads = 1, .maxQueueDepth = 8 } };
     auto const releaseOnExit = core::net::detail::ScopeGuard { [&script]() noexcept { script.release(); } };
 
-    auto backend = core::net::makeBackend(core::net::preferredBackendKind());
+    auto backend = core::net::makeBackend(core::net::preferredBackendKind()).value_or(nullptr);
     REQUIRE(backend != nullptr);
     auto loop = EventLoop { *backend };
 

@@ -190,7 +190,7 @@ TEST_CASE("a socket's parked reads share one backend registration for its life",
 {
     for (auto const& backend: BackendMatrix)
     {
-        auto inner = core::net::makeBackend(backend.kind);
+        auto inner = core::net::makeBackend(backend.kind).value_or(nullptr);
         if (!inner)
             continue;
         DYNAMIC_SECTION("backend=" << backend.name)
@@ -238,7 +238,7 @@ TEST_CASE("a socket's registration is not left armed for writing once its write 
     // never sleeps, and never fails a case either.
     for (auto const& backend: BackendMatrix)
     {
-        auto inner = core::net::makeBackend(backend.kind);
+        auto inner = core::net::makeBackend(backend.kind).value_or(nullptr);
         if (!inner)
             continue;
         DYNAMIC_SECTION("backend=" << backend.name)

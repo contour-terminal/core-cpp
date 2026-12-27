@@ -78,7 +78,7 @@ TEST_CASE("runUntilIdle does not return while a closed listener's accept is stil
 {
     for (auto const& backend: BackendMatrix)
     {
-        auto source = core::net::makeBackend(backend.kind);
+        auto source = core::net::makeBackend(backend.kind).value_or(nullptr);
         if (!source)
             continue;
         DYNAMIC_SECTION("backend=" << backend.name)
@@ -107,7 +107,7 @@ TEST_CASE("runUntilIdle does not return while a closed socket's read is still qu
 {
     for (auto const& backend: BackendMatrix)
     {
-        auto source = core::net::makeBackend(backend.kind);
+        auto source = core::net::makeBackend(backend.kind).value_or(nullptr);
         if (!source)
             continue;
         DYNAMIC_SECTION("backend=" << backend.name)

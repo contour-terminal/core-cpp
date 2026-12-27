@@ -209,10 +209,9 @@ class CORE_TUI_API TuiRuntime
     /// @param handle The native handle to wait on (must outlive the await).
     /// @param kind What @p handle is; a Windows SOCKET and a waitable HANDLE reach different wait
     ///        primitives and the backend cannot tell them apart from the value.
-    /// @return An awaitable resolving when @p handle is readable. It throws
-    ///         @c core::async::OperationCancelled if the flow is cancelled while parked, and
-    ///         @c core::net::FdRegistrationFailed — which the runtime's own awaitable used to
-    ///         flatten into a cancellation — if the backend refused the handle.
+    /// @return An awaitable resolving when @p handle is readable, or to why the backend refused the
+    ///         handle. It throws @c core::async::OperationCancelled if the flow is cancelled while
+    ///         parked.
     [[nodiscard]] net::WaitHandleAwaiter waitReadable(
         platform::NativeHandle handle, net::HandleKind kind = net::DefaultHandleKind) const noexcept
     {

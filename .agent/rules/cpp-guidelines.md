@@ -89,9 +89,6 @@ exemption short of an allowlist row that states its reason.
   - **Unrecoverable** means that no caller between the failure and `main()` has a meaningful
     alternative, so a value handed back would only be passed on by each of them, or ignored.
     Examples:
-    - `core::platform::Wakeup`'s constructor, when the operating system refuses the eventfd,
-      self-pipe or event because descriptors, handles or kernel memory are exhausted: no event
-      loop can run without its wakeup channel.
     - `core::testing::ScopedTempDir` and `ScopedWorkingDirectory`, when they cannot set up: a
       fixture that cannot set up must fail its test, and Catch2 reports a throw from a
       constructor as exactly that. An empty path handed back instead would put the test's files
@@ -99,7 +96,8 @@ exemption short of an allowlist row that states its reason.
     - Memory exhaustion, which the standard library reports as `std::bad_alloc`.
   - **Recoverable**, and so a value: anything a caller can expect in normal operation and handle.
     A file that does not exist, a permission refused, malformed input, a peer that closed, a
-    channel with nothing to read yet, a timeout, a full buffer, a busy resource. When in doubt,
+    channel with nothing to read yet, a timeout, a full buffer, a busy resource, and an object the
+    system has no descriptor or handle for (a factory answers it). When in doubt,
     it is recoverable: a caller that cannot go on can still treat a value as fatal, while a
     throw costs every other caller a `try` block.
   - **A precondition violation is neither**: it is an assertion, because there is no result the

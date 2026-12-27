@@ -263,7 +263,7 @@ From contour's `src/net/README.md` at `6777ff05`, as far as they hold here:
   loop keeps the timers and the ready queue. Every backend behaves the same, and
   `BackendParity_test.cpp` runs one scenario on each to keep it so.
 - **A registration that fails fails the awaitable; it never parks.** `waitReadable()` on a
-  descriptor the backend refused throws `FdRegistrationFailed` rather than suspending on an
+  descriptor the backend refused answers the refusal (`std::expected<void, NetError>`) rather than suspending on an
   interest nothing can resume. `setInterest()` is what reports a kernel's refusal — `attach()`
   only says that the handler and the backend are usable together, because kqueue has no
   "register with no filters" operation and so cannot answer more than that.
@@ -282,9 +282,9 @@ From contour's `src/net/README.md` at `6777ff05`, as far as they hold here:
   epoll and kqueue cannot report a closed one. A socket's `close()` resumes a flow parked on it on
   its normal path; its destructor resumes it with `OperationCancelled`, so the flow never reads the
   dead socket.
-- **I/O errors are `std::expected`.** Exceptions are `core::async::OperationCancelled`, for a
-  cancelled flow, `FdRegistrationFailed`, and the `std::runtime_error` of a backend that cannot
-  create its wakeup channel (descriptor exhaustion). That channel belongs to the backend, because
+- **Errors are `std::expected`.** That includes a backend or a loop the system has no descriptors for
+  (`makeDefaultBackend()`, `PlatformLoop::create()`). The one exception is
+  `core::async::OperationCancelled`, for a cancelled flow. The wakeup channel belongs to the backend, because
   `IoBackend::wake()` is the one member of the interface another thread may call, and it is what
   `EventLoop::post()` uses to break a wait in flight.
 - **No OpenSSL type crosses a header**, and `core-cpp.openssl-seam` refuses one that does -- a

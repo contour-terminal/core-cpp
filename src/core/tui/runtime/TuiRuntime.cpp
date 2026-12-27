@@ -167,15 +167,16 @@ async::Task<void> TuiRuntime::inputFlow()
     // on the loop once teardown has begun, whatever resumed it. See ~TuiRuntime.
     while (!_stopping)
     {
+        auto watched = std::expected<void, net::NetError> {};
         try
         {
-            co_await _loop.waitReadable(_inputHandle);
+            watched = co_await _loop.waitReadable(_inputHandle);
         }
         catch (async::OperationCancelled const&)
         {
             co_return;
         }
-        catch (net::FdRegistrationFailed const&)
+        if (!watched.has_value())
         {
             // The backend will not watch this handle -- it is closed, or the kernel refused the
             // filter. Returning is the only option that does not spin: re-parking would ask the
@@ -230,15 +231,16 @@ async::Task<void> TuiRuntime::resizeFlow()
     // on the loop once teardown has begun, whatever resumed it. See ~TuiRuntime.
     while (!_stopping)
     {
+        auto watched = std::expected<void, net::NetError> {};
         try
         {
-            co_await _loop.waitReadable(_resizeHandle);
+            watched = co_await _loop.waitReadable(_resizeHandle);
         }
         catch (async::OperationCancelled const&)
         {
             co_return;
         }
-        catch (net::FdRegistrationFailed const&)
+        if (!watched.has_value())
         {
             co_return;
         }
@@ -260,15 +262,16 @@ async::Task<void> TuiRuntime::interruptFlow()
     // on the loop once teardown has begun, whatever resumed it. See ~TuiRuntime.
     while (!_stopping)
     {
+        auto watched = std::expected<void, net::NetError> {};
         try
         {
-            co_await _loop.waitReadable(_options.interruptWakeup->nativeHandle());
+            watched = co_await _loop.waitReadable(_options.interruptWakeup->nativeHandle());
         }
         catch (async::OperationCancelled const&)
         {
             co_return;
         }
-        catch (net::FdRegistrationFailed const&)
+        if (!watched.has_value())
         {
             co_return;
         }
@@ -292,15 +295,16 @@ async::Task<void> TuiRuntime::signalFlow()
     // on the loop once teardown has begun, whatever resumed it. See ~TuiRuntime.
     while (!_stopping)
     {
+        auto watched = std::expected<void, net::NetError> {};
         try
         {
-            co_await _loop.waitReadable(_options.signalFd);
+            watched = co_await _loop.waitReadable(_options.signalFd);
         }
         catch (async::OperationCancelled const&)
         {
             co_return;
         }
-        catch (net::FdRegistrationFailed const&)
+        if (!watched.has_value())
         {
             co_return;
         }

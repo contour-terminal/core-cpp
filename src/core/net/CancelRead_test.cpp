@@ -259,7 +259,7 @@ TEST_CASE("cancelRead retrieves a parked read and leaves the socket usable", "[n
 {
     for (auto const& backend: BackendMatrix)
     {
-        auto source = core::net::makeBackend(backend.kind);
+        auto source = core::net::makeBackend(backend.kind).value_or(nullptr);
         if (!source)
             continue;
         DYNAMIC_SECTION("backend=" << backend.name)
@@ -297,7 +297,7 @@ TEST_CASE("cancelRead with nothing parked disturbs nothing", "[net][socket][canc
     // already resolved, and that must not reach into whatever came after it.
     for (auto const& backend: BackendMatrix)
     {
-        auto source = core::net::makeBackend(backend.kind);
+        auto source = core::net::makeBackend(backend.kind).value_or(nullptr);
         if (!source)
             continue;
         DYNAMIC_SECTION("backend=" << backend.name)
@@ -342,7 +342,7 @@ TEST_CASE("A second cancelRead in a row leaves the watch the retired flow arms a
     // left parked until something meant for it arrives.
     for (auto const& backend: BackendMatrix)
     {
-        auto source = core::net::makeBackend(backend.kind);
+        auto source = core::net::makeBackend(backend.kind).value_or(nullptr);
         if (!source)
             continue;
         DYNAMIC_SECTION("backend=" << backend.name)
@@ -383,7 +383,7 @@ TEST_CASE("A read retired while its own stop is pending leaves the next read unt
     // answer must not outlive it: the NEXT read, woken by a real byte, returns the byte.
     for (auto const& backend: BackendMatrix)
     {
-        auto source = core::net::makeBackend(backend.kind);
+        auto source = core::net::makeBackend(backend.kind).value_or(nullptr);
         if (!source)
             continue;
         DYNAMIC_SECTION("backend=" << backend.name)
@@ -423,7 +423,7 @@ TEST_CASE("A read on a flow already stopped unwinds inside that flow, never past
     // `readUnderToken`'s own `catch`; a throw that passed it would reach `blockOn` instead.
     for (auto const& backend: BackendMatrix)
     {
-        auto source = core::net::makeBackend(backend.kind);
+        auto source = core::net::makeBackend(backend.kind).value_or(nullptr);
         if (!source)
             continue;
         DYNAMIC_SECTION("backend=" << backend.name)

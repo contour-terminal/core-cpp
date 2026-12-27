@@ -12,12 +12,16 @@
 /// returns from `wait()`, which reads as a hang at shutdown and nowhere else.
 
 #include <core/net/IoBackend.hpp>
+#include <core/net/NetError.hpp>
+#include <core/platform/PlatformError.hpp>
 #include <core/platform/SystemPipe.hpp>
 
 #include <array>
 #include <cstddef>
+#include <expected>
 #include <memory>
-#include <stdexcept>
+#include <string>
+#include <tuple>
 #include <utility>
 
 namespace core::net::detail
@@ -31,25 +35,30 @@ namespace core::net::detail
 class WakeupChannel
 {
   public:
-    /// Creates the channel.
-    /// @throws std::runtime_error under descriptor or handle exhaustion. Deliberately
-    ///         not a @c std::expected: a backend whose wakeup silently failed would
-    ///         deadlock the first time another thread tried to stop it, and there is
-    ///         no useful thing for a caller to do about it here
-    ///         (`.agent/rules/cpp-guidelines.md`, on unrecoverable conditions).
-    WakeupChannel()
+    /// Opens the pipe a channel is made over. Before the channel rather than in its constructor, so
+    /// that descriptor or handle exhaustion is a value and a channel that exists always works: a
+    /// backend whose wakeup silently failed would deadlock the first time another thread tried to
+    /// stop it.
+    /// @return The pipe, or @c NetErrorCode::ResourceExhausted.
+    [[nodiscard]] static std::expected<std::unique_ptr<platform::SystemPipe>, NetError> openPipe()
     {
-        auto pipe = platform::createSystemPipe();
-        if (!pipe)
-            throw std::runtime_error("core::net: cannot create the backend wakeup channel "
-                                     "(descriptor exhaustion?)");
-        _pipe = std::move(*pipe);
-        _handler = ReadinessHandler { .handle = _pipe->waitHandle(),
-                                      .kind = DefaultHandleKind,
-                                      .owner = this,
-                                      .onReadable = &WakeupChannel::drain,
-                                      .onWritable = nullptr,
-                                      .onError = nullptr };
+        return platform::createSystemPipe().transform_error([](platform::PlatformError error) {
+            return makeNetError(NetErrorCode::ResourceExhausted,
+                                0,
+                                "the backend's wakeup channel: " + std::string { platform::toString(error) });
+        });
+    }
+
+    /// @param pipe What @c openPipe answered.
+    explicit WakeupChannel(std::unique_ptr<platform::SystemPipe> pipe) noexcept:
+        _pipe { std::move(pipe) },
+        _handler { .handle = _pipe->waitHandle(),
+                   .kind = DefaultHandleKind,
+                   .owner = this,
+                   .onReadable = &WakeupChannel::drain,
+                   .onWritable = nullptr,
+                   .onError = nullptr }
+    {
     }
 
     WakeupChannel(WakeupChannel const&) = delete;

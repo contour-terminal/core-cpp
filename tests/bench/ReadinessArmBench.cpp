@@ -130,7 +130,7 @@ int main(int argc, char const* argv[])
         "readiness arm: {} cycles x {} repetitions, descriptor limit {}", cycles, repetitions, descriptors);
     for (auto const& measured: Backends)
     {
-        auto backend = core::net::makeBackend(measured.kind);
+        auto backend = core::net::makeBackend(measured.kind).value_or(nullptr);
         if (!backend)
             continue;
         for (auto const resident: ResidentCounts)

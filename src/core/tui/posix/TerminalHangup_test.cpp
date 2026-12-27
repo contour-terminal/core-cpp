@@ -155,7 +155,7 @@ TEST_CASE("core-cpp#49: a pty whose master closed ends the runtime's input withi
         auto terminal = core::tui::Terminal { std::make_unique<core::tui::MockTerminalOutput>() };
         auto production = core::tui::runtime::TerminalInputSource { terminal };
         auto source = CountingInputSource { production };
-        auto const backend = core::net::makeDefaultBackend();
+        auto const backend = core::net::makeDefaultBackend().value();
         auto loop = core::net::EventLoop { *backend };
         {
             auto runtime = core::tui::runtime::TuiRuntime { loop, source };

@@ -116,7 +116,11 @@ async::Task<std::expected<std::unique_ptr<ISocket>, NetError>> connectUnix(Event
     {
         try
         {
-            co_await loop->waitWritable(fd);
+            if (auto watched = co_await loop->waitWritable(fd); !watched.has_value())
+            {
+                discardSocket(loop, fd);
+                co_return std::unexpected(std::move(watched.error()));
+            }
         }
         catch (async::OperationCancelled const&)
         {

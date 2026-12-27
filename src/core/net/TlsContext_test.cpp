@@ -85,7 +85,7 @@ struct PeerView
 
 PeerView presentTo(core::net::ITlsContext& context)
 {
-    auto const backend = core::net::makeDefaultBackend();
+    auto const backend = core::net::makeDefaultBackend().value();
     auto loop = core::net::EventLoop { *backend };
     auto pair = core::net::testing::makeSocketPair(loop);
     REQUIRE(pair.has_value());
@@ -294,7 +294,7 @@ TEST_CASE("makeTlsServerContextFromFiles loads a chain and refuses what it canno
 
 TEST_CASE("wrapTls encrypts only when a context is configured", "[net][tls][context]")
 {
-    auto const backend = core::net::makeDefaultBackend();
+    auto const backend = core::net::makeDefaultBackend().value();
     auto loop = core::net::EventLoop { *backend };
     auto pair = core::net::testing::makeSocketPair(loop);
     REQUIRE(pair.has_value());

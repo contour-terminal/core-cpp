@@ -45,7 +45,7 @@ Task<void> waitOnce(EventLoop* loop, int fd, Outcome* out)
 {
     try
     {
-        co_await loop->waitReadable(fd);
+        std::ignore = co_await loop->waitReadable(fd);
         out->resolved = true;
     }
     catch (OperationCancelled const&)
@@ -77,7 +77,7 @@ TEST_CASE("runUntilIdle does not return while a closed descriptor's waitReadable
     {
         for (auto const& policy: Policies)
         {
-            auto source = core::net::makeBackend(backend.kind);
+            auto source = core::net::makeBackend(backend.kind).value_or(nullptr);
             if (!source)
                 continue;
             DYNAMIC_SECTION("backend=" << backend.name << " policy=" << policy.name)

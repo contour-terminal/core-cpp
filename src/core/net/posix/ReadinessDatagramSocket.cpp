@@ -172,7 +172,8 @@ namespace
                     co_return std::unexpected(socketError(error, "recvmsg"));
                 // The stop path: a cancelled flow throws out of this wait. Nothing was taken from
                 // the kernel yet, so a datagram that arrived meanwhile is the next receive's.
-                co_await self->_loop.waitReadable(self->_fd);
+                if (auto watched = co_await self->_loop.waitReadable(self->_fd); !watched.has_value())
+                    co_return std::unexpected(std::move(watched.error()));
             }
         }
 
@@ -202,7 +203,8 @@ namespace
                 }
                 if (auto const error = errno; !detail::isWouldBlock(error))
                     co_return std::unexpected(socketError(error, "sendto"));
-                co_await self->_loop.waitWritable(self->_fd);
+                if (auto watched = co_await self->_loop.waitWritable(self->_fd); !watched.has_value())
+                    co_return std::unexpected(std::move(watched.error()));
             }
         }
 

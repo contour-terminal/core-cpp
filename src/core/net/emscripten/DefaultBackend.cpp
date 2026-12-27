@@ -7,8 +7,10 @@
 /// one here — which is how no `#ifdef` chooses a backend (Ruling R40).
 #include <core/net/HostDrivenBackend.hpp>
 #include <core/net/IoBackend.hpp>
+#include <core/net/detail/BackendNotBuilt.hpp>
 #include <core/net/emscripten/EmscriptenHostScheduler.hpp>
 
+#include <expected>
 #include <memory>
 
 namespace core::net
@@ -37,7 +39,7 @@ BackendKind preferredBackendKind() noexcept
     return BackendKind::HostDriven;
 }
 
-std::unique_ptr<IoBackend> makeBackend(BackendKind kind)
+std::expected<std::unique_ptr<IoBackend>, NetError> makeBackend(BackendKind kind)
 {
     switch (kind)
     {
@@ -55,14 +57,14 @@ std::unique_ptr<IoBackend> makeBackend(BackendKind kind)
 
         // Test doubles: a case constructs the one it wants — see posix/DefaultBackend.cpp.
         case BackendKind::Scripted:
-        case BackendKind::Null: return nullptr;
+        case BackendKind::Null: return std::unexpected(detail::backendNotBuilt());
 
         case BackendKind::Last: break;
     }
-    return nullptr;
+    return std::unexpected(detail::backendNotBuilt());
 }
 
-std::unique_ptr<IoBackend> makeDefaultBackend()
+std::expected<std::unique_ptr<IoBackend>, NetError> makeDefaultBackend()
 {
     return std::make_unique<HostDrivenBackend>(browserHost());
 }

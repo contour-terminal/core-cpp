@@ -146,7 +146,7 @@ TEST_CASE("listenUnix + connectUnix echo over a socket file", "[net][unix]")
     auto const socketDir = tmp.path / "sockets";
     auto const socketPath = (socketDir / "default").string();
 
-    auto const source = core::net::makeDefaultBackend();
+    auto const source = core::net::makeDefaultBackend().value();
     auto loop = EventLoop { *source };
 
     auto listener = core::net::listenUnix(loop, socketPath);
@@ -189,7 +189,7 @@ TEST_CASE("a stale socket file is unlinked before rebinding", "[net][unix]")
     REQUIRE(std::filesystem::exists(socketPath)); // the corpse is in the way
 
     // Without the pre-bind unlink, bind() would fail with EADDRINUSE here.
-    auto const source = core::net::makeDefaultBackend();
+    auto const source = core::net::makeDefaultBackend().value();
     auto loop = EventLoop { *source };
     auto listener = core::net::listenUnix(loop, socketPath);
     REQUIRE(listener.has_value());
@@ -205,7 +205,7 @@ TEST_CASE("a live server on the path is not hijacked", "[net][unix]")
     auto const socketDir = tmp.path / "run";
     auto const socketPath = (socketDir / "default").string();
 
-    auto const source = core::net::makeDefaultBackend();
+    auto const source = core::net::makeDefaultBackend().value();
     auto loop = EventLoop { *source };
 
     auto first = core::net::listenUnix(loop, socketPath);
@@ -242,7 +242,7 @@ TEST_CASE("a closing listener removes only the socket file it bound", "[net][uni
     auto const tmp = TempDir {};
     auto const socketPath = tmp.path / "run" / "default";
 
-    auto const source = core::net::makeDefaultBackend();
+    auto const source = core::net::makeDefaultBackend().value();
     auto loop = EventLoop { *source };
 
     auto first = core::net::UnixListener::bind(loop, socketPath);
@@ -286,7 +286,7 @@ TEST_CASE("a world-accessible socket directory is refused", "[net][unix]")
     auto const check = core::net::ensureOwnedPrivateDirectory(socketDir);
     REQUIRE_FALSE(check.has_value());
 
-    auto const source = core::net::makeDefaultBackend();
+    auto const source = core::net::makeDefaultBackend().value();
     auto loop = EventLoop { *source };
     auto listener = core::net::listenUnix(loop, (socketDir / "default").string());
     REQUIRE_FALSE(listener.has_value());
@@ -313,7 +313,7 @@ TEST_CASE("a socket path with no directory component binds in the current direct
     auto const tmp = TempDir {};
     auto const cwd = ScopedWorkingDirectory { tmp.path };
 
-    auto const source = core::net::makeDefaultBackend();
+    auto const source = core::net::makeDefaultBackend().value();
     auto loop = EventLoop { *source };
     auto listener = core::net::listenUnix(loop, "relative.sock");
     REQUIRE(listener.has_value());
@@ -343,7 +343,7 @@ TEST_CASE("a non-directory socket parent is refused", "[net][unix]")
 TEST_CASE("connectUnix to a missing socket reports connection refused", "[net][unix]")
 {
     auto const tmp = TempDir {};
-    auto const source = core::net::makeDefaultBackend();
+    auto const source = core::net::makeDefaultBackend().value();
     auto loop = EventLoop { *source };
 
     auto failed = false;

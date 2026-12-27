@@ -151,7 +151,7 @@ TEST_CASE("A loopback connection reports each end's port from both sides", "[net
     auto const host = GENERATE(std::string { "127.0.0.1" }, std::string { "::1" });
     auto const family = host == "::1" ? AddressFamily::Ipv6 : AddressFamily::Ipv4;
 
-    auto backend = core::net::makeDefaultBackend();
+    auto backend = core::net::makeDefaultBackend().value();
     auto loop = EventLoop { *backend };
     auto listener = core::net::listen(loop, host, 0);
     if (!listener.has_value() && family == AddressFamily::Ipv6)
@@ -288,7 +288,7 @@ TEST_CASE("A decorator forwards the TLS session of the socket it decorates",
     // `http` reads a connection's TLS failure and ALPN through `ISocket::tlsSession()`, whatever
     // decorates the TLS socket by then. A decorator that answered the base's null would make a
     // TLS connection look like a plaintext one.
-    auto backend = core::net::makeDefaultBackend();
+    auto backend = core::net::makeDefaultBackend().value();
     auto loop = EventLoop { *backend };
     auto pair = core::net::testing::makeSocketPair(loop);
     REQUIRE(pair.has_value());

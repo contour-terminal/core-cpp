@@ -149,7 +149,7 @@ TEST_CASE("An accepted socket carries TCP_NODELAY, as a dialled one does", "[net
 {
     for (auto const& backend: BackendMatrix)
     {
-        auto source = core::net::makeBackend(backend.kind);
+        auto source = core::net::makeBackend(backend.kind).value_or(nullptr);
         if (!source)
             continue; // not available on this platform
 
@@ -173,7 +173,7 @@ TEST_CASE("Buffer sizes asked of a listener reach every socket it accepts, and a
 {
     for (auto const& backend: BackendMatrix)
     {
-        auto source = core::net::makeBackend(backend.kind);
+        auto source = core::net::makeBackend(backend.kind).value_or(nullptr);
         if (!source)
             continue; // not available on this platform
 
@@ -200,7 +200,7 @@ TEST_CASE("Buffer sizes asked of a listener are on the listening socket, before 
 {
     for (auto const& backend: BackendMatrix)
     {
-        auto source = core::net::makeBackend(backend.kind);
+        auto source = core::net::makeBackend(backend.kind).value_or(nullptr);
         if (!source)
             continue; // not available on this platform
 
@@ -239,7 +239,7 @@ TEST_CASE("A server arms keepalive on an accepted socket, with the intervals it 
 {
     for (auto const& backend: BackendMatrix)
     {
-        auto source = core::net::makeBackend(backend.kind);
+        auto source = core::net::makeBackend(backend.kind).value_or(nullptr);
         if (!source)
             continue; // not available on this platform
 
@@ -277,7 +277,7 @@ TEST_CASE("Arming keepalive on a closed socket is BadHandle, and arms nothing",
 {
     for (auto const& backend: BackendMatrix)
     {
-        auto source = core::net::makeBackend(backend.kind);
+        auto source = core::net::makeBackend(backend.kind).value_or(nullptr);
         if (!source)
             continue;
 
@@ -344,7 +344,7 @@ TEST_CASE("A dial with KeepAlive::Yes arms keepalive on the dialled socket, with
 {
     for (auto const& backend: BackendMatrix)
     {
-        auto source = core::net::makeBackend(backend.kind);
+        auto source = core::net::makeBackend(backend.kind).value_or(nullptr);
         if (!source)
             continue; // not available on this platform
 

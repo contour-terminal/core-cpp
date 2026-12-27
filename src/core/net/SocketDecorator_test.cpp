@@ -73,7 +73,7 @@ TEST_CASE("A retired operation may destroy the socket it belonged to", "[net][so
 {
     for (auto const& backend: BackendMatrix)
     {
-        auto source = core::net::makeBackend(backend.kind);
+        auto source = core::net::makeBackend(backend.kind).value_or(nullptr);
         if (!source)
             continue;
         DYNAMIC_SECTION("backend=" << backend.name)
@@ -157,7 +157,7 @@ TEST_CASE("A decorator forwards the rule along with the verb", "[net][socket][de
     // touched that after completing — which is the same rule one layer up.
     for (auto const& backend: BackendMatrix)
     {
-        auto source = core::net::makeBackend(backend.kind);
+        auto source = core::net::makeBackend(backend.kind).value_or(nullptr);
         if (!source)
             continue;
         DYNAMIC_SECTION("backend=" << backend.name)
@@ -199,7 +199,7 @@ TEST_CASE("A decorator's close() touches nothing once a completion has run", "[n
     // between the two retirements, it goes on to call `close()` through a destroyed `_writeHalf`.
     for (auto const& backend: BackendMatrix)
     {
-        auto source = core::net::makeBackend(backend.kind);
+        auto source = core::net::makeBackend(backend.kind).value_or(nullptr);
         if (!source)
             continue;
         DYNAMIC_SECTION("backend=" << backend.name)

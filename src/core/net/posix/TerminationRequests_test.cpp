@@ -45,7 +45,7 @@ constexpr auto RequestDeadline = std::chrono::seconds { 5 };
 /// A loop over the platform's default backend, kept alive with it.
 struct Loop
 {
-    std::unique_ptr<core::net::IoBackend> backend = core::net::makeDefaultBackend();
+    std::unique_ptr<core::net::IoBackend> backend = core::net::makeDefaultBackend().value();
     EventLoop loop { *backend };
 };
 

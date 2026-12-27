@@ -116,7 +116,8 @@ Task<void> dialReporting(
 TEST_CASE("A ConnectEx dial connects, and its socket is usable for everything a connected one is",
           "[net][iocp][dial]")
 {
-    auto backend = IocpBackend {};
+    auto const owned = IocpBackend::create().value();
+    auto& backend = *owned;
     auto loop = EventLoop { backend };
     auto bound = core::net::listen(loop, core::net::ListenOptions { .host = "127.0.0.1" });
     REQUIRE(bound.has_value());
@@ -164,7 +165,8 @@ TEST_CASE("A refused ConnectEx is reported by its completion as ConnRefused", "[
     // The IOCP leg B8's hand-off asked for, and the equivalent of the readiness dial saying which
     // path a refusal took: the port held the ConnectEx while the dial was outstanding, so the
     // refusal came back as that operation's completion status -- never through SO_ERROR.
-    auto backend = IocpBackend {};
+    auto const owned = IocpBackend::create().value();
+    auto& backend = *owned;
     auto loop = EventLoop { backend };
     auto const port = closedPort(loop);
 
@@ -195,7 +197,8 @@ TEST_CASE("A ConnectEx dial's deadline cancels it, and the completion reports Ti
     // The completion is the single writer: the deadline asks for the ConnectEx back and the abort
     // that follows is what settles the dial. Settling at the deadline instead would leave the
     // real completion to arrive later into a wait that is gone.
-    auto backend = IocpBackend {};
+    auto const owned = IocpBackend::create().value();
+    auto& backend = *owned;
     auto loop = EventLoop { backend };
     auto const port = closedPort(loop);
 
@@ -219,7 +222,8 @@ TEST_CASE("A ConnectEx dial's deadline cancels it, and the completion reports Ti
 
 TEST_CASE("A stop cancels a ConnectEx dial in flight, by every route", "[net][iocp][dial][stop]")
 {
-    auto backend = IocpBackend {};
+    auto const owned = IocpBackend::create().value();
+    auto& backend = *owned;
     auto loop = EventLoop { backend };
     auto const port = closedPort(loop);
 

@@ -16,7 +16,7 @@
 #include <optional>
 #include <ranges>
 #include <span>
-#include <stdexcept>
+#include <utility>
 
 #include <unistd.h>
 
@@ -54,19 +54,29 @@ namespace
     }
 } // namespace
 
-KqueueBackend::KqueueBackend(): _kq { ::kqueue() }
+std::expected<std::unique_ptr<KqueueBackend>, NetError> KqueueBackend::create()
 {
-    // A backend whose kqueue failed to materialise reports `good() == false` and is
-    // discarded by makeBackend, which falls back to poll(2).
-    if (_kq < 0)
-        return;
+    auto instance = platform::UniqueFd { ::kqueue() };
+    if (!instance.isOpen())
+        return std::unexpected { detail::socketError(errno, "kqueue") };
+    return detail::WakeupChannel::openPipe().and_then(
+        [&](std::unique_ptr<platform::SystemPipe> pipe)
+            -> std::expected<std::unique_ptr<KqueueBackend>, NetError> {
+            auto backend = std::make_unique<KqueueBackend>(std::move(instance), std::move(pipe));
+            // The wakeup channel goes through the ordinary attach/setInterest path, so the path
+            // shutdown depends on is the path every case exercises. A loop that cannot be woken
+            // across threads deadlocks at shutdown with no message, so a refusal here is a backend
+            // that was not made.
+            auto& wakeup = backend->_wakeup.handler();
+            return backend->attach(wakeup)
+                .and_then([&] { return backend->setInterest(wakeup, Interest::Read); })
+                .transform([&] { return std::move(backend); });
+        });
+}
 
-    // The wakeup channel goes through the ordinary attach/setInterest path, so the
-    // path shutdown depends on is the path every case exercises. Its failure is not
-    // survivable and not reportable from here: a loop that cannot be woken across
-    // threads deadlocks at shutdown with no message.
-    if (!attach(_wakeup.handler()) || !setInterest(_wakeup.handler(), Interest::Read))
-        throw std::runtime_error("core::net::KqueueBackend: cannot register the wakeup channel");
+KqueueBackend::KqueueBackend(platform::UniqueFd instance, std::unique_ptr<platform::SystemPipe> wakeupPipe):
+    _wakeup { std::move(wakeupPipe) }, _kq { std::move(instance) }
+{
 }
 
 KqueueBackend::~KqueueBackend()
@@ -76,15 +86,10 @@ KqueueBackend::~KqueueBackend()
     for (auto const& [handler, registration]: _registrations)
         if (registration.owned)
             ::close(registration.watched);
-    if (_kq >= 0)
-        ::close(_kq);
 }
 
 std::expected<void, NetError> KqueueBackend::attach(ReadinessHandler& handler)
 {
-    if (_kq < 0)
-        return std::unexpected { makeNetError(
-            NetErrorCode::SystemError, 0, "KqueueBackend::attach: no kqueue") };
     if (handler.handle == platform::InvalidHandle)
         return std::unexpected { makeNetError(NetErrorCode::BadHandle, 0, "KqueueBackend::attach") };
     // Refused by name rather than handed to the kernel: the handle of a completion registration is
@@ -143,7 +148,7 @@ std::expected<void, NetError> KqueueBackend::arm(ReadinessHandler& handler,
                &handler);
 
     auto results = std::array<struct kevent, interests.size()> {};
-    auto const applied = ::kevent(_kq,
+    auto const applied = ::kevent(_kq.get(),
                                   changes.data(),
                                   static_cast<int>(changes.size()),
                                   results.data(),
@@ -221,7 +226,7 @@ void KqueueBackend::disarm(Registration& registration) noexcept
            0,
            nullptr);
     auto results = std::array<struct kevent, 2> {};
-    static_cast<void>(::kevent(_kq,
+    static_cast<void>(::kevent(_kq.get(),
                                changes.data(),
                                static_cast<int>(changes.size()),
                                results.data(),
@@ -263,14 +268,12 @@ void KqueueBackend::detach(ReadinessHandler& handler) noexcept
 
 WaitResult KqueueBackend::wait(std::optional<platform::SteadyDuration> timeout)
 {
-    if (_kq < 0)
-        return WaitResult {};
-
     auto const deadline = toTimespec(timeout);
     auto const* const deadlinePtr = deadline.has_value() ? &*deadline : nullptr;
 
     auto events = std::array<struct kevent, ReadyBatchSize> {};
-    auto const ready = ::kevent(_kq, nullptr, 0, events.data(), static_cast<int>(events.size()), deadlinePtr);
+    auto const ready =
+        ::kevent(_kq.get(), nullptr, 0, events.data(), static_cast<int>(events.size()), deadlinePtr);
     if (ready <= 0)
         // 0: timed out. <0: EINTR or an error — nothing ready this round.
         // Level-triggered filters re-report a still-ready descriptor on the next wait.

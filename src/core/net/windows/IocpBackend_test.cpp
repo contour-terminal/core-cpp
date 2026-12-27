@@ -220,7 +220,8 @@ TEST_CASE("IocpBackend reports a waitable handle through either bridge", "[net][
     auto const bridge = GENERATE(IocpBackend::WaitBridge::Auto, IocpBackend::WaitBridge::Threadpool);
     CAPTURE(bridge == IocpBackend::WaitBridge::Auto ? "auto" : "threadpool");
 
-    auto backend = IocpBackend { bridge };
+    auto const owned = IocpBackend::create(bridge).value();
+    auto& backend = *owned;
     auto event = OwnedEvent {};
     REQUIRE(event.get() != nullptr);
 
@@ -258,7 +259,8 @@ TEST_CASE("an IocpBackend registration still ready is reported on the next wait 
     // measured rather than assumed — deleting the re-arm left all 166 cases green — so
     // this case exists because its absence was invisible.
     auto const bridge = GENERATE(IocpBackend::WaitBridge::Auto, IocpBackend::WaitBridge::Threadpool);
-    auto backend = IocpBackend { bridge };
+    auto const owned = IocpBackend::create(bridge).value();
+    auto& backend = *owned;
     auto event = OwnedEvent {};
     REQUIRE(event.get() != nullptr);
 
@@ -306,7 +308,8 @@ TEST_CASE("a muted IocpBackend registration is silent, and unmuting it reports a
     // completion is still coming; this one pins the behaviour, that one pins the
     // mechanism.
     auto const bridge = GENERATE(IocpBackend::WaitBridge::Auto, IocpBackend::WaitBridge::Threadpool);
-    auto backend = IocpBackend { bridge };
+    auto const owned = IocpBackend::create(bridge).value();
+    auto& backend = *owned;
     auto event = OwnedEvent {};
     REQUIRE(event.get() != nullptr);
 
@@ -348,7 +351,8 @@ TEST_CASE("a muted IocpBackend socket registration drops the completion already 
     // that has been retired, which is the state "mute means silent" has to survive.
     // Dropping the `node->retired` term in `consumeCompletion` turns this red and
     // nothing else.
-    auto backend = IocpBackend {};
+    auto const owned = IocpBackend::create().value();
+    auto& backend = *owned;
     auto pair = LoopbackPair {};
     if (!pair.valid())
         SKIP("could not create a loopback socket pair on this machine");
@@ -394,11 +398,11 @@ TEST_CASE("the IocpBackend wait-completion-packet probe answers, and the fallbac
     auto const probed = core::net::detail::waitCompletionPacketsAvailable();
     INFO("NtAssociateWaitCompletionPacket available: " << probed);
 
-    auto const automatic = IocpBackend { IocpBackend::WaitBridge::Auto };
-    auto const forced = IocpBackend { IocpBackend::WaitBridge::Threadpool };
+    auto const automatic = IocpBackend::create(IocpBackend::WaitBridge::Auto).value();
+    auto const forced = IocpBackend::create(IocpBackend::WaitBridge::Threadpool).value();
 
-    CHECK(automatic.usesWaitCompletionPackets() == probed);
-    CHECK_FALSE(forced.usesWaitCompletionPackets());
+    CHECK(automatic->usesWaitCompletionPackets() == probed);
+    CHECK_FALSE(forced->usesWaitCompletionPackets());
 
     if (!probed)
         WARN("this machine has no NtAssociateWaitCompletionPacket, so both bridge settings "
@@ -420,7 +424,8 @@ TEST_CASE("an IocpBackend completion that arrives after its handler is gone touc
     // retirement checks leaves it green, measured under AddressSanitizer. The socket
     // form below it is the deterministic one, because `CancelIoEx` removes nothing.
     auto const bridge = GENERATE(IocpBackend::WaitBridge::Auto, IocpBackend::WaitBridge::Threadpool);
-    auto backend = IocpBackend { bridge };
+    auto const owned = IocpBackend::create(bridge).value();
+    auto& backend = *owned;
     auto event = OwnedEvent {};
     REQUIRE(event.get() != nullptr);
 
@@ -464,7 +469,8 @@ TEST_CASE("an IocpBackend socket completion that arrives after its handler is fr
     //
     // The probe is on the heap and really deleted, so the sanitizer has a shadow for it;
     // a stack probe left standing would make this green against the defect.
-    auto backend = IocpBackend {};
+    auto const owned = IocpBackend::create().value();
+    auto& backend = *owned;
     auto pair = LoopbackPair {};
     if (!pair.valid())
         SKIP("could not create a loopback socket pair on this machine");
@@ -520,7 +526,8 @@ TEST_CASE("an IocpBackend destroyed with a packet in flight gives every share ba
     auto held = core::net::detail::ReadinessSlotRef {};
 
     {
-        auto backend = IocpBackend {};
+        auto const owned = IocpBackend::create().value();
+        auto& backend = *owned;
         REQUIRE(backend.attach(probe.handler).has_value());
         REQUIRE(backend.setInterest(probe.handler, Interest::Read).has_value());
         REQUIRE(backend.outstandingOperations() == 1);
@@ -550,7 +557,8 @@ TEST_CASE("IocpBackend reports socket readability through a zero-byte receive",
 {
     // `HandleKind::Socket`, which no other backend can be handed: a SOCKET is not a
     // waitable object, so this is the one bridge that has no parity case to hide in.
-    auto backend = IocpBackend {};
+    auto const owned = IocpBackend::create().value();
+    auto& backend = *owned;
     auto pair = LoopbackPair {};
     if (!pair.valid())
         SKIP("could not create a loopback socket pair on this machine");
@@ -588,7 +596,8 @@ TEST_CASE("IocpBackend reports socket readability through a zero-byte receive",
 TEST_CASE("IocpBackend reports socket writability through WSAEventSelect",
           "[net][backend][windows][iocp][loopback]")
 {
-    auto backend = IocpBackend {};
+    auto const owned = IocpBackend::create().value();
+    auto& backend = *owned;
     auto pair = LoopbackPair {};
     if (!pair.valid())
         SKIP("could not create a loopback socket pair on this machine");
@@ -614,7 +623,8 @@ TEST_CASE("IocpBackend refuses a POSIX descriptor rather than waiting on nothing
     // object for. Accepting it would park a flow on a registration nothing can ever
     // report, which is a hang with no message — the same failure
     // `HostDrivenBackend::attach` refuses for its own reason.
-    auto backend = IocpBackend {};
+    auto const owned = IocpBackend::create().value();
+    auto& backend = *owned;
     auto event = OwnedEvent {};
     REQUIRE(event.get() != nullptr);
 
@@ -626,7 +636,8 @@ TEST_CASE("IocpBackend refuses a POSIX descriptor rather than waiting on nothing
 
 TEST_CASE("IocpBackend's port is the one place a handle is associated", "[net][backend][windows][iocp]")
 {
-    auto backend = IocpBackend {};
+    auto const owned = IocpBackend::create().value();
+    auto& backend = *owned;
     auto* const port = backend.completionPort();
     REQUIRE(port != nullptr);
     CHECK(port->nativeHandle() != nullptr);
@@ -660,7 +671,8 @@ TEST_CASE("an IocpBackend wake ends a wait, and one raised before the wait is no
     // The wake is the port itself here rather than the self-pipe every other blocking
     // backend needs, so the promise `detail::WakeupChannel` makes has to be re-made:
     // a wake with no wait in flight is not lost.
-    auto backend = IocpBackend {};
+    auto const owned = IocpBackend::create().value();
+    auto& backend = *owned;
 
     backend.wake();
     auto const before = std::chrono::steady_clock::now();

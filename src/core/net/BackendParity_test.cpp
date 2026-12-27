@@ -30,6 +30,7 @@
 #include <core/net/HostDrivenBackend.hpp>
 #include <core/net/ISocket.hpp>
 #include <core/net/IoBackend.hpp>
+#include <core/net/PlatformLoop.hpp>
 #include <core/net/Sockets.hpp>
 #include <core/net/detail/ReadyBatch.hpp>
 #include <core/net/detail/ScopeGuard.hpp>
@@ -38,6 +39,7 @@
 #include <core/net/testing/ManualHostScheduler.hpp>
 #include <core/platform/Clock.hpp>
 #include <core/platform/SystemPipe.hpp>
+#include <core/platform/Wakeup.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -78,7 +80,7 @@ namespace
 /// Writes to a pipe, then waits for the read end to become readable.
 Task<void> waitThenRead(EventLoop* loop, core::platform::SystemPipe* pipe, bool* observed)
 {
-    co_await loop->waitReadable(pipe->waitHandle());
+    std::ignore = co_await loop->waitReadable(pipe->waitHandle());
     auto byte = std::array<std::byte, 1> {};
     auto const got = pipe->read(byte.data(), byte.size());
     *observed = got.has_value() && got->bytesRead() == 1;
@@ -437,7 +439,7 @@ TEST_CASE("every backend reports pipe readability", "[net][backend][parity]")
 {
     for (auto const& entry: BackendMatrix)
     {
-        auto const backend = core::net::makeBackend(entry.kind);
+        auto const backend = core::net::makeBackend(entry.kind).value_or(nullptr);
         if (!backend)
             continue; // not available on this platform
 
@@ -461,7 +463,7 @@ TEST_CASE("every backend drives a socket round-trip", "[net][backend][parity]")
 {
     for (auto const& entry: BackendMatrix)
     {
-        auto const backend = core::net::makeBackend(entry.kind);
+        auto const backend = core::net::makeBackend(entry.kind).value_or(nullptr);
         if (!backend)
             continue;
 
@@ -482,7 +484,7 @@ TEST_CASE("every backend serves a loopback listener", "[net][backend][parity]")
 {
     for (auto const& entry: BackendMatrix)
     {
-        auto const backend = core::net::makeBackend(entry.kind);
+        auto const backend = core::net::makeBackend(entry.kind).value_or(nullptr);
         if (!backend)
             continue;
 
@@ -519,7 +521,7 @@ TEST_CASE("closing a socket resumes a parked reader on every backend", "[net][ba
     // what catches a source that holds a descriptor the socket thinks it closed.
     for (auto const& entry: BackendMatrix)
     {
-        auto const backend = core::net::makeBackend(entry.kind);
+        auto const backend = core::net::makeBackend(entry.kind).value_or(nullptr);
         if (!backend)
             continue;
 
@@ -543,7 +545,7 @@ TEST_CASE("closing a socket resumes a parked writer on every backend", "[net][ba
     // that only routed the read side of a close would hang here instead.
     for (auto const& entry: BackendMatrix)
     {
-        auto const backend = core::net::makeBackend(entry.kind);
+        auto const backend = core::net::makeBackend(entry.kind).value_or(nullptr);
         if (!backend)
             continue;
 
@@ -569,7 +571,7 @@ TEST_CASE("closing a socket resumes BOTH flows parked on it on every backend",
     // peer's connection open past the close it was supposed to end.
     for (auto const& entry: BackendMatrix)
     {
-        auto const backend = core::net::makeBackend(entry.kind);
+        auto const backend = core::net::makeBackend(entry.kind).value_or(nullptr);
         if (!backend)
             continue;
 
@@ -596,7 +598,7 @@ TEST_CASE("closing a socket wakes only the flows parked on it", "[net][backend][
     // that had nothing to give.
     for (auto const& entry: BackendMatrix)
     {
-        auto const backend = core::net::makeBackend(entry.kind);
+        auto const backend = core::net::makeBackend(entry.kind).value_or(nullptr);
         if (!backend)
             continue;
 
@@ -626,7 +628,7 @@ TEST_CASE("closing a socket with nothing parked leaves the loop usable", "[net][
     // it -- or spin delivering a wake nobody claims.
     for (auto const& entry: BackendMatrix)
     {
-        auto const backend = core::net::makeBackend(entry.kind);
+        auto const backend = core::net::makeBackend(entry.kind).value_or(nullptr);
         if (!backend)
             continue;
 
@@ -651,7 +653,7 @@ TEST_CASE("a close-wake does not swallow a pending timer", "[net][backend][parit
     // never come, because blockOn exits as soon as its root flow is done.
     for (auto const& entry: BackendMatrix)
     {
-        auto const backend = core::net::makeBackend(entry.kind);
+        auto const backend = core::net::makeBackend(entry.kind).value_or(nullptr);
         if (!backend)
             continue;
 
@@ -679,7 +681,7 @@ TEST_CASE("destroying a socket under a parked reader cancels it", "[net][backend
     // without ever re-entering its body. Run under ASan, this case is the guard.
     for (auto const& entry: BackendMatrix)
     {
-        auto const backend = core::net::makeBackend(entry.kind);
+        auto const backend = core::net::makeBackend(entry.kind).value_or(nullptr);
         if (!backend)
             continue;
 
@@ -705,7 +707,7 @@ TEST_CASE("destroying a listener under a parked accept cancels it", "[net][backe
     // catch without touching either.
     for (auto const& entry: BackendMatrix)
     {
-        auto const backend = core::net::makeBackend(entry.kind);
+        auto const backend = core::net::makeBackend(entry.kind).value_or(nullptr);
         if (!backend)
             continue;
 
@@ -733,7 +735,7 @@ TEST_CASE("a close recorded before the loop dies resumes its flow exactly once",
     // on freed memory.
     for (auto const& entry: BackendMatrix)
     {
-        auto const backend = core::net::makeBackend(entry.kind);
+        auto const backend = core::net::makeBackend(entry.kind).value_or(nullptr);
         if (!backend)
             continue;
 
@@ -766,7 +768,7 @@ TEST_CASE("closing every listener and then requesting stop resumes each accept o
     // request_stop() queued it a second time.
     for (auto const& entry: BackendMatrix)
     {
-        auto const backend = core::net::makeBackend(entry.kind);
+        auto const backend = core::net::makeBackend(entry.kind).value_or(nullptr);
         if (!backend)
             continue;
 
@@ -806,7 +808,7 @@ TEST_CASE("a close-woken flow may request stop while a sibling is still queued",
     // NOT push it again.
     for (auto const& entry: BackendMatrix)
     {
-        auto const backend = core::net::makeBackend(entry.kind);
+        auto const backend = core::net::makeBackend(entry.kind).value_or(nullptr);
         if (!backend)
             continue;
 
@@ -840,7 +842,7 @@ TEST_CASE("a peer's close is delivered as EOF on every backend", "[net][backend]
     // reports EOF.
     for (auto const& entry: BackendMatrix)
     {
-        auto const backend = core::net::makeBackend(entry.kind);
+        auto const backend = core::net::makeBackend(entry.kind).value_or(nullptr);
         if (!backend)
             continue;
 
@@ -960,7 +962,7 @@ Task<void> recordDispatchStateOnResume(EventLoop* loop,
                                        core::platform::NativeHandle handle,
                                        bool* insideDispatch)
 {
-    co_await loop->waitReadable(handle);
+    std::ignore = co_await loop->waitReadable(handle);
     *insideDispatch = core::net::detail::readinessDispatchInFlight();
 }
 
@@ -970,7 +972,7 @@ TEST_CASE("an attached handler is dispatched to, and a detached one is not", "[n
 {
     for (auto const& entry: BackendMatrix)
     {
-        auto const backend = core::net::makeBackend(entry.kind);
+        auto const backend = core::net::makeBackend(entry.kind).value_or(nullptr);
         if (!backend)
             continue;
 
@@ -1006,7 +1008,7 @@ TEST_CASE("a muted registration is dispatched to by no backend", "[net][backend]
     // this pins.
     for (auto const& entry: BackendMatrix)
     {
-        auto const backend = core::net::makeBackend(entry.kind);
+        auto const backend = core::net::makeBackend(entry.kind).value_or(nullptr);
         if (!backend)
             continue;
 
@@ -1074,7 +1076,7 @@ TEST_CASE("a muted registration stays silent when its peer hangs up", "[net][bac
     // case above covers.
     for (auto const& entry: BackendMatrix)
     {
-        auto const backend = core::net::makeBackend(entry.kind);
+        auto const backend = core::net::makeBackend(entry.kind).value_or(nullptr);
         if (!backend)
             continue;
 
@@ -1121,7 +1123,7 @@ TEST_CASE("a hangup over buffered data wakes the reader on every backend", "[net
     // reason. Asserting it would pin a divergence instead of the property.
     for (auto const& entry: BackendMatrix)
     {
-        auto const backend = core::net::makeBackend(entry.kind);
+        auto const backend = core::net::makeBackend(entry.kind).value_or(nullptr);
         if (!backend)
             continue;
 
@@ -1161,7 +1163,7 @@ TEST_CASE("a hangup with nothing buffered still wakes somebody", "[net][backend]
     // nobody.
     for (auto const& entry: BackendMatrix)
     {
-        auto const backend = core::net::makeBackend(entry.kind);
+        auto const backend = core::net::makeBackend(entry.kind).value_or(nullptr);
         if (!backend)
             continue;
 
@@ -1189,7 +1191,7 @@ TEST_CASE("two registrations on one handle are accepted by every backend", "[net
 {
     for (auto const& entry: BackendMatrix)
     {
-        auto const backend = core::net::makeBackend(entry.kind);
+        auto const backend = core::net::makeBackend(entry.kind).value_or(nullptr);
         if (!backend)
             continue;
 
@@ -1243,7 +1245,7 @@ TEST_CASE("a registration does not keep a closed descriptor's connection alive",
 #else
     for (auto const& entry: BackendMatrix)
     {
-        auto const backend = core::net::makeBackend(entry.kind);
+        auto const backend = core::net::makeBackend(entry.kind).value_or(nullptr);
         if (!backend)
             continue;
 
@@ -1289,7 +1291,7 @@ TEST_CASE("setInterest reports the kernel's refusal when descriptors run out", "
     // resume it: no message, no stack, just a hang.
     for (auto const& entry: BackendMatrix)
     {
-        auto const backend = core::net::makeBackend(entry.kind);
+        auto const backend = core::net::makeBackend(entry.kind).value_or(nullptr);
         if (!backend)
             continue;
 
@@ -1372,7 +1374,7 @@ TEST_CASE("an invalid handle is refused by every backend", "[net][backend][parit
 {
     for (auto const& entry: BackendMatrix)
     {
-        auto const backend = core::net::makeBackend(entry.kind);
+        auto const backend = core::net::makeBackend(entry.kind).value_or(nullptr);
         if (!backend)
             continue;
 
@@ -1405,7 +1407,7 @@ TEST_CASE("a backend dispatches, and the loop resumes", "[net][backend][parity]"
     // flow's own frame.
     for (auto const& entry: BackendMatrix)
     {
-        auto const backend = core::net::makeBackend(entry.kind);
+        auto const backend = core::net::makeBackend(entry.kind).value_or(nullptr);
         if (!backend)
             continue;
 
@@ -1437,7 +1439,7 @@ TEST_CASE("a handler detached from inside a dispatch is not dispatched in the sa
     // and is why the case exists.
     for (auto const& entry: BackendMatrix)
     {
-        auto const backend = core::net::makeBackend(entry.kind);
+        auto const backend = core::net::makeBackend(entry.kind).value_or(nullptr);
         if (!backend)
             continue;
 
@@ -1525,7 +1527,7 @@ TEST_CASE("a wake ends a wait, and one raised before the wait is not lost", "[ne
     // NEXT wait return, and a wake raised during a wait must end it.
     for (auto const& entry: BackendMatrix)
     {
-        auto const backend = core::net::makeBackend(entry.kind);
+        auto const backend = core::net::makeBackend(entry.kind).value_or(nullptr);
         if (!backend)
             continue;
 
@@ -1567,7 +1569,7 @@ TEST_CASE("a dead handle in the wait set does not blind a backend to a live one"
     // for.)
     for (auto const& entry: BackendMatrix)
     {
-        auto const backend = core::net::makeBackend(entry.kind);
+        auto const backend = core::net::makeBackend(entry.kind).value_or(nullptr);
         if (!backend)
             continue;
 
@@ -1605,7 +1607,7 @@ TEST_CASE("the default backend drives the scenarios Socket_test pins to one back
     // parked reader never resuming after close) passed a green suite. These run the same
     // shapes against whatever makeDefaultBackend picks — epoll on Linux, kqueue on
     // macOS/BSD, IOCP on Windows — so the backend production actually uses is exercised.
-    auto const backend = core::net::makeDefaultBackend();
+    auto const backend = core::net::makeDefaultBackend().value();
     REQUIRE(backend != nullptr);
 
     SECTION("loopback echo")
@@ -1655,7 +1657,7 @@ TEST_CASE("closing a listener resumes a parked accept on every backend", "[net][
     // parked on a descriptor the poller can no longer report.
     for (auto const& entry: BackendMatrix)
     {
-        auto const backend = core::net::makeBackend(entry.kind);
+        auto const backend = core::net::makeBackend(entry.kind).value_or(nullptr);
         if (!backend)
             continue;
 
@@ -1819,7 +1821,7 @@ TEST_CASE("every backend reports console input readiness", "[net][backend][parit
 
     for (auto const& entry: BackendMatrix)
     {
-        auto const backend = core::net::makeBackend(entry.kind);
+        auto const backend = core::net::makeBackend(entry.kind).value_or(nullptr);
         if (!backend)
             continue; // not built on this platform
 
@@ -1864,7 +1866,7 @@ TEST_CASE("every backend reports console input readiness", "[net][backend][parit
 
 TEST_CASE("makeDefaultBackend yields a usable backend", "[net][backend]")
 {
-    auto const backend = core::net::makeDefaultBackend();
+    auto const backend = core::net::makeDefaultBackend().value();
     REQUIRE(backend != nullptr);
 
     // Whatever it picked must drive a real round-trip.
@@ -1882,14 +1884,14 @@ TEST_CASE("the preferred backend is constructible on this platform, and names it
     // If the platform names a native backend, it must actually build here — a silent
     // permanent fallback would mean the port is not exercised at all.
     auto const preferred = core::net::preferredBackendKind();
-    auto const backend = core::net::makeBackend(preferred);
+    auto const backend = core::net::makeBackend(preferred).value_or(nullptr);
     REQUIRE(backend != nullptr);
     CHECK(backend->kind() == preferred);
     CHECK_FALSE(backend->isHostDriven());
 
     // And the default IS the preferred one wherever it can be built, which is what
     // makes "the parity matrix covers what production runs" true rather than hoped.
-    auto const byDefault = core::net::makeDefaultBackend();
+    auto const byDefault = core::net::makeDefaultBackend().value();
     REQUIRE(byDefault != nullptr);
     CHECK(byDefault->kind() == preferred);
 }
@@ -1950,7 +1952,7 @@ TEST_CASE("this platform builds every backend the parity matrix expects of it", 
              "but until this table is updated, every case that loops BackendMatrix is covering less "
              "than its name claims, silently. Update the table here, then check what the parity "
              "cases still exercise.");
-        CHECK(core::net::makeBackend(entry.kind) != nullptr);
+        CHECK(core::net::makeBackend(entry.kind).has_value());
     }
 
     // And the matrix really does offer them: a kind built here but missing from
@@ -1963,35 +1965,71 @@ TEST_CASE("this platform builds every backend the parity matrix expects of it", 
     }
 }
 
-TEST_CASE("makeBackend answers null for a kind this platform does not build", "[net][backend]")
+TEST_CASE("makeBackend refuses a kind this platform does not build", "[net][backend]")
 {
+    auto const isNotBuilt = [](BackendKind kind) {
+        auto const backend = core::net::makeBackend(kind);
+        return !backend.has_value() && backend.error().code == core::net::NetErrorCode::Unsupported;
+    };
+
     // A kind that is genuinely absent here, named rather than computed, so this asks a
     // real question on each platform instead of trivially passing everywhere.
 #ifdef _WIN32
-    CHECK(core::net::makeBackend(BackendKind::Epoll) == nullptr);
-    CHECK(core::net::makeBackend(BackendKind::Kqueue) == nullptr);
-    CHECK(core::net::makeBackend(BackendKind::Poll) == nullptr);
+    CHECK(isNotBuilt(BackendKind::Epoll));
+    CHECK(isNotBuilt(BackendKind::Kqueue));
+    CHECK(isNotBuilt(BackendKind::Poll));
 #elifdef __linux__
-    CHECK(core::net::makeBackend(BackendKind::Kqueue) == nullptr);
+    CHECK(isNotBuilt(BackendKind::Kqueue));
 #else
-    CHECK(core::net::makeBackend(BackendKind::Epoll) == nullptr);
+    CHECK(isNotBuilt(BackendKind::Epoll));
 #endif
 
     // IOCP arrived with Task B7a, on Windows and nowhere else. Asked in both directions
     // on purpose: "not built here" and "built here" are the same green when the kind is
-    // only ever checked against null on the platforms that never had it.
+    // only ever checked as absent on the platforms that never had it.
 #ifdef _WIN32
-    CHECK(core::net::makeBackend(BackendKind::Iocp) != nullptr);
+    CHECK(core::net::makeBackend(BackendKind::Iocp).has_value());
 #else
-    CHECK(core::net::makeBackend(BackendKind::Iocp) == nullptr);
+    CHECK(isNotBuilt(BackendKind::Iocp));
 #endif
 
     // The test doubles and the host-driven backend are reachable, and not through here:
     // a production factory is the wrong way to get a test double, and HostDrivenBackend
     // needs the IHostScheduler its host provides.
-    CHECK(core::net::makeBackend(BackendKind::Scripted) == nullptr);
-    CHECK(core::net::makeBackend(BackendKind::Null) == nullptr);
-    CHECK(core::net::makeBackend(BackendKind::HostDriven) == nullptr);
+    CHECK(isNotBuilt(BackendKind::Scripted));
+    CHECK(isNotBuilt(BackendKind::Null));
+    CHECK(isNotBuilt(BackendKind::HostDriven));
+}
+
+TEST_CASE("Without descriptors a backend and a loop are refused as values", "[net][backend][errors]")
+{
+#ifdef _WIN32
+    SKIP("needs RLIMIT_NOFILE to make the kernel refuse a descriptor; Windows has no equivalent knob");
+#else
+    // Below the descriptors this process already has, so that no new one can be opened. Nothing is
+    // asserted under it: Catch2 may want a descriptor of its own.
+    auto limit = rlimit {};
+    REQUIRE(::getrlimit(RLIMIT_NOFILE, &limit) == 0);
+    auto squeezed = limit;
+    squeezed.rlim_cur = 0;
+    REQUIRE(::setrlimit(RLIMIT_NOFILE, &squeezed) == 0);
+    auto const preferred = core::net::makeBackend(core::net::preferredBackendKind());
+    auto const fallback = core::net::makeDefaultBackend();
+    auto const loop = core::net::PlatformLoop::create();
+    auto const wakeup = core::platform::Wakeup::create();
+    auto const restored = ::setrlimit(RLIMIT_NOFILE, &limit);
+
+    REQUIRE(restored == 0);
+    REQUIRE_FALSE(preferred.has_value());
+    CHECK(preferred.error().code == core::net::NetErrorCode::ResourceExhausted);
+    REQUIRE_FALSE(fallback.has_value());
+    CHECK(fallback.error().code == core::net::NetErrorCode::ResourceExhausted);
+    CHECK_FALSE(loop.has_value());
+    CHECK_FALSE(wakeup.has_value());
+
+    // And with descriptors again, a loop.
+    CHECK(core::net::PlatformLoop::create().has_value());
+#endif
 }
 
 namespace
@@ -2038,7 +2076,7 @@ TEST_CASE("every backend without a completion port refuses a completion registra
 
     for (auto const& entry: BackendMatrix)
     {
-        auto const backend = core::net::makeBackend(entry.kind);
+        auto const backend = core::net::makeBackend(entry.kind).value_or(nullptr);
         if (!backend || backend->completionPort() != nullptr)
             continue; // not built here, or the one kind that serves it
         DYNAMIC_SECTION("backend=" << entry.name)

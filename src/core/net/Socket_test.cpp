@@ -193,7 +193,7 @@ TEST_CASE("InMemoryTransport round-trips bytes between connected endpoints", "[n
 {
     for (auto const& backend: BackendMatrix)
     {
-        auto source = core::net::makeBackend(backend.kind);
+        auto source = core::net::makeBackend(backend.kind).value_or(nullptr);
         if (!source)
             continue; // not available on this platform
 
@@ -221,7 +221,7 @@ TEST_CASE("closing a socket resumes a reader parked on it instead of hanging", "
     // which is exactly why it now runs against every backend.
     for (auto const& backend: BackendMatrix)
     {
-        auto source = core::net::makeBackend(backend.kind);
+        auto source = core::net::makeBackend(backend.kind).value_or(nullptr);
         if (!source)
             continue; // not available on this platform
 
@@ -257,7 +257,7 @@ TEST_CASE("a listener keeps accepting across sequential connections", "[net]")
     constexpr auto Budget = std::chrono::milliseconds { 10000 };
     for (auto const& backend: BackendMatrix)
     {
-        auto source = core::net::makeBackend(backend.kind);
+        auto source = core::net::makeBackend(backend.kind).value_or(nullptr);
         if (!source)
             continue; // not available on this platform
 
@@ -303,7 +303,7 @@ TEST_CASE("a socket reports closed once a read observed the peer's EOF", "[net]"
     // polling a connection whose peer hung up was therefore told it was still open, for ever.
     for (auto const& backend: BackendMatrix)
     {
-        auto source = core::net::makeBackend(backend.kind);
+        auto source = core::net::makeBackend(backend.kind).value_or(nullptr);
         if (!source)
             continue; // not available on this platform
 
@@ -330,7 +330,7 @@ TEST_CASE("a split socket is closed once its read half observed EOF", "[net]")
     // SplitSocket::isClosed is "closed once either half is", built straight on the answer
     // above — so a combined transport whose read half saw the peer hang up must report closed
     // too, though nothing on either half was closed from this side.
-    auto source = core::net::makeDefaultBackend();
+    auto source = core::net::makeDefaultBackend().value();
     REQUIRE(source != nullptr);
     auto loop = EventLoop { *source };
     auto readPair = core::net::testing::makeSocketPair(loop);
@@ -353,7 +353,7 @@ TEST_CASE("listen + connect + accept echo a request over loopback", "[net]")
 {
     for (auto const& backend: BackendMatrix)
     {
-        auto source = core::net::makeBackend(backend.kind);
+        auto source = core::net::makeBackend(backend.kind).value_or(nullptr);
         if (!source)
             continue; // not available on this platform
 
@@ -494,7 +494,7 @@ TEST_CASE("unix-domain listen + connect echo a request", "[net][afunix]")
     // afunix.h path's coverage.
     for (auto const& backend: BackendMatrix)
     {
-        auto source = core::net::makeBackend(backend.kind);
+        auto source = core::net::makeBackend(backend.kind).value_or(nullptr);
         if (!source)
             continue; // not available on this platform
 
@@ -533,7 +533,7 @@ TEST_CASE("closing a unix listener removes its socket file", "[net][afunix]")
     // path at all — which is what this pins.
     for (auto const& backend: BackendMatrix)
     {
-        auto source = core::net::makeBackend(backend.kind);
+        auto source = core::net::makeBackend(backend.kind).value_or(nullptr);
         if (!source)
             continue; // not available on this platform
 
@@ -570,7 +570,7 @@ TEST_CASE("a live server on the path is not hijacked", "[net][afunix]")
     // Windows probe (WindowsListener::probeUnixSocketOwner) had no coverage at all.
     for (auto const& backend: BackendMatrix)
     {
-        auto source = core::net::makeBackend(backend.kind);
+        auto source = core::net::makeBackend(backend.kind).value_or(nullptr);
         if (!source)
             continue; // not available on this platform
 
@@ -699,7 +699,7 @@ TEST_CASE("a concurrent reader and writer on one socket both make progress", "[n
 {
     for (auto const& backend: BackendMatrix)
     {
-        auto source = core::net::makeBackend(backend.kind);
+        auto source = core::net::makeBackend(backend.kind).value_or(nullptr);
         if (!source)
             continue; // not available on this platform
 
@@ -734,8 +734,8 @@ TEST_CASE("a second listener on a bound port is refused by default", "[net][list
     // one bound with SO_REUSEADDR until this case asked it.
     for (auto const& backend: BackendMatrix)
     {
-        auto firstBackend = core::net::makeBackend(backend.kind);
-        auto secondBackend = core::net::makeBackend(backend.kind);
+        auto firstBackend = core::net::makeBackend(backend.kind).value_or(nullptr);
+        auto secondBackend = core::net::makeBackend(backend.kind).value_or(nullptr);
         if (!firstBackend || !secondBackend)
             continue; // not available on this platform
 
