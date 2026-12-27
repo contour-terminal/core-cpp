@@ -39,6 +39,11 @@ class CORE_PLATFORM_API Wakeup
     /// other thread may hold its address: move a wakeup before it is given to anybody.
     /// @param other The wakeup to take over.
     Wakeup(Wakeup&& other) noexcept;
+
+    /// Takes over @p other's channel, under the same conditions; what this one held is closed with
+    /// @p other.
+    /// @param other The wakeup to take over.
+    /// @return This wakeup.
     Wakeup& operator=(Wakeup&& other) noexcept;
 
     /// @brief Signals the wakeup, unblocking any thread waiting on it.
