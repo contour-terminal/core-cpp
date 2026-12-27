@@ -399,7 +399,8 @@ core_cpp_add_module(net_tls KIND STATIC
 # The error vocabulary alone, in every build: under Emscripten this is what proves net_types builds.
 core_cpp_add_test(net NAME net_types SOURCES NetError_test.cpp)
 
-# The datagram half alone, linked without core::net.
+# The datagram half alone, linked without core::net. windows/SocketErrors_test.cpp is not here: it
+# holds windows/WinsockError.hpp to the table too, which is core::net's.
 if(NOT EMSCRIPTEN)
 core_cpp_add_test(net NAME net_datagram
     SOURCES
@@ -413,7 +414,6 @@ core_cpp_add_test(net NAME net_datagram
         posix/SocketErrors_test.cpp
     SOURCES_WINDOWS
         windows/ResolverErrors_test.cpp
-        windows/SocketErrors_test.cpp
     LABELS loopback
     TIMEOUT 120)
 endif()
@@ -545,6 +545,7 @@ core_cpp_add_test(net
         windows/NamedPipe_test.cpp
         windows/NetworkEvents_test.cpp
         windows/PortSharing_test.cpp
+        windows/SocketErrors_test.cpp
         windows/SshAgentEndpoint_test.cpp
         windows/StandardStreamsTestSupport.cpp
         windows/UnixListener_test.cpp
