@@ -8,7 +8,6 @@
 // given a port, that a datagram longer than the receive is dropped rather than cut, and that a
 // dead peer's ICMP answer does not fail the next receive. The state machine's refusals are the
 // in-memory suite's (`AsyncDatagram_test.cpp`), which runs the same implementation.
-#include <core/async/Cancellation.hpp>
 #include <core/async/StopToken.hpp>
 #include <core/async/Task.hpp>
 #include <core/net/EventLoop.hpp>
@@ -24,6 +23,7 @@
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/interfaces/catch_interfaces_capture.hpp>
 
+#include <array>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -31,6 +31,7 @@
 #include <limits>
 #include <memory>
 #include <optional>
+#include <ranges>
 #include <utility>
 #include <vector>
 
@@ -355,29 +356,82 @@ TEST_CASE("A dead peer's ICMP answer does not fail the next receive", "[net][asy
     CHECK(got->payload == bytes(6));
 }
 
+TEST_CASE("One wakeup takes every datagram that has arrived", "[net][async-datagram][loopback]")
+{
+    // The shape of a server's receiving flow: await one, then take the rest without a task each.
+    auto const family = eachFamily();
+    auto context = Loop {};
+    auto server = boundOrSkip(context.loop, family);
+    auto client = boundOrSkip(context.loop, family);
+    auto const to = server->localEndpoint().value();
+    for (auto const size: { 1, 2, 3 })
+        REQUIRE(client->trySend(bytes(static_cast<std::size_t>(size)), to).has_value());
+
+    auto const first = receiveWithin(context.loop, *server, 64);
+    REQUIRE(first.has_value());
+    CHECK(first->payload.size() == 1);
+
+    // macOS and Windows deliver over loopback on a thread of their own, hence the bounded wait.
+    auto buffer = std::array<std::byte, 64> {};
+    auto sizes = std::vector<std::size_t> {};
+    for ([[maybe_unused]] auto const round: std::views::iota(0, 500))
+    {
+        while (auto const arrival = server->tryReceive(buffer))
+        {
+            sizes.push_back(arrival->size);
+            CHECK(ipOf(arrival->from) == ipOf(client->localEndpoint()));
+        }
+        if (sizes.size() == 2)
+            break;
+        blockOnWithin(context.loop,
+                      core::net::testing::sleepFor(&context.loop, std::chrono::milliseconds { 10 }));
+    }
+    INFO("polled 5s for the second and the third datagram");
+    CHECK(sizes == std::vector<std::size_t> { 2, 3 });
+    CHECK(failedWith(server->tryReceive(buffer), NetErrorCode::WouldBlock));
+}
+
+TEST_CASE("trySend works while the socket's receive is parked", "[net][async-datagram][loopback]")
+{
+    auto context = Loop {};
+    auto server = boundOrSkip(context.loop, AddressFamily::Ipv4);
+    auto client = boundOrSkip(context.loop, AddressFamily::Ipv4);
+    auto out = std::optional<std::expected<AsyncDatagram, NetError>> {};
+    blockOnWithin(
+        context.loop,
+        core::net::testing::allOf(
+            [](IAsyncDatagramSocket* s, decltype(out)* into) -> Task<void> {
+                *into = co_await s->receive(64);
+            }(client.get(), &out),
+            [](EventLoop* loop, IAsyncDatagramSocket* one, IAsyncDatagramSocket* other) -> Task<void> {
+                co_await loop->delay(std::chrono::milliseconds { 5 });
+                // From the socket that is receiving, and then to it.
+                auto const away = one->trySend(bytes(4), other->localEndpoint().value());
+                CHECK(away.has_value());
+                auto const back = other->trySend(bytes(7), one->localEndpoint().value());
+                CHECK(back.has_value());
+            }(&context.loop, client.get(), server.get())));
+    REQUIRE(out.has_value());
+    REQUIRE(out->has_value());
+    CHECK((*out)->payload == bytes(7));
+}
+
 TEST_CASE("A stop or a close ends a real datagram receive", "[net][async-datagram][loopback]")
 {
     auto context = Loop {};
     auto server = boundOrSkip(context.loop, AddressFamily::Ipv4);
 
-    SECTION("a stop throws, and the socket still receives")
+    SECTION("a stop resolves it with Cancelled, and the socket still receives")
     {
-        auto isCancelled = false;
+        auto out = std::optional<std::expected<AsyncDatagram, NetError>> {};
         blockOnWithin(context.loop,
                       core::net::testing::anyOf(
-                          [](IAsyncDatagramSocket* s, bool* cancelled) -> Task<void> {
-                              try
-                              {
-                                  std::ignore = co_await s->receive(64);
-                              }
-                              catch (core::async::OperationCancelled const&)
-                              {
-                                  *cancelled = true;
-                                  throw;
-                              }
-                          }(server.get(), &isCancelled),
+                          [](IAsyncDatagramSocket* s, decltype(out)* into) -> Task<void> {
+                              *into = co_await s->receive(64);
+                          }(server.get(), &out),
                           core::net::testing::sleepFor(&context.loop, std::chrono::milliseconds { 20 })));
-        CHECK(isCancelled);
+        REQUIRE(out.has_value());
+        CHECK(failedWith(*out, NetErrorCode::Cancelled));
 
         auto client = boundOrSkip(context.loop, AddressFamily::Ipv4);
         REQUIRE(sendWithin(context.loop, *client, bytes(5), server->localEndpoint().value()).has_value());

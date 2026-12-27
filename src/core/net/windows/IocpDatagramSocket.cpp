@@ -19,6 +19,7 @@
 #include <core/net/ICompletionPort.hpp>
 #include <core/net/SocketContract.hpp>
 #include <core/net/detail/DatagramChannel.hpp>
+#include <core/net/detail/EndpointDatagram.hpp>
 #include <core/net/detail/ScopeGuard.hpp>
 #include <core/net/detail/SocketOptionAccess.hpp>
 #include <core/net/windows/InvalidSocket.hpp>
@@ -33,6 +34,7 @@
 #include <expected>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -118,6 +120,10 @@ namespace
                            nullptr)
                 == SOCKET_ERROR)
                 return std::unexpected(fromWinsockError(::WSAGetLastError(), "WSAIoctl(SIO_UDP_CONNRESET)"));
+            // For tryReceive and trySend, which are not overlapped; an overlapped call pends either way.
+            auto nonBlocking = u_long { 1 };
+            if (::ioctlsocket(_socket, static_cast<long>(FIONBIO), &nonBlocking) != 0)
+                return std::unexpected(fromWinsockError(::WSAGetLastError(), "ioctlsocket(FIONBIO)"));
             return _port->associate(handle()).transform([this] { _isAssociated = true; });
         }
 
@@ -173,6 +179,44 @@ namespace
                 std::static_pointer_cast<IocpDatagramChannel>(shared_from_this()), std::move(payload), to);
         }
 
+        /// Winsock says itself that a datagram was longer than the buffer, with `WSAEMSGSIZE`, which is
+        /// @c NetErrorCode::MessageTooLarge.
+        [[nodiscard]] std::expected<DatagramArrival, NetError> tryReceive(
+            std::span<std::byte> buffer) override
+        {
+            if (_socket == InvalidSocket)
+                return std::unexpected(closedUnder("receive"));
+            auto from = sockaddr_storage {};
+            auto fromLength = static_cast<int>(sizeof(from));
+            auto const received = ::recvfrom(_socket,
+                                             reinterpret_cast<char*>(buffer.data()),
+                                             static_cast<int>(std::min<std::size_t>(buffer.size(), INT_MAX)),
+                                             0,
+                                             reinterpret_cast<sockaddr*>(&from),
+                                             &fromLength);
+            if (received == SOCKET_ERROR)
+                return std::unexpected(failureOf(::WSAGetLastError(), "recvfrom"));
+            return DatagramArrival { .size = static_cast<std::size_t>(received),
+                                     .from = endpointFromSockaddr(&from,
+                                                                  static_cast<std::uint32_t>(fromLength)) };
+        }
+
+        [[nodiscard]] std::expected<void, NetError> trySend(
+            std::span<std::byte const> payload, std::optional<ResolvedEndpoint> const& to) override
+        {
+            if (_socket == InvalidSocket)
+                return std::unexpected(closedUnder("send"));
+            auto const sent = ::sendto(_socket,
+                                       reinterpret_cast<char const*>(payload.data()),
+                                       static_cast<int>(std::min<std::size_t>(payload.size(), INT_MAX)),
+                                       0,
+                                       to.has_value() ? addressOf(*to) : nullptr,
+                                       to.has_value() ? static_cast<int>(to->length) : 0);
+            if (sent == SOCKET_ERROR)
+                return std::unexpected(failureOf(::WSAGetLastError(), "sendto"));
+            return checkWholeSend(static_cast<std::size_t>(sent), payload.size());
+        }
+
         void close() noexcept override
         {
             if (_socket == InvalidSocket)
@@ -189,6 +233,17 @@ namespace
         }
 
       private:
+        /// @param error The `WSAGetLastError` of a send or a receive.
+        /// @param call Which call failed.
+        /// @return The classified error. One that only says "not now" has no context, so that asking an
+        ///         idle socket allocates nothing.
+        [[nodiscard]] static NetError failureOf(int error, char const* call)
+        {
+            if (error == WSAEWOULDBLOCK)
+                return makeNetError(NetErrorCode::WouldBlock, error);
+            return fromWinsockError(error, call);
+        }
+
         /// @return The socket as the platform's handle.
         [[nodiscard]] platform::NativeHandle handle() const noexcept
         {

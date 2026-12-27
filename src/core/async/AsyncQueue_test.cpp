@@ -210,6 +210,24 @@ TEST_CASE("A pop with an item already queued does not suspend", "[AsyncQueue]")
     CHECK(out.end == ConsumerEnd::Closed);
 }
 
+TEST_CASE("tryPop takes what is queued, in order, and answers nothing at the end", "[AsyncQueue]")
+{
+    auto executor = QueuedExecutor {};
+    auto queue = Queue { executor, AsyncQueueOptions {} };
+    CHECK_FALSE(queue.tryPop().has_value());
+
+    std::ignore = queue.push(1);
+    std::ignore = queue.push(2);
+    CHECK(queue.tryPop() == 1);
+    CHECK(queue.tryPop() == 2);
+    CHECK_FALSE(queue.tryPop().has_value());
+
+    std::ignore = queue.push(3);
+    queue.close();
+    CHECK_FALSE(queue.tryPop().has_value()); // a close discards what is held
+    CHECK(queue.isClosed());
+}
+
 TEST_CASE("close() wakes a parked consumer at once and discards what is held", "[AsyncQueue]")
 {
     auto executor = QueuedExecutor {};

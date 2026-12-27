@@ -19,6 +19,7 @@
 #include <mutex>
 #include <optional>
 #include <ranges>
+#include <span>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -159,6 +160,27 @@ namespace
                 std::static_pointer_cast<InMemoryChannel>(shared_from_this()), std::move(payload), to);
         }
 
+        [[nodiscard]] std::expected<DatagramArrival, NetError> tryReceive(
+            std::span<std::byte> buffer) override
+        {
+            if (_inbox.isClosed())
+                return std::unexpected(detail::closedUnder("receive"));
+            auto const datagram = _inbox.tryPop();
+            if (!datagram.has_value())
+                return std::unexpected(makeNetError(NetErrorCode::WouldBlock));
+            if (datagram->payload.size() > buffer.size())
+                return std::unexpected(makeNetError(
+                    NetErrorCode::MessageTooLarge, 0, "receive: the datagram is longer than the buffer"));
+            std::ranges::copy(datagram->payload, buffer.begin());
+            return DatagramArrival { .size = datagram->payload.size(), .from = datagram->from };
+        }
+
+        [[nodiscard]] std::expected<void, NetError> trySend(
+            std::span<std::byte const> payload, std::optional<ResolvedEndpoint> const& to) override
+        {
+            return deliver(std::vector<std::byte> { payload.begin(), payload.end() }, to);
+        }
+
         void close() noexcept override
         {
             _inbox.close();
@@ -242,8 +264,18 @@ namespace
                                                                  std::vector<std::byte> payload,
                                                                  std::optional<ResolvedEndpoint> to)
         {
-            if (payload.size() > largestPayload(self->_family))
-                co_return std::unexpected(
+            co_return self->deliver(std::move(payload), to);
+        }
+
+        /// Puts @p payload into the inbox of whoever holds the destination, or loses it.
+        /// @param payload The whole message.
+        /// @param to The destination, or `std::nullopt` for the connected remote.
+        /// @return Nothing, or why it was refused; a datagram to nobody is no refusal.
+        [[nodiscard]] std::expected<void, NetError> deliver(std::vector<std::byte> payload,
+                                                            std::optional<ResolvedEndpoint> const& to)
+        {
+            if (payload.size() > largestPayload(_family))
+                return std::unexpected(
                     makeNetError(NetErrorCode::MessageTooLarge,
                                  0,
                                  "send: the payload is longer than the family's largest datagram"));
@@ -251,15 +283,15 @@ namespace
             auto receiver = std::shared_ptr<InMemoryChannel> {};
             auto from = IpSocketAddress { .address = Ipv4Address {} };
             {
-                auto const lock = std::scoped_lock { self->_network->mutex };
-                if (!self->_local.has_value())
-                    co_return std::unexpected(detail::closedUnder("send"));
-                auto const destination = to.has_value() ? ipOf(*to) : self->_remote.value_or(*self->_local);
-                from = *self->_local;
+                auto const lock = std::scoped_lock { _network->mutex };
+                if (!_local.has_value())
+                    return std::unexpected(detail::closedUnder("send"));
+                auto const destination = to.has_value() ? ipOf(*to) : _remote.value_or(*_local);
+                from = *_local;
                 // What a loopback route picks for a sender bound to the wildcard.
                 if (isWildcard(from))
                     from.address = destination.address;
-                receiver = self->receiverOf(destination);
+                receiver = receiverOf(destination);
                 // A connected receiver hears its remote alone.
                 if (receiver != nullptr && receiver->_remote.has_value() && *receiver->_remote != from)
                     receiver.reset();
@@ -269,7 +301,7 @@ namespace
             if (receiver != nullptr)
                 std::ignore = receiver->_inbox.push(
                     AsyncDatagram { .payload = std::move(payload), .from = toEndpoint(from) });
-            co_return {};
+            return {};
         }
 
         std::shared_ptr<State> _network;

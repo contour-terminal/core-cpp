@@ -11,7 +11,7 @@ workflow refuses one without a section here.
 
 ### Breaking
 
-Failures of the event loop are values now. Each entry has the smallest edit that keeps
+Failures of the event loop and of its datagram sockets are values now. Each entry has the smallest edit that keeps
 a consumer's behaviour; `.value()` throws `std::bad_expected_access` where the function used to throw.
 
 - **`core::net::makeDefaultBackend()` and `makeBackend()` answer `std::expected<std::unique_ptr<IoBackend>, NetError>`.**
@@ -40,6 +40,20 @@ a consumer's behaviour; `.value()` throws `std::bad_expected_access` where the f
   if (auto const ready = co_await loop->waitReadable(fd); !ready)       // after
       report(ready.error());
   ```
+- **A stop makes `IAsyncDatagramSocket::receive()` and `send()` answer `NetErrorCode::Cancelled`** instead of throwing
+  `OperationCancelled`, as a `close()` did already. A loop has to end on that code, because every further call in the
+  stopped flow answers the same at once. **The compiler does not name these places**: look for `receive(` and `send(`
+  of an `IAsyncDatagramSocket`.
+  ```cpp
+  auto const datagram = co_await socket->receive(1500);
+  if (!datagram)
+      continue;                                                         // before: a stop had unwound the flow
+  if (!datagram && datagram.error().code == NetErrorCode::Cancelled)
+      co_return;                                                        // after
+  ```
+- **`IAsyncDatagramSocket` has two new pure virtuals**, `tryReceive()` and `trySend()` (below). An implementation outside
+  core-cpp adds them; a decorator forwards them after the checks it makes in `receive()` and `send()`. Isoline's
+  `PolicedDatagramSocket` is one.
 - **`core::platform::Wakeup` is made by `create()`**, which answers `std::expected<Wakeup, PlatformError>`, and can be moved.
   ```cpp
   core::platform::Wakeup _wakeup;                                              // before
@@ -47,6 +61,11 @@ a consumer's behaviour; `.value()` throws `std::bad_expected_access` where the f
   ```
 
 ### Added
+
+- **`IAsyncDatagramSocket::tryReceive()` and `trySend()`** neither suspend nor allocate: a server awaits one datagram,
+  takes the rest that has arrived into a buffer of its own, and sends from any flow, also while a `receive()` or
+  another flow's `send()` is parked.
+- **`core::async::AsyncQueue::tryPop()`** takes an item that is there, without suspending.
 
 - **`core::net_datagram`**, a target with the datagram sockets that need no event loop, the addresses and the resolver.
   It links `core::base`, `core::net_types` and `core::platform_winsock` alone, and all of it builds with

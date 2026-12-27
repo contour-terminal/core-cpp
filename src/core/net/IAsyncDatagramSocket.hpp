@@ -14,6 +14,7 @@
 /// real socket does.
 
 #include <core/async/Task.hpp>
+#include <core/net/IEndpointDatagramSocket.hpp>
 #include <core/net/IpSocketAddress.hpp>
 #include <core/net/NetError.hpp>
 #include <core/net/NetExport.hpp>
@@ -25,6 +26,7 @@
 #include <expected>
 #include <memory>
 #include <optional>
+#include <span>
 #include <vector>
 
 namespace core::net
@@ -54,9 +56,15 @@ struct AsyncDatagram
 /// is in flight from the call until it is destroyed). An endpoint of the other family, or a @c send to an
 /// address other than the connected remote, is @c NetErrorCode::AddressError with systemCode 0.
 ///
-/// **Cancellation.** A stop of the awaiting flow throws @c async::OperationCancelled; @c close
-/// resolves a pending @c receive or @c send with @c NetErrorCode::Cancelled. A datagram that had
-/// already been received when the stop arrived is returned, never dropped: the data wins.
+/// **Cancellation.** A stop of the awaiting flow and a @c close both resolve a pending @c receive or
+/// @c send with @c NetErrorCode::Cancelled, systemCode 0; nothing is thrown. A loop has to end on it:
+/// in a stopped flow every further @c receive with nothing to take answers the same at once. A
+/// datagram that had already been received when the stop arrived is returned, never dropped: the data
+/// wins. Only a wait abandoned with its loop, without a stop, unwinds the flow
+/// (@c async::OperationCancelled), because its body must not run on.
+///
+/// **Without a task.** @c tryReceive and @c trySend neither suspend nor allocate. A server that awaits
+/// one datagram and then takes what else has arrived allocates per wakeup, not per datagram.
 ///
 /// **Thread affinity.** Every call, and the destructor, on the loop's thread.
 class IAsyncDatagramSocket
@@ -98,6 +106,25 @@ class IAsyncDatagramSocket
     /// @return The datagram, or why none was returned.
     [[nodiscard]] virtual async::Task<std::expected<AsyncDatagram, NetError>> receive(
         std::size_t maxBytes) = 0;
+
+    /// Takes a datagram that has already arrived, into the caller's buffer.
+    ///
+    /// Whole or not at all, as @c receive. Refused while a @c receive is in flight.
+    /// @param buffer Where the payload goes.
+    /// @return The datagram; @c NetErrorCode::WouldBlock when none is there, @c
+    ///         NetErrorCode::MessageTooLarge for one longer than @p buffer, which is dropped.
+    [[nodiscard]] virtual std::expected<DatagramArrival, NetError> tryReceive(
+        std::span<std::byte> buffer) = 0;
+
+    /// Sends one datagram if the send buffer has room for it.
+    ///
+    /// Allowed while a @c send is in flight, so that several flows can share one socket.
+    /// @param payload The whole message.
+    /// @param to As for @c send.
+    /// @return Nothing, or why the local stack refused it: @c NetErrorCode::WouldBlock when the send
+    ///         buffer is full.
+    [[nodiscard]] virtual std::expected<void, NetError> trySend(
+        std::span<std::byte const> payload, std::optional<ResolvedEndpoint> const& to) = 0;
 
     /// Sends one datagram.
     ///

@@ -7,6 +7,7 @@
 #include <core/net/EventLoop.hpp>
 #include <core/net/SocketContract.hpp>
 #include <core/net/detail/DatagramChannel.hpp>
+#include <core/net/detail/EndpointDatagram.hpp>
 #include <core/net/detail/SocketErrors.hpp>
 #include <core/net/detail/SocketOptionAccess.hpp>
 #include <core/net/detail/WouldBlock.hpp>
@@ -22,6 +23,7 @@
 #include <expected>
 #include <memory>
 #include <optional>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -118,6 +120,47 @@ namespace
                           to);
         }
 
+        /// `recvmsg` rather than `recvfrom` for `MSG_TRUNC` in `msg_flags`, which every POSIX
+        /// kernel sets when the datagram was longer than the buffer -- and has then dropped the
+        /// rest, so the datagram is answered as too large rather than handed back cut short.
+        [[nodiscard]] std::expected<DatagramArrival, NetError> tryReceive(
+            std::span<std::byte> buffer) override
+        {
+            if (_fd < 0)
+                return std::unexpected(closedUnder("receive"));
+            auto from = sockaddr_storage {};
+            auto vector = iovec { .iov_base = buffer.data(), .iov_len = buffer.size() };
+            auto message = msghdr {};
+            message.msg_name = &from;
+            message.msg_namelen = sizeof(from);
+            message.msg_iov = &vector;
+            message.msg_iovlen = 1;
+            auto const received = ::recvmsg(_fd, &message, 0);
+            if (received < 0)
+                return std::unexpected(failureOf(errno, "recvmsg"));
+            if ((message.msg_flags & MSG_TRUNC) != 0)
+                return std::unexpected(makeNetError(
+                    NetErrorCode::MessageTooLarge, 0, "receive: the datagram is longer than the buffer"));
+            return DatagramArrival { .size = static_cast<std::size_t>(received),
+                                     .from = endpointFromSockaddr(&from, message.msg_namelen) };
+        }
+
+        [[nodiscard]] std::expected<void, NetError> trySend(
+            std::span<std::byte const> payload, std::optional<ResolvedEndpoint> const& to) override
+        {
+            if (_fd < 0)
+                return std::unexpected(closedUnder("send"));
+            auto const* const address = to.has_value() ? addressOf(*to) : nullptr;
+            auto const length = to.has_value() ? static_cast<socklen_t>(to->length) : socklen_t { 0 };
+            auto const sent = ::sendto(_fd, payload.data(), payload.size(), MSG_NOSIGNAL, address, length);
+            if (sent < 0)
+                return std::unexpected(failureOf(errno, "sendto"));
+            // Not reachable on a POSIX kernel, which sends a datagram whole or fails it with
+            // EMSGSIZE, so no test can reach it; kept because the rule is that a partial
+            // datagram send is never retried -- the rest resent would be a second message.
+            return checkWholeSend(static_cast<std::size_t>(sent), payload.size());
+        }
+
         void close() noexcept override
         {
             if (_fd < 0)
@@ -130,6 +173,17 @@ namespace
         }
 
       private:
+        /// @param error The `errno` of a send or a receive.
+        /// @param call Which call failed.
+        /// @return The classified error. One that only says "not now" has no context, so that asking an
+        ///         idle socket allocates nothing.
+        [[nodiscard]] static NetError failureOf(int error, char const* call)
+        {
+            if (isWouldBlock(error))
+                return makeNetError(NetErrorCode::WouldBlock, error);
+            return socketError(error, call);
+        }
+
         /// @return @p endpoint's sockaddr.
         [[nodiscard]] static sockaddr const* addressOf(ResolvedEndpoint const& endpoint) noexcept
         {
@@ -137,39 +191,20 @@ namespace
         }
 
         /// The receive: one `recvmsg` whenever the socket is readable, until one answers.
-        ///
-        /// `recvmsg` rather than `recvfrom` for `MSG_TRUNC` in `msg_flags`, which every POSIX
-        /// kernel sets when the datagram was longer than the buffer -- and has then dropped the
-        /// rest, so the datagram is answered as too large rather than handed back cut short.
         static async::Task<std::expected<AsyncDatagram, NetError>> receiveOn(
             std::shared_ptr<ReadinessDatagramChannel> self, std::size_t maxBytes)
         {
             auto payload = std::vector<std::byte>(maxBytes);
             while (true)
             {
-                if (self->_fd < 0)
-                    co_return std::unexpected(closedUnder("receive"));
-                auto from = sockaddr_storage {};
-                auto vector = iovec { .iov_base = payload.data(), .iov_len = payload.size() };
-                auto message = msghdr {};
-                message.msg_name = &from;
-                message.msg_namelen = sizeof(from);
-                message.msg_iov = &vector;
-                message.msg_iovlen = 1;
-                auto const received = ::recvmsg(self->_fd, &message, 0);
-                if (received >= 0)
+                auto arrival = self->tryReceive(payload);
+                if (arrival.has_value())
                 {
-                    if ((message.msg_flags & MSG_TRUNC) != 0)
-                        co_return std::unexpected(
-                            makeNetError(NetErrorCode::MessageTooLarge,
-                                         0,
-                                         "receive: the datagram is longer than maxBytes"));
-                    payload.resize(static_cast<std::size_t>(received));
-                    co_return AsyncDatagram { .payload = std::move(payload),
-                                              .from = endpointFromSockaddr(&from, message.msg_namelen) };
+                    payload.resize(arrival->size);
+                    co_return AsyncDatagram { .payload = std::move(payload), .from = arrival->from };
                 }
-                if (auto const error = errno; !detail::isWouldBlock(error))
-                    co_return std::unexpected(socketError(error, "recvmsg"));
+                if (arrival.error().code != NetErrorCode::WouldBlock)
+                    co_return std::unexpected(std::move(arrival.error()));
                 // The stop path: a cancelled flow throws out of this wait. Nothing was taken from
                 // the kernel yet, so a datagram that arrived meanwhile is the next receive's.
                 if (auto watched = co_await self->_loop.waitReadable(self->_fd); !watched.has_value())
@@ -183,26 +218,11 @@ namespace
             std::vector<std::byte> payload,
             std::optional<ResolvedEndpoint> to)
         {
-            auto const* const address = to.has_value() ? addressOf(*to) : nullptr;
-            auto const length = to.has_value() ? static_cast<socklen_t>(to->length) : socklen_t { 0 };
             while (true)
             {
-                if (self->_fd < 0)
-                    co_return std::unexpected(closedUnder("send"));
-                auto const sent =
-                    ::sendto(self->_fd, payload.data(), payload.size(), MSG_NOSIGNAL, address, length);
-                if (sent >= 0)
-                {
-                    // Not reachable on a POSIX kernel, which sends a datagram whole or fails it with
-                    // EMSGSIZE, so no test can reach it; kept because the rule is that a partial
-                    // datagram send is never retried -- the rest resent would be a second message.
-                    if (static_cast<std::size_t>(sent) != payload.size())
-                        co_return std::unexpected(makeNetError(
-                            NetErrorCode::MessageTooLarge, 0, "sendto placed part of the datagram"));
-                    co_return {};
-                }
-                if (auto const error = errno; !detail::isWouldBlock(error))
-                    co_return std::unexpected(socketError(error, "sendto"));
+                auto sent = self->trySend(payload, to);
+                if (sent.has_value() || sent.error().code != NetErrorCode::WouldBlock)
+                    co_return sent;
                 if (auto watched = co_await self->_loop.waitWritable(self->_fd); !watched.has_value())
                     co_return std::unexpected(std::move(watched.error()));
             }
