@@ -4,6 +4,7 @@
 /// `openAsyncDatagramSocket` and the one `IAsyncDatagramSocket` implementation: the state machine,
 /// written once over an `detail::IDatagramChannel` -- the platform's, or the in-memory network's.
 
+#include <core/async/Cancellation.hpp>
 #include <core/net/EventLoop.hpp>
 #include <core/net/IAsyncDatagramSocket.hpp>
 #include <core/net/UdpSocket.hpp>
@@ -19,6 +20,7 @@
 #include <expected>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <type_traits>
 #include <utility>
@@ -70,6 +72,31 @@ namespace
 
     /// One in-flight operation's hold on its slot in @c Outstanding.
     using Claim = detail::OperationClaim<Outstanding>;
+
+    /// Runs @p task, holding @p claim until it finishes as `detail::holding` does, and answers a stop of
+    /// the awaiting flow as a value. Here, so that every channel, the in-memory one included, has it.
+    /// @param claim The operation's hold on its slot.
+    /// @param task The channel's operation.
+    /// @return What @p task answers, or @c NetErrorCode::Cancelled after a stop.
+    /// @throws async::OperationCancelled where the wait was abandoned without a stop: the loop is going
+    ///         away, and the flow's body must not run on.
+    template <typename T>
+    async::Task<std::expected<T, NetError>> answeringStop(Claim claim,
+                                                          async::Task<std::expected<T, NetError>> task)
+    {
+        [[maybe_unused]] auto const held = std::move(claim);
+        auto const token = co_await async::thisCoroStopToken();
+        try
+        {
+            co_return co_await std::move(task);
+        }
+        catch (async::OperationCancelled const&)
+        {
+            if (!token.stop_requested())
+                throw;
+        }
+        co_return std::unexpected(makeNetError(NetErrorCode::Cancelled, 0, "the awaiting flow was stopped"));
+    }
 
     /// The one `IAsyncDatagramSocket`: what each state allows, over a channel that does it.
     class AsyncDatagramSocket final: public IAsyncDatagramSocket
@@ -141,8 +168,30 @@ namespace
             if (_outstanding->isReceiving)
                 return refuse<AsyncDatagram>(refused("receive while another receive is in flight"));
             // Clamped, so a caller asking for "anything" is not taken at its word by the allocator.
-            return detail::holding(Claim { _outstanding, &Outstanding::isReceiving },
-                                   _channel->receive(std::min(maxBytes, MaxIpv6DatagramPayload)));
+            return answeringStop(Claim { _outstanding, &Outstanding::isReceiving },
+                                 _channel->receive(std::min(maxBytes, MaxIpv6DatagramPayload)));
+        }
+
+        [[nodiscard]] std::expected<DatagramArrival, NetError> tryReceive(
+            std::span<std::byte> buffer) override
+        {
+            if (_isClosed)
+                return std::unexpected(refused("tryReceive on a closed datagram socket"));
+            if (!_bound.has_value())
+                return std::unexpected(refused("tryReceive on an unbound datagram socket"));
+            if (_outstanding->isReceiving)
+                return std::unexpected(refused("tryReceive while a receive is in flight"));
+            return _channel->tryReceive(buffer);
+        }
+
+        [[nodiscard]] std::expected<void, NetError> trySend(
+            std::span<std::byte const> payload, std::optional<ResolvedEndpoint> const& to) override
+        {
+            if (_isClosed)
+                return std::unexpected(refused("trySend on a closed datagram socket"));
+            return destinationOf(to).and_then([&](std::optional<ResolvedEndpoint> const& destination) {
+                return bindIfUnbound().and_then([&] { return _channel->trySend(payload, destination); });
+            });
         }
 
         [[nodiscard]] async::Task<std::expected<void, NetError>> send(
@@ -157,8 +206,8 @@ namespace
                 return refuse<void>(std::move(destination.error()));
             if (auto bound = bindIfUnbound(); !bound.has_value())
                 return refuse<void>(std::move(bound.error()));
-            return detail::holding(Claim { _outstanding, &Outstanding::isSending },
-                                   _channel->send(std::move(payload), *destination));
+            return answeringStop(Claim { _outstanding, &Outstanding::isSending },
+                                 _channel->send(std::move(payload), *destination));
         }
 
         [[nodiscard]] std::expected<ResolvedEndpoint, NetError> localEndpoint() const override

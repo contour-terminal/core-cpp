@@ -364,11 +364,8 @@ namespace
             auto refusedByBackend = false;
             while (!refusedByBackend)
             {
-                try
-                {
-                    co_await state->loop->waitReadable(state->handle);
-                }
-                catch (FdRegistrationFailed const&)
+                if (auto const watched = co_await state->loop->waitReadable(state->handle);
+                    !watched.has_value())
                 {
                     refusedByBackend = true;
                     continue;

@@ -71,7 +71,7 @@ TEST_CASE("A socket accepted outside core-cpp reads and writes on the loop it is
 {
     for (auto const& backend: BackendMatrix)
     {
-        auto servingBackend = core::net::makeBackend(backend.kind);
+        auto servingBackend = core::net::makeBackend(backend.kind).value_or(nullptr);
         if (!servingBackend)
             continue; // not available on this platform
 
@@ -120,7 +120,7 @@ TEST_CASE("Adopting an invalid handle is an error value, not an exception or a c
 {
     for (auto const& backend: BackendMatrix)
     {
-        auto source = core::net::makeBackend(backend.kind);
+        auto source = core::net::makeBackend(backend.kind).value_or(nullptr);
         if (!source)
             continue; // not available on this platform
 
@@ -142,7 +142,7 @@ TEST_CASE("Adopting a handle that is no longer a socket is refused on every back
     // caller got a socket that would never become ready.
     for (auto const& backend: BackendMatrix)
     {
-        auto source = core::net::makeBackend(backend.kind);
+        auto source = core::net::makeBackend(backend.kind).value_or(nullptr);
         if (!source)
             continue; // not available on this platform
 

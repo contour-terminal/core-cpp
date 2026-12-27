@@ -9,5 +9,5 @@ bool makesDefaultBackend();
 
 bool makesDefaultBackend()
 {
-    return core::net::makeDefaultBackend() != nullptr;
+    return core::net::makeDefaultBackend().value() != nullptr;
 }

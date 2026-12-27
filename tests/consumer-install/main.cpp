@@ -33,7 +33,7 @@ int main()
     host.pump();
     expect(ran == 1, "a posted callback ran on the host's pump");
 
-    expect(core::net::makeDefaultBackend() != nullptr, "the platform's default backend was made");
+    expect(core::net::makeDefaultBackend().value() != nullptr, "the platform's default backend was made");
 
     return failed == 0 ? 0 : 1;
 }

@@ -284,7 +284,7 @@ TEST_CASE("readLine reports EOF and drops an unterminated tail", "[net][reader]"
 
 TEST_CASE("readLine works over a real transport through the reactor", "[net][reader][poll]")
 {
-    auto const backend = core::net::makeDefaultBackend();
+    auto const backend = core::net::makeDefaultBackend().value();
     auto loop = EventLoop { *backend };
 
     auto pair = core::net::testing::makeSocketPair(loop);

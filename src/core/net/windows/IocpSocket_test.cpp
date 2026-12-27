@@ -200,7 +200,8 @@ class RawPair
 /// A loop over a real completion port, and the socket under test on one end of a raw pair.
 struct Harness
 {
-    IocpBackend backend;
+    std::unique_ptr<IocpBackend> ownedBackend = IocpBackend::create().value();
+    IocpBackend& backend = *ownedBackend;
     EventLoop loop { backend };
     RawPair pair;
     std::unique_ptr<IocpSocket> socket;
@@ -436,7 +437,7 @@ TEST_CASE("On Windows the default backend is the completion port, and the factor
     // Task B7b's behaviour change, and the one every Windows consumer sees. Red against the
     // B7a default, which named WFMO here.
     CHECK(core::net::preferredBackendKind() == core::net::BackendKind::Iocp);
-    auto const byDefault = core::net::makeDefaultBackend();
+    auto const byDefault = core::net::makeDefaultBackend().value();
     REQUIRE(byDefault != nullptr);
     CHECK(byDefault->kind() == core::net::BackendKind::Iocp);
     CHECK(byDefault->completionPort() != nullptr);
@@ -554,7 +555,8 @@ TEST_CASE("A Windows dial on a loop without a completion port refuses before it 
 TEST_CASE("An IocpListener and IocpSocket round-trip bytes, and AcceptEx reports the peer",
           "[net][iocp][socket]")
 {
-    auto backend = IocpBackend {};
+    auto const owned = IocpBackend::create().value();
+    auto& backend = *owned;
     auto loop = EventLoop { backend };
     auto bound = IocpListener::bind(loop, "127.0.0.1", 0);
     REQUIRE(bound.has_value());
@@ -581,7 +583,8 @@ TEST_CASE("An IocpListener destroyed without close releases its listening socket
 {
     // Asserted through the PORT: the listener claims its address exclusively, so a listening
     // socket that outlived its owner would refuse the second bind with WSAEADDRINUSE.
-    auto backend = IocpBackend {};
+    auto const owned = IocpBackend::create().value();
+    auto& backend = *owned;
     auto loop = EventLoop { backend };
     auto port = std::uint16_t { 0 };
     {
@@ -603,7 +606,8 @@ TEST_CASE("An IocpListener destroyed with an AcceptEx in flight survives the com
     // and its address block, and closing the listener does not retract them -- it makes the
     // operation complete, later, into whatever is there. Under ASan a regression is a
     // use-after-free report; without one it is a crash or nothing.
-    auto backend = IocpBackend {};
+    auto const owned = IocpBackend::create().value();
+    auto& backend = *owned;
     auto loop = EventLoop { backend };
     auto bound = IocpListener::bind(loop, "127.0.0.1", 0);
     REQUIRE(bound.has_value());
@@ -1101,7 +1105,8 @@ TEST_CASE("An accept destroyed while parked leaves the next client to the next a
     // because closing it is what aborts the AcceptEx: left armed, it takes the next client, which
     // completes its handshake with nobody while the next accept() waits for a connection that has
     // already been used up.
-    auto backend = IocpBackend {};
+    auto const owned = IocpBackend::create().value();
+    auto& backend = *owned;
     auto loop = EventLoop { backend };
     auto bound = IocpListener::bind(loop, "127.0.0.1", 0);
     REQUIRE(bound.has_value());
@@ -1143,7 +1148,8 @@ TEST_CASE("A stop of the accepting flow takes the AcceptEx back, and the listene
     // `CompletionWait` on an accept: the stop asks for the AcceptEx back and the abort completion
     // answers, which the listener converts -- as a Cancelled VALUE, the same answer a closed
     // listener gives -- rather than letting the frame unwind before the kernel is done with it.
-    auto backend = IocpBackend {};
+    auto const owned = IocpBackend::create().value();
+    auto& backend = *owned;
     auto loop = EventLoop { backend };
     auto bound = IocpListener::bind(loop, "127.0.0.1", 0);
     REQUIRE(bound.has_value());
@@ -1178,7 +1184,8 @@ TEST_CASE("An accepting frame destroyed while close() has its waiter queued is t
     // `CompletionWait`'s destructor branch. `close()` settles the wait and hands its frame to the
     // loop; the frame's owner destroys it before the loop gets there. The ready queue must lose the
     // handle with the frame, or the next drain resumes freed storage.
-    auto backend = IocpBackend {};
+    auto const owned = IocpBackend::create().value();
+    auto& backend = *owned;
     auto loop = EventLoop { backend };
     auto bound = IocpListener::bind(loop, "127.0.0.1", 0);
     REQUIRE(bound.has_value());
@@ -1214,7 +1221,8 @@ TEST_CASE("Teardown resumes a borrowed accept whose listener destroying a spawne
     // way out, which settles a BORROWED accept's `CompletionWait` and queues its frame -- after the
     // last drain, so it stayed suspended with the wait still naming the loop, and destroying it
     // after the loop called `cancelPending` on freed storage. The fix drains what step 5 queues.
-    auto backend = IocpBackend {};
+    auto const owned = IocpBackend::create().value();
+    auto& backend = *owned;
     // Declared before the loop, so it outlives it, as a fixture's member would.
     auto answer = std::optional<core::net::AcceptResult> {};
     auto abandoned = false;

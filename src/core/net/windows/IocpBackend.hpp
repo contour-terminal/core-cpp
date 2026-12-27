@@ -122,10 +122,13 @@ class CORE_NET_API IocpBackend final: public IoBackend, public ICompletionPort
 
     /// Creates the backend and its completion port.
     /// @param bridge Which waitable-HANDLE bridge to use.
-    /// @throws std::runtime_error when the port could not be created, which is handle
-    ///         exhaustion and not a condition a caller recovers from — for the reason
-    ///         @c detail::WakeupChannel gives.
-    explicit IocpBackend(WaitBridge bridge = WaitBridge::Auto);
+    /// @return The backend, or @c NetErrorCode::ResourceExhausted when the port could not be created.
+    [[nodiscard]] static std::expected<std::unique_ptr<IocpBackend>, NetError> create(
+        WaitBridge bridge = WaitBridge::Auto);
+
+    /// @param port The completion port, owned from here; @c create makes it.
+    /// @param bridge Which waitable-HANDLE bridge to use.
+    IocpBackend(platform::NativeHandle port, WaitBridge bridge);
 
     ~IocpBackend() override;
 

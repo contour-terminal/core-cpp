@@ -268,12 +268,9 @@ dispatch needs it, and its `dispatch()` is the `noexcept` boundary of the except
   An empty, non-UTF-8 or relative variable counts as unset, as the XDG Base Directory specification
   says, and a relative home directory names no cache, so a cache never lands below the working
   directory.
-- **`Wakeup`'s constructor throws** `std::runtime_error` when the operating system refuses the
-  eventfd, self-pipe or event, which it does only when descriptors, handles or kernel memory are
-  exhausted. That is unrecoverable, since no event loop can run without its wakeup channel, so it
-  throws rather than returning an error, as the
-  [exceptions rule](https://github.com/contour-terminal/core-cpp/blob/master/.agent/rules/cpp-guidelines.md)
-  allows.
+- **`Wakeup::create()` answers a `std::expected`.** The operating system refuses the eventfd, self-pipe
+  or event only when descriptors, handles or kernel memory are exhausted. Move the wakeup before its
+  address is given to anybody.
 
 ## CPU counters
 

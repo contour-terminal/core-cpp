@@ -17,7 +17,7 @@ TEST_CASE("PortSharing::Shared is refused on Windows rather than mapped to SO_RE
 {
     // Windows has no load-balancing SO_REUSEPORT. Its SO_REUSEADDR lets a later socket take over a
     // port another one holds, which is a hijack rather than a share, so the request is refused.
-    auto backend = core::net::makeDefaultBackend();
+    auto backend = core::net::makeDefaultBackend().value();
     auto loop = EventLoop { *backend };
 
     auto refused = core::net::listen(

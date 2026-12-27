@@ -257,7 +257,7 @@ int main(int argc, char** argv)
     if (std::strcmp(argv[1], "watch-write-slot") == 0)
         return parkTwiceOnOneWatch("watch-write-slot", core::net::Interest::Write);
 
-    auto backend = core::net::makeDefaultBackend();
+    auto backend = core::net::makeDefaultBackend().value();
     if (!backend)
     {
         std::fputs("socket-contract-canary: no default backend on this platform\n", stderr);

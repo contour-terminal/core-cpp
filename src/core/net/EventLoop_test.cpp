@@ -104,8 +104,8 @@ Task<int> awaitReadableOrCancel(EventLoop* loop, core::platform::NativeHandle fd
 {
     try
     {
-        co_await loop->waitReadable(fd);
-        co_return 1;
+        auto const watched = co_await loop->waitReadable(fd);
+        co_return watched.has_value() ? 1 : cancelSentinel - 1;
     }
     catch (OperationCancelled const&)
     {
@@ -120,12 +120,8 @@ Task<int> awaitReadableOrRefusal(EventLoop* loop, core::platform::NativeHandle f
 {
     try
     {
-        co_await loop->waitReadable(fd);
-        co_return 1;
-    }
-    catch (core::net::FdRegistrationFailed const&)
-    {
-        co_return -2;
+        auto const watched = co_await loop->waitReadable(fd);
+        co_return watched.has_value() ? 1 : -2;
     }
     catch (OperationCancelled const&)
     {
@@ -142,7 +138,7 @@ Task<int> produceValue(int value)
 /// Parks on a never-ready fd forever (until cancelled) — the "timeout wins" arm.
 Task<int> parkOnFdForever(EventLoop* loop, core::platform::NativeHandle fd)
 {
-    co_await loop->waitReadable(fd);
+    std::ignore = co_await loop->waitReadable(fd);
     co_return 0;
 }
 
@@ -266,7 +262,7 @@ Task<void> waitReadableWithGuard(EventLoop* loop, core::platform::NativeHandle f
     auto guard = UnwindFlag { destroyed };
     try
     {
-        co_await loop->waitReadable(fd);
+        std::ignore = co_await loop->waitReadable(fd);
     }
     catch (OperationCancelled const&)
     {
@@ -339,7 +335,7 @@ TEST_CASE("A pending delay bounds the wait timeout and fires deterministically",
 
 TEST_CASE("pollUntil returns as soon as its predicate holds", "[EventLoop][poll]")
 {
-    auto const backend = core::net::makeDefaultBackend();
+    auto const backend = core::net::makeDefaultBackend().value();
     auto loop = EventLoop { *backend };
 
     auto flag = false;
@@ -353,7 +349,7 @@ TEST_CASE("pollUntil returns as soon as its predicate holds", "[EventLoop][poll]
 
 TEST_CASE("pollUntil returns immediately when the predicate already holds", "[EventLoop][poll]")
 {
-    auto const backend = core::net::makeDefaultBackend();
+    auto const backend = core::net::makeDefaultBackend().value();
     auto loop = EventLoop { *backend };
 
     auto flag = true; // already satisfied: no delay should be awaited
@@ -569,9 +565,9 @@ TEST_CASE("a registration the backend refuses fails the await rather than parkin
 {
     // The whole reason IoBackend::attach answers an expected. A flow parked on a
     // registration the backend never made has nothing left to resume it: no message,
-    // no stack, just a hang. So the awaiter resumes at once and throws
-    // FdRegistrationFailed, which is distinct from OperationCancelled because a
-    // plumbing failure and a deliberate stop are different things to report.
+    // no stack, just a hang. So the awaiter resumes at once and answers
+    // the refusal, which is distinct from OperationCancelled because a plumbing failure and a
+    // deliberate stop are different things to report.
     auto pipe = core::platform::createSystemPipe();
     REQUIRE(pipe.has_value());
 
@@ -650,11 +646,11 @@ TEST_CASE("waitReadable resolves over a real SystemPipe via the default backend"
     char const payload = 'Z';
     REQUIRE((*pipe)->write(&payload, 1).has_value());
 
-    auto const backend = core::net::makeDefaultBackend();
+    auto const backend = core::net::makeDefaultBackend().value();
     auto loop = EventLoop { *backend };
 
     auto readByte = [](EventLoop* l, core::platform::SystemPipe* p) -> Task<char> {
-        co_await l->waitReadable(p->waitHandle());
+        std::ignore = co_await l->waitReadable(p->waitHandle());
         char buf = 0;
         auto const got = p->read(&buf, 1);
         co_return (got.has_value() && got->bytesRead() == 1) ? buf : '\0';
@@ -675,7 +671,7 @@ TEST_CASE("post() wakes a blocked wait and runs its callback on the loop thread"
     auto pipe = core::platform::createSystemPipe();
     REQUIRE(pipe.has_value());
 
-    auto const backend = core::net::makeDefaultBackend();
+    auto const backend = core::net::makeDefaultBackend().value();
     auto loop = EventLoop { *backend };
 
     // Declared after the loop, and safe only because the work that writes here has
@@ -709,7 +705,7 @@ TEST_CASE("requestStop() posted from another thread cancels a parked flow", "[Ev
     auto pipe = core::platform::createSystemPipe();
     REQUIRE(pipe.has_value());
 
-    auto const backend = core::net::makeDefaultBackend();
+    auto const backend = core::net::makeDefaultBackend().value();
     auto loop = EventLoop { *backend };
 
     auto poster = std::thread { [&] { loop.post([&] { loop.requestStop(); }); } };
@@ -768,7 +764,7 @@ TEST_CASE("withTimeout returns nullopt and cancels the work when the deadline fi
     auto pipe = core::platform::createSystemPipe();
     REQUIRE(pipe.has_value());
 
-    auto const backend = core::net::makeDefaultBackend();
+    auto const backend = core::net::makeDefaultBackend().value();
     auto loop = EventLoop { *backend };
 
     auto result = loop.blockOn(core::net::withTimeout(
@@ -920,7 +916,7 @@ Task<void> recordResumptionContext(EventLoop* loop,
                                    bool* sawWait,
                                    bool* sawDispatch)
 {
-    co_await loop->waitReadable(fd);
+    std::ignore = co_await loop->waitReadable(fd);
     *sawWait = backend->inWait();
     *sawDispatch = core::net::detail::readinessDispatchInFlight();
 }
@@ -1092,7 +1088,7 @@ TEST_CASE("A running loop refuses teardown from any other thread", "[EventLoop][
     // A real backend, because this is the one case that actually enters `run()`: an idle turn
     // there BLOCKS on the backend's wake channel, which is what `stop()` breaks. A scripted
     // backend would have to script a step per turn and would race the stop for the last one.
-    auto const source = core::net::makeDefaultBackend();
+    auto const source = core::net::makeDefaultBackend().value();
     auto loop = EventLoop { *source };
 
     CHECK_FALSE(loop.running());
@@ -1276,7 +1272,7 @@ TEST_CASE("blockOn completes a flow that leaves the loop and comes back", "[Even
     // Nothing here depends on the 40ms elapsing -- it exists only to make the window wide enough
     // that the loop is certainly idle inside it.
     auto pool = core::async::ThreadPoolExecutor { 2 };
-    auto const backend = core::net::makeDefaultBackend();
+    auto const backend = core::net::makeDefaultBackend().value();
     auto loop = EventLoop { *backend };
 
     auto const result = loop.blockOn(hopToPoolAndBack(&loop, &pool));
@@ -1289,7 +1285,7 @@ TEST_CASE("blockOn asks for an indefinite wait rather than polling", "[EventLoop
     // flow is on the pool, the loop has nothing to do and must ask to SLEEP, not to poll. The
     // assertion is on the argument `wait()` received, because that is what `blockOn` controls.
     auto pool = core::async::ThreadPoolExecutor { 1 };
-    auto const inner = core::net::makeDefaultBackend();
+    auto const inner = core::net::makeDefaultBackend().value();
     auto recording = RecordingBackend { *inner };
     auto loop = EventLoop { recording };
 

@@ -115,7 +115,7 @@ TEST_CASE("MessageQueue.cross_thread_push_pop", "[platform][messagequeue]")
 
 TEST_CASE("MessageQueue.wakeup_integration", "[platform][messagequeue]")
 {
-    auto wakeup = Wakeup {};
+    auto wakeup = Wakeup::create().value();
     auto queue = MessageQueue<int> {};
     queue.setWakeup(&wakeup);
 
@@ -158,7 +158,7 @@ TEST_CASE("MessageQueue.setWakeup_is_guarded_like_every_other_member", "[platfor
     // _mutex, so ThreadSanitizer reports this pair; worse than the race is what it lets
     // through, a teardown clearing the pointer that a push() in flight never sees, leaving it
     // signalling a Wakeup that is already destroyed.
-    auto wakeup = Wakeup {};
+    auto wakeup = Wakeup::create().value();
     auto queue = MessageQueue<int> {};
 
     constexpr auto Rounds = 2000;

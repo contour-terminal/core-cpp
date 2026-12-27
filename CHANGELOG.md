@@ -9,7 +9,63 @@ workflow refuses one without a section here.
 
 ## [Unreleased]
 
+### Breaking
+
+Failures of the event loop and of its datagram sockets are values now. Each entry has the smallest edit that keeps
+a consumer's behaviour; `.value()` throws `std::bad_expected_access` where the function used to throw.
+
+- **`core::net::makeDefaultBackend()` and `makeBackend()` answer `std::expected<std::unique_ptr<IoBackend>, NetError>`.**
+  They threw `std::runtime_error` when no wakeup channel could be made, and `makeBackend()` answered null for a kind
+  that is not built, which is `NetErrorCode::Unsupported` now.
+  ```cpp
+  auto const backend = core::net::makeDefaultBackend();         // before
+  auto const backend = core::net::makeDefaultBackend().value(); // after
+  auto backend = core::net::makeBackend(kind).value_or(nullptr); // after, where null was looked at
+  ```
+  In a whole tree: `sed -i 's/makeDefaultBackend()/makeDefaultBackend().value()/'`.
+- **`core::net::PlatformLoop` is made by `create()`**, which answers `std::expected<std::unique_ptr<PlatformLoop>, NetError>`.
+  Its constructor takes the backend.
+  ```cpp
+  auto loop = core::net::PlatformLoop { clock };                  // before
+  auto const owned = core::net::PlatformLoop::create(clock).value(); // after
+  auto& loop = *owned;
+  ```
+- **`co_await loop.waitReadable()` and `waitWritable()` answer `std::expected<void, NetError>`**, also through `TuiRuntime`,
+  and `FdRegistrationFailed` is gone. A stop still throws `OperationCancelled`. The answer is `[[nodiscard]]`, so the
+  compiler names every place; a loop that ignores it asks a refused question for ever.
+  ```cpp
+  try { co_await loop->waitReadable(fd); }                              // before
+  catch (core::net::FdRegistrationFailed const& failure) { report(failure.reason); }
+
+  if (auto const ready = co_await loop->waitReadable(fd); !ready)       // after
+      report(ready.error());
+  ```
+- **A stop makes `IAsyncDatagramSocket::receive()` and `send()` answer `NetErrorCode::Cancelled`** instead of throwing
+  `OperationCancelled`, as a `close()` did already. A loop has to end on that code, because every further call in the
+  stopped flow answers the same at once. **The compiler does not name these places**: look for `receive(` and `send(`
+  of an `IAsyncDatagramSocket`.
+  ```cpp
+  auto const datagram = co_await socket->receive(1500);
+  if (!datagram)
+      continue;                                                         // before: a stop had unwound the flow
+  if (!datagram && datagram.error().code == NetErrorCode::Cancelled)
+      co_return;                                                        // after
+  ```
+- **`IAsyncDatagramSocket` has two new pure virtuals**, `tryReceive()` and `trySend()` (below). An implementation outside
+  core-cpp adds them; a decorator forwards them after the checks it makes in `receive()` and `send()`. Isoline's
+  `PolicedDatagramSocket` is one.
+- **`core::platform::Wakeup` is made by `create()`**, which answers `std::expected<Wakeup, PlatformError>`, and can be moved.
+  ```cpp
+  core::platform::Wakeup _wakeup;                                              // before
+  core::platform::Wakeup _wakeup { core::platform::Wakeup::create().value() }; // after
+  ```
+
 ### Added
+
+- **`IAsyncDatagramSocket::tryReceive()` and `trySend()`** neither suspend nor allocate: a server awaits one datagram,
+  takes the rest that has arrived into a buffer of its own, and sends from any flow, also while a `receive()` or
+  another flow's `send()` is parked.
+- **`core::async::AsyncQueue::tryPop()`** takes an item that is there, without suspending.
 
 - **`core::net_datagram`**, a target with the datagram sockets that need no event loop, the addresses and the resolver.
   It links `core::base`, `core::net_types` and `core::platform_winsock` alone, and all of it builds with

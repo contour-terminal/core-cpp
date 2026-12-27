@@ -212,7 +212,7 @@ TEST_CASE("The accept loop retries, reports and parks as the decision says, thro
     for (auto const& loopCase: cases)
     {
         INFO(loopCase.name);
-        auto source = core::net::makeBackend(core::net::preferredBackendKind());
+        auto source = core::net::makeBackend(core::net::preferredBackendKind()).value_or(nullptr);
         REQUIRE(source != nullptr);
         auto loop = EventLoop { *source };
 
@@ -332,11 +332,11 @@ core::async::Task<void> getAfterServeParked(EventLoop* loop, std::uint16_t port,
 TEST_CASE("A listener the loop refuses to watch is reported as the refusal says, never thrown",
           "[net][errors][accept-policy]")
 {
-    // `waitReadable` throws `FdRegistrationFailed` when the backend refuses the registration. Let
-    // out of `accept()`, it ended an accept loop as an exception nobody reported. Reported, it
-    // carries the refusal's own code -- already classified by the backend's socket-error table --
-    // because a refusal for want of kernel memory or descriptors is exhaustion, which a loop backs
-    // off on; only a refusal that says the descriptor is bad, or says nothing, is a dead listener.
+    // `waitReadable` threw when the backend refused the registration, until it answered the
+    // refusal as a value. Let out of `accept()`, it ended an accept loop as an exception nobody reported.
+    // Reported, it carries the refusal's own code -- already classified by the backend's socket-error table
+    // -- because a refusal for want of kernel memory or descriptors is exhaustion, which a loop backs off on;
+    // only a refusal that says the descriptor is bad, or says nothing, is a dead listener.
     struct Row
     {
         core::net::NetErrorCode refusal;  ///< What the backend's refusal says.
@@ -367,16 +367,9 @@ TEST_CASE("A listener the loop refuses to watch is reported as the refusal says,
                                bool const* isClosed,
                                std::weak_ptr<void const> alive,
                                IAcceptCall* call) -> core::async::Task<std::optional<NetErrorCode>> {
-            try
-            {
-                auto result = co_await core::net::acceptOne(l, fd, isClosed, std::move(alive), call);
-                co_return result.has_value() ? std::optional<NetErrorCode> {}
-                                             : std::optional { result.error().code };
-            }
-            catch (core::net::FdRegistrationFailed const&)
-            {
-                co_return std::optional { NetErrorCode::Last }; // escaped: stands for "thrown"
-            }
+            auto result = co_await core::net::acceptOne(l, fd, isClosed, std::move(alive), call);
+            co_return result.has_value() ? std::optional<NetErrorCode> {}
+                                         : std::optional { result.error().code };
         };
         auto const reported = loop.blockOn(
             accept(&loop, &listenFd, &closed, std::weak_ptr<void const> { lifetime }, &scripted));
@@ -399,7 +392,7 @@ TEST_CASE("serve backs off on a registration refused for want of memory, and ser
     // served. Taken for a dead listener instead, the refusal would make `serve` close its own port
     // for good under kernel memory pressure -- the outage the accept policy exists to prevent --
     // where Windows, refusing a park, backs off.
-    auto real = core::net::makeDefaultBackend();
+    auto real = core::net::makeDefaultBackend().value();
     REQUIRE(real != nullptr);
     auto backend = RefusingOnceBackend { *real };
     auto loop = EventLoop { backend };

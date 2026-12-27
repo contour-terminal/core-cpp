@@ -202,7 +202,7 @@ TEST_CASE("a listener bound to a name that does not exist says so", "[net]")
 {
     // The listeners resolve their bind address themselves; their failure goes through the same table
     // as a dial's, rather than reporting a raw resolver code as if it were an OS error number.
-    auto backend = core::net::makeBackend(core::net::preferredBackendKind());
+    auto backend = core::net::makeBackend(core::net::preferredBackendKind()).value_or(nullptr);
     REQUIRE(backend != nullptr);
     auto loop = core::net::EventLoop { *backend };
     auto const listener =

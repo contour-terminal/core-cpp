@@ -162,7 +162,7 @@ struct Refused
 /// @param closing How the server closes after refusing.
 [[nodiscard]] Refused refuseOverLoopback(Closing closing)
 {
-    auto const backend = core::net::makeDefaultBackend();
+    auto const backend = core::net::makeDefaultBackend().value();
     auto loop = EventLoop { *backend };
     auto listener = core::net::listen(loop, "127.0.0.1", 0);
     REQUIRE(listener.has_value());
@@ -320,7 +320,7 @@ TEST_CASE("closeLingering on a blocking socket stops listening to a silent peer"
     // socket and the in-process one has no clock. The blocking end is the one that lingers; its
     // peer, accepted on a loop, stays open and silent throughout, so only the deadline can end
     // the linger, and a read with none would block this thread for good.
-    auto const backend = core::net::makeDefaultBackend();
+    auto const backend = core::net::makeDefaultBackend().value();
     auto loop = EventLoop { *backend };
     auto listener = core::net::listen(loop, "127.0.0.1", 0);
     REQUIRE(listener.has_value());

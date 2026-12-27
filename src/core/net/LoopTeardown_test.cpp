@@ -363,7 +363,8 @@ class BackendDriver
   public:
     /// @param kind Which backend to build.
     explicit BackendDriver(core::net::BackendKind kind):
-        _backend { core::net::makeBackend(kind) }, _loop { std::make_unique<EventLoop>(*_backend, _clock) }
+        _backend { core::net::makeBackend(kind).value_or(nullptr) },
+        _loop { std::make_unique<EventLoop>(*_backend, _clock) }
     {
     }
 
@@ -544,7 +545,7 @@ TEST_CASE("A coroutine parked on a loop's deadline is freed exactly once", "[Eve
     }
     for (auto const& entry: core::net::testing::BackendMatrix)
     {
-        if (!core::net::makeBackend(entry.kind))
+        if (!core::net::makeBackend(entry.kind).value_or(nullptr))
             continue; // not built on this platform
         DYNAMIC_SECTION("backend=" << entry.name)
         {
@@ -561,7 +562,7 @@ TEST_CASE("A loop deadline that arrives is resumed rather than freed", "[EventLo
     }
     for (auto const& entry: core::net::testing::BackendMatrix)
     {
-        if (!core::net::makeBackend(entry.kind))
+        if (!core::net::makeBackend(entry.kind).value_or(nullptr))
             continue;
         DYNAMIC_SECTION("backend=" << entry.name)
         {
@@ -579,7 +580,7 @@ TEST_CASE("An abandoned await chain is freed from its root rather than the frame
     }
     for (auto const& entry: core::net::testing::BackendMatrix)
     {
-        if (!core::net::makeBackend(entry.kind))
+        if (!core::net::makeBackend(entry.kind).value_or(nullptr))
             continue;
         DYNAMIC_SECTION("backend=" << entry.name)
         {
@@ -596,7 +597,7 @@ TEST_CASE("A coroutine parked on a loop submission is freed exactly once", "[Eve
     }
     for (auto const& entry: core::net::testing::BackendMatrix)
     {
-        if (!core::net::makeBackend(entry.kind))
+        if (!core::net::makeBackend(entry.kind).value_or(nullptr))
             continue;
         DYNAMIC_SECTION("backend=" << entry.name)
         {
@@ -613,7 +614,7 @@ TEST_CASE("A loop submission that is dequeued is resumed rather than freed", "[E
     }
     for (auto const& entry: core::net::testing::BackendMatrix)
     {
-        if (!core::net::makeBackend(entry.kind))
+        if (!core::net::makeBackend(entry.kind).value_or(nullptr))
             continue;
         DYNAMIC_SECTION("backend=" << entry.name)
         {
@@ -630,7 +631,7 @@ TEST_CASE("A loop leaves parked work whose frame something else owns alone", "[E
     }
     for (auto const& entry: core::net::testing::BackendMatrix)
     {
-        if (!core::net::makeBackend(entry.kind))
+        if (!core::net::makeBackend(entry.kind).value_or(nullptr))
             continue;
         DYNAMIC_SECTION("backend=" << entry.name)
         {
@@ -717,7 +718,7 @@ DetachedTask parkOnReadinessForever(EventLoop* loop,
 {
     static_cast<void>(sentinel);
     ++counters->parked;
-    co_await loop->waitReadable(handle);
+    std::ignore = co_await loop->waitReadable(handle);
     ++counters->completed;
     co_return;
 }
@@ -739,7 +740,7 @@ Task<void> ownedParkOnReadiness(EventLoop* loop,
     ++counters->parked;
     try
     {
-        co_await loop->waitReadable(handle);
+        std::ignore = co_await loop->waitReadable(handle);
         ++counters->completed;
     }
     catch (core::async::OperationCancelled const&)
@@ -768,7 +769,7 @@ TEST_CASE("At teardown a readiness park is freed if the loop owns it and unwound
     // `catch` with its RAII cleanup run.
     for (auto const& entry: core::net::testing::BackendMatrix)
     {
-        if (!core::net::makeBackend(entry.kind))
+        if (!core::net::makeBackend(entry.kind).value_or(nullptr))
             continue;
 
         DYNAMIC_SECTION("backend=" << entry.name)

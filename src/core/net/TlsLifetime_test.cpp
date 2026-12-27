@@ -63,7 +63,7 @@ std::span<std::byte const> bytesOf(std::string_view text) noexcept
 /// client stays silent until a case makes it speak, so the server's handshake parks.
 struct Conversation
 {
-    std::unique_ptr<core::net::IoBackend> backend = core::net::makeDefaultBackend();
+    std::unique_ptr<core::net::IoBackend> backend = core::net::makeDefaultBackend().value();
     EventLoop loop { *backend };
     std::unique_ptr<ISocket> wire;
     std::unique_ptr<ISocket> tls;

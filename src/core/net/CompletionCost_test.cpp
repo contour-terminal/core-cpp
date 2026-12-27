@@ -115,7 +115,7 @@ std::pair<std::chrono::nanoseconds, std::chrono::nanoseconds> cpuTimes()
 /// @return What it cost per completion.
 Sample measure(std::size_t pairs, std::size_t rounds)
 {
-    auto backend = core::net::makeBackend(core::net::preferredBackendKind());
+    auto backend = core::net::makeBackend(core::net::preferredBackendKind()).value_or(nullptr);
     REQUIRE(backend != nullptr);
     auto loop = EventLoop { *backend };
     auto sockets = std::vector<core::net::testing::SocketPair> {};
@@ -208,7 +208,7 @@ TEST_CASE("Park filed and taken per socket operation", "[.][bench][net][park]")
 
     for (auto const sockets: { std::size_t { 1 }, std::size_t { 256 } })
     {
-        auto backend = core::net::makeBackend(core::net::preferredBackendKind());
+        auto backend = core::net::makeBackend(core::net::preferredBackendKind()).value_or(nullptr);
         REQUIRE(backend != nullptr);
         auto loop = EventLoop { *backend };
         auto descriptors = std::vector<std::array<int, 2>>(sockets);

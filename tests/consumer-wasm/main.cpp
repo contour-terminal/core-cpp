@@ -127,7 +127,8 @@ void waitForFlag(bool const* flag)
 /// @param checks Where each step reports.
 void checkHostDrivenLoop(Checks& checks)
 {
-    auto loop = core::net::PlatformLoop {};
+    auto const ownedLoop = core::net::PlatformLoop::create().value();
+    auto& loop = *ownedLoop;
 
     auto delayFired = false;
     auto timerFired = false;

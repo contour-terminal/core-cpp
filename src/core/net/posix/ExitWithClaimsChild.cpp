@@ -57,7 +57,7 @@ int main(int argc, char** argv)
     }
     if (mode == "termination-requests")
     {
-        backend = core::net::makeDefaultBackend();
+        backend = core::net::makeDefaultBackend().value();
         loop = std::make_unique<core::net::EventLoop>(*backend);
         auto made = core::net::makeTerminationRequests(*loop);
         if (!made)

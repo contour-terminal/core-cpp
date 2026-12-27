@@ -64,7 +64,7 @@ directory `src/core/net/`. Four targets:
 | `<core/net/LingeringClose.hpp>` | `closeLingering()`: half-close, drain the peer within `LingerBounds` (time, bytes, reads), then close, so a reply written over a request left unread is not destroyed by the reset a bare close sends |
 | `<core/net/IDatagramSocket.hpp>`, `<core/net/UdpSocket.hpp>` | `IDatagramSocket` (`send`, a bounded `receive`, `close`, `boundAddress`), `DatagramAddress`, `ReceivedDatagram`, `DatagramWait`; `openUdpSocket()` with `BroadcastMode` and `PortSharing`, answering WHY a bind failed. Blocking, on a thread of its own: a datagram socket is not an `ISocket` |
 | `<core/net/IEndpointDatagramSocket.hpp>` | `IEndpointDatagramSocket` (`send` to a `ResolvedEndpoint`, `receive` into the caller's buffer with a timeout that may be zero, `localEndpoint`, `close`), `DatagramArrival`; `openEndpointUdpSocket()` in `UdpSocket.hpp`. For a program with a loop of its own that sends and receives many datagrams a second: neither call looks a name up or allocates, `send` never waits, and every failure is a `NetError` |
-| `<core/net/IAsyncDatagramSocket.hpp>` | `IAsyncDatagramSocket` (`bind`, `connect` with a remote or `std::nullopt`, coroutine `receive(maxBytes)` and `send(payload, to)`, `localEndpoint`, `remoteEndpoint`, `option`/`setOption` for the buffer sizes and the hop limit, `close`), `AsyncDatagram`; `openAsyncDatagramSocket(loop, family)`. A UDP socket on an `EventLoop`: readiness on POSIX, the completion port on Windows. A datagram longer than `maxBytes` is `MessageTooLarge` and dropped, never cut short; a state that forbids a call answers `BadHandle` with systemCode 0 |
+| `<core/net/IAsyncDatagramSocket.hpp>` | `IAsyncDatagramSocket` (`bind`, `connect` with a remote or `std::nullopt`, coroutine `receive(maxBytes)` and `send(payload, to)`, and `tryReceive(buffer)` and `trySend(payload, to)`, which neither suspend nor allocate, `localEndpoint`, `remoteEndpoint`, `option`/`setOption` for the buffer sizes and the hop limit, `close`), `AsyncDatagram`; `openAsyncDatagramSocket(loop, family)`. A UDP socket on an `EventLoop`: readiness on POSIX, the completion port on Windows. A datagram longer than `maxBytes` is `MessageTooLarge` and dropped, never cut short; a state that forbids a call answers `BadHandle` with systemCode 0 |
 | `<core/net/ITcpSocket.hpp>`, `<core/net/SocketOption.hpp>` | `ITcpSocket` (`bind`, then `connect` or `listen`; `localEndpoint`, `option`/`setOption`) and `openTcpSocket(loop, family)`; `SocketOption`, `OptionScale`, `SocketOptionRow` and `socketOptionTable()`, the per-platform option rows every socket reads and writes through |
 | `<core/net/StandardStreams.hpp>` | `IInputStream` (coroutine `read(maxBytes)` answering a `StreamRead` with `InputEnd`), `IOutputStream` (coroutine `write(bytes)`), `StandardStreamHandles`, `processStandardHandles()`, `StreamKind` and `classifyStreamHandle()`, and `openStandardStreams(loop, blocking, handles, maxReadChunk)`. A POSIX pipe, socket or terminal input waits on the loop and reads only once a zero-timeout `poll` confirms it; a regular file, `/dev/null`, every Windows handle, and an input whose registration the backend refuses read on the blocking executor, where a stop ends the wait and the bytes the worker read are the next read's. Output always goes through the executor, in order. No descriptor's `O_NONBLOCK` is touched: it is shared with the parent. One read and one write in flight; a second answers `BadHandle` with systemCode 0 |
 | `<core/net/SharedPortDatagram.hpp>` | `answerFromOwnAddress()` and `openSharedPortUdpSocket()`: hear the segment on a shared port, send and be answered from an address only this node holds |
@@ -100,7 +100,7 @@ switch with no `default`, which is what makes a compiler name it when a code is 
 |---|---|---|
 | `Ok` | `ok` | No failure. It is not stored in an error result; it is what a `NetErrorCode` variable holds before anything has failed |
 | `Eof` | `end of stream` | The peer finished sending — it closed its write side, which is not the same as being gone |
-| `Cancelled` | `cancelled` | The resource cancelled the operation (`close()`, `cancelRead()`, a closed listener). A cancel from the flow's own stop token throws `core::async::OperationCancelled` instead |
+| `Cancelled` | `cancelled` | The resource cancelled the operation (`close()`, `cancelRead()`, a closed listener). A cancel from the flow's own stop token throws `core::async::OperationCancelled` instead, but for an `IAsyncDatagramSocket`, which answers `Cancelled` for both |
 | `Timeout` | `timed out` | A deadline elapsed. On Winsock this is also how an armed poll or `SO_RCVTIMEO` reports its expiry |
 | `WouldBlock` | `would block` | The operation would block. On POSIX this is also how an armed poll or `SO_RCVTIMEO` reports its expiry |
 | `BadHandle` | `bad handle` | The socket, descriptor or handle is closed or invalid |
@@ -263,7 +263,7 @@ From contour's `src/net/README.md` at `6777ff05`, as far as they hold here:
   loop keeps the timers and the ready queue. Every backend behaves the same, and
   `BackendParity_test.cpp` runs one scenario on each to keep it so.
 - **A registration that fails fails the awaitable; it never parks.** `waitReadable()` on a
-  descriptor the backend refused throws `FdRegistrationFailed` rather than suspending on an
+  descriptor the backend refused answers the refusal (`std::expected<void, NetError>`) rather than suspending on an
   interest nothing can resume. `setInterest()` is what reports a kernel's refusal — `attach()`
   only says that the handler and the backend are usable together, because kqueue has no
   "register with no filters" operation and so cannot answer more than that.
@@ -282,9 +282,10 @@ From contour's `src/net/README.md` at `6777ff05`, as far as they hold here:
   epoll and kqueue cannot report a closed one. A socket's `close()` resumes a flow parked on it on
   its normal path; its destructor resumes it with `OperationCancelled`, so the flow never reads the
   dead socket.
-- **I/O errors are `std::expected`.** Exceptions are `core::async::OperationCancelled`, for a
-  cancelled flow, `FdRegistrationFailed`, and the `std::runtime_error` of a backend that cannot
-  create its wakeup channel (descriptor exhaustion). That channel belongs to the backend, because
+- **Errors are `std::expected`.** That includes a backend or a loop the system has no descriptors for
+  (`makeDefaultBackend()`, `PlatformLoop::create()`). The one exception is
+  `core::async::OperationCancelled`, for a cancelled flow; a datagram socket does not throw that either
+  and answers a stop as `NetErrorCode::Cancelled`. The wakeup channel belongs to the backend, because
   `IoBackend::wake()` is the one member of the interface another thread may call, and it is what
   `EventLoop::post()` uses to break a wait in flight.
 - **No OpenSSL type crosses a header**, and `core-cpp.openssl-seam` refuses one that does -- a
@@ -327,6 +328,33 @@ These are contour's, carried as they are:
   takes milliseconds, so a timer still fires no more precisely than that. A positive duration
   under a millisecond rounds UP to one rather than truncating to zero, which would turn the wait
   into a poll and spin the loop.
+
+## A datagram server on a loop
+
+One flow receives for all peers, and each peer's flow waits on a queue of its own:
+
+```cpp
+core::async::Task<void> receiveFlow(core::net::IAsyncDatagramSocket* socket, Peers* peers)
+{
+    auto buffer = std::array<std::byte, 1500> {};
+    while (auto const first = co_await socket->receive(buffer.size()))
+    {
+        peers->deliver(first->payload, first->from);
+        while (auto const next = socket->tryReceive(buffer)) // what else has arrived, with no task each
+            peers->deliver(std::span { buffer }.first(next->size), next->from);
+    }
+    // Cancelled: the flow was stopped or the socket closed. A server that must survive anything else
+    // looks at the code, and goes on after MessageTooLarge.
+}
+```
+
+- **Any flow may send with `trySend()`**, also while the receive is parked and while another flow's
+  `send()` is. `send()` itself is one at a time.
+- **An even beat is `sleepUntil()` with absolute times:** `next += period; co_await loop->sleepUntil(next);`.
+  `delay(period)` would add each turn's own work to the period.
+- **A stop** makes `receive()` answer `NetErrorCode::Cancelled`, at once in every further call, while
+  `sleepUntil()` and `AsyncQueue::pop()` unwind the flow with `OperationCancelled`. A loop that goes on
+  after every error would spin on it.
 
 ## Datagrams without exceptions
 

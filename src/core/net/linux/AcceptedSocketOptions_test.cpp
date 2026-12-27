@@ -71,7 +71,7 @@ TEST_CASE("A Linux listener's accepted connections inherit its socket options",
           "[net][tcp-socket][socket-option][loopback]")
 {
     auto const family = GENERATE(AddressFamily::Ipv4, AddressFamily::Ipv6);
-    auto backend = core::net::makeDefaultBackend();
+    auto backend = core::net::makeDefaultBackend().value();
     auto loop = core::net::EventLoop { *backend };
     auto const loopback =
         family == AddressFamily::Ipv6

@@ -135,7 +135,7 @@ inline void checkLoopbackEcho(Checks& checks, std::string_view greeting)
     if (greeting.size() > BufferSize)
         return;
 
-    auto backend = core::net::makeDefaultBackend();
+    auto backend = core::net::makeDefaultBackend().value();
     auto loop = core::net::EventLoop { *backend };
     auto listener = core::net::listen(loop, "127.0.0.1", 0);
     checks.expect(listener.has_value(), "core::net::listen() bound an ephemeral loopback port");

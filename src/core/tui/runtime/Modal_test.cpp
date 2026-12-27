@@ -50,7 +50,7 @@ TEST_CASE("runModal resolves with the modal's result", "[Modal]")
 {
     auto pipe = core::platform::createSystemPipe();
     REQUIRE(pipe.has_value());
-    auto const backend = core::net::makeDefaultBackend();
+    auto const backend = core::net::makeDefaultBackend().value();
     auto loop = EventLoop { *backend };
     auto source = ScriptedInputSource { pipe->get() };
     source.pushEvents({ InputEvent { KeyEvent { .codepoint = U'q' } } });
@@ -67,10 +67,10 @@ TEST_CASE("runModal returns nullopt when cancelled", "[Modal]")
 {
     auto pipe = core::platform::createSystemPipe();
     REQUIRE(pipe.has_value());
-    auto const backend = core::net::makeDefaultBackend();
+    auto const backend = core::net::makeDefaultBackend().value();
     auto loop = EventLoop { *backend };
     auto source = ScriptedInputSource { pipe->get() };
-    auto wakeup = core::platform::Wakeup {};
+    auto wakeup = core::platform::Wakeup::create().value();
     auto runtime = TuiRuntime { loop, source, TuiRuntimeOptions { .interruptWakeup = &wakeup } };
     auto modal = KeyCaptureModal {};
 
@@ -87,7 +87,7 @@ TEST_CASE("runModal keeps stepping until the modal completes", "[Modal]")
 {
     auto pipe = core::platform::createSystemPipe();
     REQUIRE(pipe.has_value());
-    auto const backend = core::net::makeDefaultBackend();
+    auto const backend = core::net::makeDefaultBackend().value();
     auto loop = EventLoop { *backend };
     auto source = ScriptedInputSource { pipe->get() };
     // First a mouse move (ignored by the modal), then the key that resolves it.

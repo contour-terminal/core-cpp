@@ -901,6 +901,10 @@ get right, and each one is a defect that has already happened.
   `send`, and the `recv` that answers `EAGAIN` before a read parks). Draining in the same turn would
   save none of them.
 
+- **An `IAsyncDatagramSocket` answers a stop as `NetErrorCode::Cancelled`** (`answeringStop` in
+  `AsyncDatagramSocket.cpp`), and nothing else does. Only a stop: a wait abandoned with its loop still
+  unwinds, because the flow's body must not run on. `whenAny` counts a child that answers so as
+  completed, not as cancelled, so a stopped race has that child as its winner.
 - **A cancel from the FLOW throws; a cancel from the RESOURCE is a value.** `close()`,
   `cancelRead()` and a closed listener answer `NetErrorCode::Cancelled` as a
   `std::expected` value, because the flow is alive and asked a question about a socket that has

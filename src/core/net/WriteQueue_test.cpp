@@ -241,7 +241,7 @@ Task<void> awaitRoomOrDone(WriteQueue* queue, std::size_t watermark, bool const*
 
 TEST_CASE("WriteQueue drains frames in FIFO order, each frame atomically", "[net][writequeue]")
 {
-    auto const source = core::net::makeDefaultBackend();
+    auto const source = core::net::makeDefaultBackend().value();
     auto loop = EventLoop { *source };
 
     auto pair = core::net::testing::makeSocketPair(loop);
@@ -269,7 +269,7 @@ TEST_CASE("WriteQueue never has two writes in flight, and writes one frame per w
     // enqueued in every state the drain can be in -- before it starts, while its write is parked,
     // between two writes, and after it has finished and a new burst must start a new drain -- and
     // at no point may the socket be holding two writes, nor may a frame be split or merged.
-    auto const source = core::net::makeDefaultBackend();
+    auto const source = core::net::makeDefaultBackend().value();
     auto loop = EventLoop { *source };
 
     auto socket = PermitSocket { loop };
@@ -305,7 +305,7 @@ TEST_CASE("WriteQueue never has two writes in flight, and writes one frame per w
 
 TEST_CASE("WriteQueue rejects frames that push the backlog beyond its byte bound", "[net][writequeue]")
 {
-    auto const source = core::net::makeDefaultBackend();
+    auto const source = core::net::makeDefaultBackend().value();
     auto loop = EventLoop { *source };
 
     auto pair = core::net::testing::makeSocketPair(loop);
@@ -324,7 +324,7 @@ TEST_CASE("WriteQueue rejects frames that push the backlog beyond its byte bound
 
 TEST_CASE("A frame is never refused for its own size alone", "[net][writequeue]")
 {
-    auto const source = core::net::makeDefaultBackend();
+    auto const source = core::net::makeDefaultBackend().value();
     auto loop = EventLoop { *source };
 
     auto pair = core::net::testing::makeSocketPair(loop);
@@ -344,7 +344,7 @@ TEST_CASE("A frame is never refused for its own size alone", "[net][writequeue]"
 
 TEST_CASE("The bound governs the backlog; the in-flight frame is still owed", "[net][writequeue]")
 {
-    auto const source = core::net::makeDefaultBackend();
+    auto const source = core::net::makeDefaultBackend().value();
     auto loop = EventLoop { *source };
 
     // Declared before the queue so it outlives the drain that writes to it.
@@ -384,7 +384,7 @@ TEST_CASE("The bound governs the backlog; the in-flight frame is still owed", "[
 
 TEST_CASE("dropTagged discards superseded frames only", "[net][writequeue]")
 {
-    auto const source = core::net::makeDefaultBackend();
+    auto const source = core::net::makeDefaultBackend().value();
     auto loop = EventLoop { *source };
 
     auto pair = core::net::testing::makeSocketPair(loop);
@@ -413,7 +413,7 @@ TEST_CASE("dropTagged discards superseded frames only", "[net][writequeue]")
 
 TEST_CASE("dropTagged never discards untagged frames", "[net][writequeue]")
 {
-    auto const source = core::net::makeDefaultBackend();
+    auto const source = core::net::makeDefaultBackend().value();
     auto loop = EventLoop { *source };
 
     auto pair = core::net::testing::makeSocketPair(loop);
@@ -433,7 +433,7 @@ TEST_CASE("dropTagged never discards untagged frames", "[net][writequeue]")
 
 TEST_CASE("A write failure poisons the queue and drops the backlog", "[net][writequeue]")
 {
-    auto const source = core::net::makeDefaultBackend();
+    auto const source = core::net::makeDefaultBackend().value();
     auto loop = EventLoop { *source };
 
     auto pair = core::net::testing::makeSocketPair(loop);
@@ -456,7 +456,7 @@ TEST_CASE("A write failure poisons the queue and drops the backlog", "[net][writ
 
 TEST_CASE("close() drops queued frames and refuses new ones", "[net][writequeue]")
 {
-    auto const source = core::net::makeDefaultBackend();
+    auto const source = core::net::makeDefaultBackend().value();
     auto loop = EventLoop { *source };
 
     auto pair = core::net::testing::makeSocketPair(loop);
@@ -475,7 +475,7 @@ TEST_CASE("close() drops queued frames and refuses new ones", "[net][writequeue]
 
 TEST_CASE("waitUntilBacklogBelow returns without parking when there is already room", "[net][writequeue]")
 {
-    auto const source = core::net::makeDefaultBackend();
+    auto const source = core::net::makeDefaultBackend().value();
     auto loop = EventLoop { *source };
 
     auto pair = core::net::testing::makeSocketPair(loop);
@@ -492,7 +492,7 @@ TEST_CASE("waitUntilBacklogBelow returns without parking when there is already r
 
 TEST_CASE("waitUntilBacklogBelow parks until the drain makes room", "[net][writequeue]")
 {
-    auto const source = core::net::makeDefaultBackend();
+    auto const source = core::net::makeDefaultBackend().value();
     auto loop = EventLoop { *source };
 
     // Declared before the queue so it outlives the drain that writes to it.
@@ -517,7 +517,7 @@ TEST_CASE("waitUntilBacklogBelow parks until the drain makes room", "[net][write
 
 TEST_CASE("waitUntilBacklogBelow stops waiting once the queue is closed", "[net][writequeue]")
 {
-    auto const source = core::net::makeDefaultBackend();
+    auto const source = core::net::makeDefaultBackend().value();
     auto loop = EventLoop { *source };
 
     auto socket = ParkingSocket { loop };
@@ -539,7 +539,7 @@ TEST_CASE("waitUntilBacklogBelow stops waiting once the queue is closed", "[net]
 
 TEST_CASE("waitUntilBacklogBelow stops waiting when the caller says it is done", "[net][writequeue]")
 {
-    auto const source = core::net::makeDefaultBackend();
+    auto const source = core::net::makeDefaultBackend().value();
     auto loop = EventLoop { *source };
 
     auto socket = ParkingSocket { loop };
@@ -572,7 +572,7 @@ TEST_CASE("A WriteQueue refuses a null socket at construction", "[net][writequeu
     // used to construct cleanly and crash in `close()` — which is `noexcept`, so the failure
     // surfaced at teardown rather than at the call that caused it. A constructed object is
     // usable, so the refusal belongs at construction, where the caller can still act on it.
-    auto const source = core::net::makeDefaultBackend();
+    auto const source = core::net::makeDefaultBackend().value();
     auto loop = EventLoop { *source };
 
     REQUIRE_THROWS_AS((WriteQueue { loop, nullptr, 1024 }), std::invalid_argument);
@@ -584,7 +584,7 @@ TEST_CASE("A WriteQueue drain on a stopping loop starts no write", "[net][writeq
     // every wait throws -- so it unwinds ahead of the drain it spawned, and that drain then wrote into the
     // socket the owner had already destroyed (contour-terminal/core-cpp#83). Here the socket outlives
     // both, so what the drain does is counted rather than freed.
-    auto const source = core::net::makeDefaultBackend();
+    auto const source = core::net::makeDefaultBackend().value();
     auto loop = EventLoop { *source };
     auto pair = core::net::testing::makeSocketPair(loop);
     REQUIRE(pair.has_value());

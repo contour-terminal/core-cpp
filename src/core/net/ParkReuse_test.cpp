@@ -159,7 +159,7 @@ TEST_CASE("A late cancel for a finished operation does not reach the socket's ne
 {
     for (auto const& backend: BackendMatrix)
     {
-        auto source = core::net::makeBackend(backend.kind);
+        auto source = core::net::makeBackend(backend.kind).value_or(nullptr);
         if (!source)
             continue;
         DYNAMIC_SECTION("backend=" << backend.name)
@@ -227,7 +227,7 @@ TEST_CASE("A ready entry queued for a retired operation does not run the one fil
 {
     for (auto const& backend: BackendMatrix)
     {
-        auto source = core::net::makeBackend(backend.kind);
+        auto source = core::net::makeBackend(backend.kind).value_or(nullptr);
         if (!source)
             continue;
         DYNAMIC_SECTION("backend=" << backend.name)
@@ -290,7 +290,7 @@ TEST_CASE("A socket with no operation parked hears nothing, is not counted, and 
 {
     for (auto const& backend: BackendMatrix)
     {
-        auto source = core::net::makeBackend(backend.kind);
+        auto source = core::net::makeBackend(backend.kind).value_or(nullptr);
         if (!source)
             continue;
         DYNAMIC_SECTION("backend=" << backend.name)
@@ -333,7 +333,7 @@ TEST_CASE("A descriptor closed and its number reused names none of the old ids",
 {
     for (auto const& backend: BackendMatrix)
     {
-        auto source = core::net::makeBackend(backend.kind);
+        auto source = core::net::makeBackend(backend.kind).value_or(nullptr);
         if (!source)
             continue;
         DYNAMIC_SECTION("backend=" << backend.name)
@@ -386,7 +386,7 @@ TEST_CASE("A socket closed with its operation still parked settles it, and takin
 {
     for (auto const& backend: BackendMatrix)
     {
-        auto source = core::net::makeBackend(backend.kind);
+        auto source = core::net::makeBackend(backend.kind).value_or(nullptr);
         if (!source)
             continue;
         DYNAMIC_SECTION("backend=" << backend.name)

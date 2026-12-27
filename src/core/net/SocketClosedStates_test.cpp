@@ -565,7 +565,8 @@ Task<void> boundedStep(EventLoop* loop, ISocket* socket, Step step, Recorded* ou
 /// @return One answer per step; `NotRun` from the first step that did not answer.
 [[nodiscard]] std::vector<Recorded> runOnLoopback(std::span<Step const> steps, std::string& account)
 {
-    auto loop = core::net::PlatformLoop {};
+    auto const ownedLoop = core::net::PlatformLoop::create().value();
+    auto& loop = *ownedLoop;
     auto listener = core::net::listen(loop, "127.0.0.1", 0);
     REQUIRE(listener.has_value());
     REQUIRE((*listener)->boundPort() != 0);
@@ -666,7 +667,8 @@ TEST_CASE("A receive deadline of zero removes the bound on a real socket", "[net
 
     SECTION("a real socket: the read outlives the old bound, then answers the peer's bytes")
     {
-        auto loop = core::net::PlatformLoop {};
+        auto const ownedLoop = core::net::PlatformLoop::create().value();
+        auto& loop = *ownedLoop;
         auto listener = core::net::listen(loop, "127.0.0.1", 0);
         REQUIRE(listener.has_value());
         auto pair = RealPair {};
@@ -693,7 +695,8 @@ TEST_CASE("A receive deadline of zero removes the bound on a real socket", "[net
     {
         // Without this, "the zero removed the bound" and "the bound never worked" are one passing
         // section.
-        auto loop = core::net::PlatformLoop {};
+        auto const ownedLoop = core::net::PlatformLoop::create().value();
+        auto& loop = *ownedLoop;
         auto listener = core::net::listen(loop, "127.0.0.1", 0);
         REQUIRE(listener.has_value());
         auto pair = RealPair {};

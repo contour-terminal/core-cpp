@@ -4,8 +4,11 @@
 /// @file Wakeup.hpp
 /// @brief Cross-platform wakeup primitive for inter-thread signaling.
 
+#include <core/platform/PlatformError.hpp>
 #include <core/platform/PlatformExport.hpp>
 #include <core/platform/Types.hpp>
+
+#include <expected>
 
 namespace core::platform
 {
@@ -23,19 +26,25 @@ class CORE_PLATFORM_API Wakeup
   public:
     /// @brief Creates the wakeup channel: an eventfd on Linux, a self-pipe on other UNIX systems,
     ///        a manual-reset event on Windows.
-    /// @throws std::runtime_error if the operating system refuses it, which it does only when the
-    ///         process or the system has run out of descriptors, handles or kernel memory.
-    ///
-    /// Throwing rather than returning an error: that condition is unrecoverable. No event loop can
-    /// run without its wakeup channel, so no caller has anything else to do but give up, and
-    /// handing the failure back as a value would only make each caller pass it on.
-    Wakeup();
+    /// @return The wakeup, or @c PlatformError::PipeCreationFailed when the process or the system has
+    ///         run out of descriptors, handles or kernel memory.
+    [[nodiscard]] static std::expected<Wakeup, PlatformError> create();
+
     ~Wakeup();
 
     Wakeup(Wakeup const&) = delete;
     Wakeup& operator=(Wakeup const&) = delete;
-    Wakeup(Wakeup&&) = delete;
-    Wakeup& operator=(Wakeup&&) = delete;
+
+    /// Moves the channel. @p other must not be used again but to be destroyed or assigned to, and no
+    /// other thread may hold its address: move a wakeup before it is given to anybody.
+    /// @param other The wakeup to take over.
+    Wakeup(Wakeup&& other) noexcept;
+
+    /// Takes over @p other's channel, under the same conditions; what this one held is closed with
+    /// @p other.
+    /// @param other The wakeup to take over.
+    /// @return This wakeup.
+    Wakeup& operator=(Wakeup&& other) noexcept;
 
     /// @brief Signals the wakeup, unblocking any thread waiting on it.
     void signal() const;
@@ -47,6 +56,8 @@ class CORE_PLATFORM_API Wakeup
     [[nodiscard]] auto nativeHandle() const noexcept -> NativeHandle;
 
   private:
+    Wakeup() = default;
+
     NativeHandle _handle = InvalidHandle;
 #if !defined(_WIN32) && !defined(__linux__)
     NativeHandle _writeFd = InvalidHandle; ///< Write end for self-pipe (non-Linux UNIX).

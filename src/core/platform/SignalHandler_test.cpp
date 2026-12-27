@@ -94,7 +94,7 @@ TEST_CASE("SignalHandler::restore deregisters the interrupt wakeup", "[platform]
     // console handler all still held a pointer to it and called signal() on it. The asymmetry is
     // invisible from the outside, because restore() looks complete.
     auto const guard = RestoreSignals {}; // Declared first, so it is destroyed last.
-    auto wakeup = core::platform::Wakeup {};
+    auto wakeup = core::platform::Wakeup::create().value();
     auto callback = SilentSignalCallback {};
 
     [[maybe_unused]] auto const firstFd = SignalHandler::initialize(&callback);

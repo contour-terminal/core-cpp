@@ -48,7 +48,14 @@ namespace
     }
 } // namespace
 
-PollBackend::PollBackend()
+std::expected<std::unique_ptr<PollBackend>, NetError> PollBackend::create()
+{
+    return detail::WakeupChannel::openPipe().transform([](std::unique_ptr<platform::SystemPipe> pipe) {
+        return std::make_unique<PollBackend>(std::move(pipe));
+    });
+}
+
+PollBackend::PollBackend(std::unique_ptr<platform::SystemPipe> wakeupPipe): _wakeup { std::move(wakeupPipe) }
 {
     // The wakeup channel is registration 0 and is never removed, so the wait set is
     // never empty: poll(2) always has something to block on and `wake()` can always

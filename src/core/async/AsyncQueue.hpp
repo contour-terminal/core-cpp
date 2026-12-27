@@ -272,6 +272,21 @@ class AsyncQueue final
     ///         waits, and neither an item nor a close arrived first.
     [[nodiscard]] PopAwaiter pop() noexcept { return PopAwaiter { this }; }
 
+    /// Takes the next item if there is one, without suspending: what a consumer woken once uses to take
+    /// everything that has arrived. For the queue's one consumer, and not while its `pop()` is
+    /// outstanding -- that `pop()` may have been woken for the very item this would take.
+    /// @return The item, or `std::nullopt` where the queue holds none, closed (`isClosed()`) or not.
+    [[nodiscard]] std::optional<T> tryPop()
+    {
+        auto const guard = std::scoped_lock { _mutex };
+        assert(!_waiter.resume && "AsyncQueue::tryPop while a pop() is parked");
+        if (_items.empty())
+            return std::nullopt;
+        auto value = std::optional<T> { std::move(_items.front()) };
+        _items.pop_front();
+        return value;
+    }
+
     /// Awaiter produced by `pop()`. Not constructed directly.
     class PopAwaiter final
     {

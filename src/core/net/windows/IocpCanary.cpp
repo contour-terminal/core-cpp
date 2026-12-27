@@ -84,7 +84,8 @@ extern "C" void onAbort(int signalNumber)
 /// @return 0 if the refusal did NOT fire, which is the regression.
 int provokeG1()
 {
-    auto backend = core::net::IocpBackend {};
+    auto const owned = core::net::IocpBackend::create().value();
+    auto& backend = *owned;
 
     // The first thread blocks for ever: nothing is registered and nothing posts, so the
     // only thing that can end its wait is the `wake()` below -- which is reached only
@@ -120,7 +121,8 @@ int provokeG1()
 /// @return 0 if the refusal did NOT fire, which is the regression.
 int provokeG4()
 {
-    auto backend = core::net::IocpBackend {};
+    auto const owned = core::net::IocpBackend::create().value();
+    auto& backend = *owned;
     auto* const port = backend.completionPort();
     if (port == nullptr)
     {

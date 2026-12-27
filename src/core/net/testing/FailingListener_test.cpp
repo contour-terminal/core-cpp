@@ -73,7 +73,7 @@ class OneConnectionListener final: public core::net::IListener
 TEST_CASE("A failing listener answers its script in order, then accepts from the listener it decorates",
           "[net][accept-policy]")
 {
-    auto const source = core::net::makeDefaultBackend();
+    auto const source = core::net::makeDefaultBackend().value();
     auto loop = EventLoop { *source };
     auto inner = OneConnectionListener {};
     auto failing = FailingListener { inner,
@@ -99,7 +99,7 @@ TEST_CASE("A failing listener answers its script in order, then accepts from the
 
 TEST_CASE("A failing listener may own the listener it decorates", "[net][accept-policy]")
 {
-    auto const source = core::net::makeDefaultBackend();
+    auto const source = core::net::makeDefaultBackend().value();
     auto loop = EventLoop { *source };
     auto owned = std::make_unique<OneConnectionListener>();
     auto const* const inner = owned.get();
@@ -118,7 +118,7 @@ TEST_CASE("A closed failing listener answers no more of its script", "[net][acce
 {
     // A real listener closed answers `Cancelled`, whatever else it might have said; a fake that
     // went on answering its script after a close would let a loop that misses the close pass.
-    auto const source = core::net::makeDefaultBackend();
+    auto const source = core::net::makeDefaultBackend().value();
     auto loop = EventLoop { *source };
     auto inner = OneConnectionListener {};
     auto failing =

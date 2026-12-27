@@ -268,7 +268,7 @@ TEST_CASE("close() and cancelRead() settle a parked read at once and resume it t
 {
     for (auto const& backend: BackendMatrix)
     {
-        auto source = core::net::makeBackend(backend.kind);
+        auto source = core::net::makeBackend(backend.kind).value_or(nullptr);
         if (!source)
             continue;
         for (auto const verb: { Retire::Close, Retire::CancelRead })
@@ -315,7 +315,7 @@ TEST_CASE("A flow resumed by close() may destroy the socket's owner without clos
     // that same client. Resumed inline, the reader destroyed the client INSIDE the first close.
     for (auto const& backend: BackendMatrix)
     {
-        auto source = core::net::makeBackend(backend.kind);
+        auto source = core::net::makeBackend(backend.kind).value_or(nullptr);
         if (!source)
             continue;
         DYNAMIC_SECTION("backend=" << backend.name)
@@ -358,7 +358,7 @@ TEST_CASE(
     // socket -- silent here, a heap-use-after-free under AddressSanitizer.
     for (auto const& backend: BackendMatrix)
     {
-        auto source = core::net::makeBackend(backend.kind);
+        auto source = core::net::makeBackend(backend.kind).value_or(nullptr);
         if (!source)
             continue;
         for (auto const verb: { Retire::Close, Retire::CancelRead })
@@ -398,7 +398,7 @@ TEST_CASE(
     // or the next drain resumes freed storage.
     for (auto const& backend: BackendMatrix)
     {
-        auto source = core::net::makeBackend(backend.kind);
+        auto source = core::net::makeBackend(backend.kind).value_or(nullptr);
         if (!source)
             continue;
         for (auto const verb: { Retire::Close, Retire::CancelRead })
@@ -449,7 +449,7 @@ TEST_CASE("Teardown resumes a borrowed flow whose socket destroying a spawned ro
     // queues: the flow unwinds (an abandoned operation throws) before the loop is gone.
     for (auto const& backend: BackendMatrix)
     {
-        auto source = core::net::makeBackend(backend.kind);
+        auto source = core::net::makeBackend(backend.kind).value_or(nullptr);
         if (!source)
             continue;
         DYNAMIC_SECTION("backend=" << backend.name)
@@ -492,7 +492,7 @@ TEST_CASE("A detached flow close() queued is freed by teardown, not resumed",
     // it borrows. Handed over as a bare handle, every such chain was filed as borrowed and resumed.
     for (auto const& backend: BackendMatrix)
     {
-        auto source = core::net::makeBackend(backend.kind);
+        auto source = core::net::makeBackend(backend.kind).value_or(nullptr);
         if (!source)
             continue;
         DYNAMIC_SECTION("backend=" << backend.name)
@@ -526,7 +526,7 @@ TEST_CASE("A listener closed and destroyed in one turn is not touched by its res
     // listener is gone and answer without it.
     for (auto const& backend: BackendMatrix)
     {
-        auto source = core::net::makeBackend(backend.kind);
+        auto source = core::net::makeBackend(backend.kind).value_or(nullptr);
         if (!source)
             continue;
         for (auto const kind: { ListenerKind::Tcp, ListenerKind::Unix })

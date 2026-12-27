@@ -74,7 +74,7 @@ against.
   [fastcached#893](https://github.com/LASTRADA-Software/fastcached/issues/893)).
 - **A socket operation allocates no coroutine frame**, so its retry loop runs where the readiness
   arrives rather than in a frame that suspends once.
-- **A cancel from the FLOW throws; a cancel from the RESOURCE is a value.** A stopped token unwinds
+- **A cancel from the FLOW throws, but from a datagram socket; a cancel from the RESOURCE is a value.** A stopped token unwinds
   the flow with `OperationCancelled`; `close()` and `cancelRead()` complete the operation with
   `NetErrorCode::Cancelled`, because the flow is alive and asked a question about an operation that
   was taken away from it.

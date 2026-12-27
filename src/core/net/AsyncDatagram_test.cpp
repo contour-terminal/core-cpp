@@ -23,12 +23,16 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
+#include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <limits>
 #include <memory>
 #include <optional>
+#include <span>
+#include <tuple>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -224,7 +228,7 @@ TEST_CASE("An in-memory receive on an unbound socket is refused as BadHandle",
     CHECK(refusedWith(socket->localEndpoint(), NetErrorCode::BadHandle));
 }
 
-TEST_CASE("A stop during an in-memory receive throws, and leaves the socket usable",
+TEST_CASE("A stop during an in-memory receive resolves it with Cancelled, and leaves the socket usable",
           "[net][async-datagram][inmemory]")
 {
     auto fixture = Fixture {};
@@ -240,15 +244,88 @@ TEST_CASE("A stop during an in-memory receive throws, and leaves the socket usab
 
     source.request_stop();
     std::ignore = fixture.loop.drain();
-    CHECK(out.isFinished);
-    CHECK(out.isCancelled);
-    CHECK_FALSE(out.result.has_value());
+    REQUIRE(out.isFinished);
+    CHECK_FALSE(out.isCancelled); // nothing was thrown
+    REQUIRE(out.result.has_value());
+    CHECK(refusedWith(*out.result, NetErrorCode::Cancelled));
 
     // A stop is not a close: the next receive answers the next datagram.
     REQUIRE(fixture.send(*client, bytes(5), server->localEndpoint().value()).has_value());
     auto const got = fixture.receive(*server, 64);
     REQUIRE(got.has_value());
     CHECK(got->payload == bytes(5));
+}
+
+TEST_CASE("A receive in a flow that is stopped already answers Cancelled at once",
+          "[net][async-datagram][inmemory]")
+{
+    // What ends a loop that looks at the answer: it must not park again, and must not spin on it.
+    auto fixture = Fixture {};
+    auto server = fixture.bound(AddressFamily::Ipv4);
+
+    auto source = core::async::StopSource {};
+    source.request_stop();
+    auto out = Received {};
+    auto flow = receiveInto(server.get(), 64, &out);
+    flow.handle().promise().setStopToken(source.get_token());
+    fixture.run(flow);
+    REQUIRE(out.isFinished);
+    CHECK_FALSE(out.isCancelled);
+    REQUIRE(out.result.has_value());
+    CHECK(refusedWith(*out.result, NetErrorCode::Cancelled));
+}
+
+TEST_CASE("tryReceive takes what has arrived and never waits", "[net][async-datagram][inmemory]")
+{
+    auto fixture = Fixture {};
+    auto server = fixture.bound(AddressFamily::Ipv4);
+    auto client = fixture.bound(AddressFamily::Ipv4);
+    auto const to = server->localEndpoint().value();
+    auto buffer = std::array<std::byte, 8> {};
+
+    CHECK(refusedWith(server->tryReceive(buffer), NetErrorCode::WouldBlock));
+
+    REQUIRE(client->trySend(bytes(3), to).has_value());
+    REQUIRE(client->trySend(bytes(9), to).has_value());
+    REQUIRE(client->trySend(bytes(8), to).has_value());
+
+    auto const first = server->tryReceive(buffer);
+    REQUIRE(first.has_value());
+    CHECK(first->size == 3);
+    CHECK(std::ranges::equal(std::span { buffer }.first(3), bytes(3)));
+    CHECK(ipOf(first->from) == ipOf(client->localEndpoint()));
+    CHECK(refusedWith(server->tryReceive(buffer), NetErrorCode::MessageTooLarge)); // dropped whole
+    auto const last = server->tryReceive(buffer);
+    REQUIRE(last.has_value());
+    CHECK(last->size == 8);
+    CHECK(refusedWith(server->tryReceive(buffer), NetErrorCode::WouldBlock));
+}
+
+TEST_CASE("tryReceive and trySend refuse what the socket's state does not allow",
+          "[net][async-datagram][inmemory]")
+{
+    auto fixture = Fixture {};
+    auto buffer = std::array<std::byte, 8> {};
+
+    auto unbound = fixture.open(AddressFamily::Ipv4);
+    CHECK(refusedWith(unbound->tryReceive(buffer), NetErrorCode::BadHandle));
+    CHECK(refusedWith(unbound->trySend(bytes(1), std::nullopt), NetErrorCode::BadHandle));
+    CHECK(refusedWith(unbound->trySend(bytes(1), loopback(AddressFamily::Ipv6, 7000)),
+                      NetErrorCode::AddressError));
+
+    // The parked receive may have been woken for the very datagram this would take.
+    auto server = fixture.bound(AddressFamily::Ipv4);
+    auto out = Received {};
+    auto flow = receiveInto(server.get(), 64, &out);
+    fixture.run(flow);
+    REQUIRE_FALSE(out.isFinished);
+    CHECK(refusedWith(server->tryReceive(buffer), NetErrorCode::BadHandle));
+
+    server->close();
+    std::ignore = fixture.loop.drain();
+    CHECK(refusedWith(server->tryReceive(buffer), NetErrorCode::BadHandle));
+    CHECK(
+        refusedWith(server->trySend(bytes(1), loopback(AddressFamily::Ipv4, 7000)), NetErrorCode::BadHandle));
 }
 
 TEST_CASE("close() during an in-memory receive resolves it with Cancelled", "[net][async-datagram][inmemory]")

@@ -278,7 +278,7 @@ struct ReadinessHandler
 /// Which multiplexing backend an @c IoBackend is.
 ///
 /// Named rather than probed: a test says which backend it wants, and
-/// @c makeBackend answers null for one this platform does not build. The default
+/// @c makeBackend refuses one this platform does not build. The default
 /// per platform is @c preferredBackendKind().
 enum class BackendKind : std::uint8_t
 {
@@ -501,18 +501,14 @@ class IoBackend
 /// platform has none, or the kernel refused to create its object under descriptor
 /// exhaustion. The fallback is silent by design: every backend is behaviourally
 /// equivalent, so a caller has nothing to decide.
-/// @return A backend, never null.
-/// @throws std::runtime_error if no backend could create its wakeup channel, which
-///         is descriptor or handle exhaustion and not a condition a caller recovers
-///         from — a loop that cannot be woken across threads deadlocks on shutdown.
-[[nodiscard]] CORE_NET_API std::unique_ptr<IoBackend> makeDefaultBackend();
+/// @return A backend, never null, or why none could be made: descriptor or handle exhaustion.
+[[nodiscard]] CORE_NET_API std::expected<std::unique_ptr<IoBackend>, NetError> makeDefaultBackend();
 
 /// Creates a backend of a specific kind — for a test that must exercise one in
 /// particular rather than whatever this platform prefers.
 /// @param kind The backend to build.
-/// @return The backend, or nullptr if @p kind is not built on this platform or its
-///         kernel object could not be created.
-/// @throws std::runtime_error as @c makeDefaultBackend does.
-[[nodiscard]] CORE_NET_API std::unique_ptr<IoBackend> makeBackend(BackendKind kind);
+/// @return The backend, never null; @c NetErrorCode::Unsupported if @p kind is not built on this
+///         platform, or why the system refused its kernel object.
+[[nodiscard]] CORE_NET_API std::expected<std::unique_ptr<IoBackend>, NetError> makeBackend(BackendKind kind);
 
 } // namespace core::net

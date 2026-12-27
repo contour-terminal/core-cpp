@@ -60,7 +60,7 @@ inline constexpr auto TlsExchangeBound = std::chrono::milliseconds { 10'000 };
 struct TlsLoopback
 {
     /// The platform's default backend the loop runs on.
-    std::unique_ptr<IoBackend> backend = makeDefaultBackend();
+    std::unique_ptr<IoBackend> backend = makeDefaultBackend().value();
     /// The loop both ends of the socket pair are registered with.
     EventLoop loop { *backend };
     std::unique_ptr<ISocket> transport;  ///< The end the context under test wraps; moved out by it.

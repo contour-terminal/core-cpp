@@ -29,7 +29,7 @@ using core::net::NetErrorCode;
 
 TEST_CASE("connectNamedPipe: a pipe nobody serves is refused")
 {
-    auto backend = core::net::makeBackend(core::net::preferredBackendKind());
+    auto backend = core::net::makeBackend(core::net::preferredBackendKind()).value_or(nullptr);
     REQUIRE(backend != nullptr);
     auto loop = core::net::EventLoop { *backend };
 
@@ -40,7 +40,7 @@ TEST_CASE("connectNamedPipe: a pipe nobody serves is refused")
 
 TEST_CASE("connectNamedPipe: bytes written reach the server, and its reply and hang-up come back")
 {
-    auto backend = core::net::makeBackend(core::net::preferredBackendKind());
+    auto backend = core::net::makeBackend(core::net::preferredBackendKind()).value_or(nullptr);
     REQUIRE(backend != nullptr);
     auto loop = core::net::EventLoop { *backend };
 
@@ -178,7 +178,7 @@ Task<void> doAfter(EventLoop* loop, std::chrono::milliseconds delay, Action acti
 
 TEST_CASE("NamedPipe: a slow server parks the flow, not the loop")
 {
-    auto backend = core::net::makeBackend(core::net::preferredBackendKind());
+    auto backend = core::net::makeBackend(core::net::preferredBackendKind()).value_or(nullptr);
     REQUIRE(backend != nullptr);
     auto loop = EventLoop { *backend };
     auto server = PipeServer { uniquePipeName(L"slow"), std::chrono::milliseconds { 400 }, true };
@@ -199,7 +199,7 @@ TEST_CASE("NamedPipe: a slow server parks the flow, not the loop")
 
 TEST_CASE("NamedPipe: cancelRead on a parked read answers Cancelled")
 {
-    auto backend = core::net::makeBackend(core::net::preferredBackendKind());
+    auto backend = core::net::makeBackend(core::net::preferredBackendKind()).value_or(nullptr);
     REQUIRE(backend != nullptr);
     auto loop = EventLoop { *backend };
     auto server = PipeServer { uniquePipeName(L"cancel"), std::chrono::milliseconds { 600 }, false };
@@ -220,7 +220,7 @@ TEST_CASE("NamedPipe: cancelRead on a parked read answers Cancelled")
 
 TEST_CASE("NamedPipe: a stopped flow leaves nothing behind")
 {
-    auto backend = core::net::makeBackend(core::net::preferredBackendKind());
+    auto backend = core::net::makeBackend(core::net::preferredBackendKind()).value_or(nullptr);
     REQUIRE(backend != nullptr);
     auto loop = EventLoop { *backend };
     auto server = PipeServer { uniquePipeName(L"stop"), std::chrono::milliseconds { 300 }, false };
@@ -240,7 +240,7 @@ TEST_CASE("NamedPipe: a stopped flow leaves nothing behind")
 
 TEST_CASE("NamedPipe: close on a parked read answers Cancelled and closes the pipe")
 {
-    auto backend = core::net::makeBackend(core::net::preferredBackendKind());
+    auto backend = core::net::makeBackend(core::net::preferredBackendKind()).value_or(nullptr);
     REQUIRE(backend != nullptr);
     auto loop = EventLoop { *backend };
     auto server = PipeServer { uniquePipeName(L"close"), std::chrono::milliseconds { 0 }, false };
@@ -265,7 +265,7 @@ TEST_CASE("NamedPipe: close on a parked read answers Cancelled and closes the pi
 
 TEST_CASE("NamedPipe: the socket destroyed after close while a read is parked")
 {
-    auto backend = core::net::makeBackend(core::net::preferredBackendKind());
+    auto backend = core::net::makeBackend(core::net::preferredBackendKind()).value_or(nullptr);
     REQUIRE(backend != nullptr);
     auto loop = EventLoop { *backend };
     auto server = PipeServer { uniquePipeName(L"destroy"), std::chrono::milliseconds { 0 }, false };

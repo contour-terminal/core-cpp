@@ -214,7 +214,7 @@ Task<int> awaitReadableOrCancel(TuiRuntime* runtime, core::platform::NativeHandl
 {
     try
     {
-        co_await runtime->waitReadable(handle);
+        std::ignore = co_await runtime->waitReadable(handle);
         co_return 1;
     }
     catch (OperationCancelled const&)
@@ -226,7 +226,7 @@ Task<int> awaitReadableOrCancel(TuiRuntime* runtime, core::platform::NativeHandl
 /// Waits for @p handle to become readable and counts the resolution in *resolved.
 Task<void> countReadable(TuiRuntime* runtime, core::platform::NativeHandle handle, std::size_t* resolved)
 {
-    co_await runtime->waitReadable(handle);
+    std::ignore = co_await runtime->waitReadable(handle);
     ++*resolved;
 }
 
@@ -239,7 +239,7 @@ Task<int> produceValue(int value)
 /// Parks on a never-ready handle forever (until cancelled) — the "timeout wins" arm.
 Task<int> parkOnHandleForever(TuiRuntime* runtime, core::platform::NativeHandle handle)
 {
-    co_await runtime->waitReadable(handle);
+    std::ignore = co_await runtime->waitReadable(handle);
     co_return 0;
 }
 
@@ -364,7 +364,7 @@ TEST_CASE("Runtime delivers an input event to a waiting flow", "[TuiRuntime]")
 {
     auto const pipes = openPipes(1);
     REQUIRE(pipes.size() == 1);
-    auto const backend = core::net::makeDefaultBackend();
+    auto const backend = core::net::makeDefaultBackend().value();
     auto loop = EventLoop { *backend };
     auto source = ScriptedInputSource { pipes[0].get() };
     source.pushEvents({ InputEvent { keyOf(U'x') } });
@@ -377,7 +377,7 @@ TEST_CASE("Runtime delivers buffered events in arrival order", "[TuiRuntime]")
 {
     auto const pipes = openPipes(1);
     REQUIRE(pipes.size() == 1);
-    auto const backend = core::net::makeDefaultBackend();
+    auto const backend = core::net::makeDefaultBackend().value();
     auto loop = EventLoop { *backend };
     auto source = ScriptedInputSource { pipes[0].get() };
     // Two events decoded from one read are buffered and consumed in order.
@@ -392,7 +392,7 @@ TEST_CASE("Protocol reports never surface as input events", "[TuiRuntime]")
 {
     auto const pipes = openPipes(1);
     REQUIRE(pipes.size() == 1);
-    auto const backend = core::net::makeDefaultBackend();
+    auto const backend = core::net::makeDefaultBackend().value();
     auto loop = EventLoop { *backend };
     auto source = ScriptedInputSource { pipes[0].get() };
     // A focus report (internal) followed by a real key: the flow must see only the key.
@@ -408,7 +408,7 @@ TEST_CASE("Events a terminal query handed back are delivered without waiting", "
     // They were read off the input handle BEFORE anything still on it, so nothing is going to
     // become readable on their account: if the runtime only looked at them when a source flow
     // woke, a key typed during a DA1 probe would be stranded until the next keystroke.
-    auto const backend = core::net::makeDefaultBackend();
+    auto const backend = core::net::makeDefaultBackend().value();
     auto loop = EventLoop { *backend };
     auto source = ScriptedInputSource {}; // no pipe at all: nothing can ever become ready
     source.pushPending({ InputEvent { keyOf(U'q') } });
@@ -421,7 +421,7 @@ TEST_CASE("A resize arrives as an input event on its own channel", "[TuiRuntime]
 {
     auto const pipes = openPipes(2);
     REQUIRE(pipes.size() == 2);
-    auto const backend = core::net::makeDefaultBackend();
+    auto const backend = core::net::makeDefaultBackend().value();
     auto loop = EventLoop { *backend };
     auto source = ScriptedInputSource { pipes[0].get(), pipes[1].get() };
     source.pushResize(core::tui::ResizeEvent { .columns = 120, .rows = 40 });
@@ -439,7 +439,7 @@ TEST_CASE("nextEventFor yields an event that arrives before the timeout", "[TuiR
 {
     auto const pipes = openPipes(1);
     REQUIRE(pipes.size() == 1);
-    auto const backend = core::net::makeDefaultBackend();
+    auto const backend = core::net::makeDefaultBackend().value();
     auto loop = EventLoop { *backend };
     auto source = ScriptedInputSource { pipes[0].get() };
     source.pushEvents({ InputEvent { keyOf(U'e') } });
@@ -452,7 +452,7 @@ TEST_CASE("nextEventFor resolves with nothing when its deadline elapses", "[TuiR
 {
     auto const pipes = openPipes(1);
     REQUIRE(pipes.size() == 1);
-    auto const backend = core::net::makeDefaultBackend();
+    auto const backend = core::net::makeDefaultBackend().value();
     auto loop = EventLoop { *backend };
     auto source = ScriptedInputSource { pipes[0].get() }; // nothing scripted: nothing arrives
     auto runtime = TuiRuntime { loop, source };
@@ -466,7 +466,7 @@ TEST_CASE("nextActivity reports an input event, an agent message, or a timeout",
 {
     auto const pipes = openPipes(1);
     REQUIRE(pipes.size() == 1);
-    auto const backend = core::net::makeDefaultBackend();
+    auto const backend = core::net::makeDefaultBackend().value();
 
     SECTION("input event")
     {
@@ -500,7 +500,7 @@ TEST_CASE("An agent message posted while a flow is parked resumes it", "[TuiRunt
     // loop's cross-thread surface, which is what replaced the agent wakeup handle.
     auto const pipes = openPipes(1);
     REQUIRE(pipes.size() == 1);
-    auto const backend = core::net::makeDefaultBackend();
+    auto const backend = core::net::makeDefaultBackend().value();
     auto loop = EventLoop { *backend };
     auto source = ScriptedInputSource { pipes[0].get() };
     auto runtime = TuiRuntime { loop, source };
@@ -525,7 +525,7 @@ TEST_CASE("Non-input activity resolves a timed waiter but never a plain nextEven
     // would report a focus change as a cancellation, which used to close an open modal.
     auto const pipes = openPipes(1);
     REQUIRE(pipes.size() == 1);
-    auto const backend = core::net::makeDefaultBackend();
+    auto const backend = core::net::makeDefaultBackend().value();
 
     SECTION("a timed waiter resolves with no event")
     {
@@ -558,7 +558,7 @@ TEST_CASE("Input arriving while the loop waits resumes the flow on the loop thre
     // IOCP, and the terminal input handle is the reason its waitable-HANDLE bridge exists at all.
     for (auto const& entry: core::net::testing::BackendMatrix)
     {
-        auto backend = core::net::makeBackend(entry.kind);
+        auto backend = core::net::makeBackend(entry.kind).value_or(nullptr);
         if (!backend)
             continue; // not built on this platform
 
@@ -1151,13 +1151,13 @@ TEST_CASE("waitReadable resolves over a real SystemPipe", "[TuiRuntime][fd]")
     char const payload = 'Z';
     REQUIRE(pipes[1]->write(&payload, 1).has_value());
 
-    auto const backend = core::net::makeDefaultBackend();
+    auto const backend = core::net::makeDefaultBackend().value();
     auto loop = EventLoop { *backend };
     auto source = ScriptedInputSource { pipes[0].get() };
     auto runtime = TuiRuntime { loop, source };
 
     auto readByte = [](TuiRuntime* rt, SystemPipe* pipe) -> Task<char> {
-        co_await rt->waitReadable(pipe->waitHandle());
+        std::ignore = co_await rt->waitReadable(pipe->waitHandle());
         char byte = 0;
         auto const got = pipe->read(&byte, 1);
         co_return (got.has_value() && got->bytesRead() == 1) ? byte : '\0';
@@ -1196,7 +1196,7 @@ TEST_CASE("More concurrent handle waits than one native wait accepts all resolve
     for (auto const index: std::views::iota(std::size_t { 1 }, pipes.size()))
         REQUIRE(pipes[index]->write(&payload, 1).has_value());
 
-    auto const backend = core::net::makeDefaultBackend();
+    auto const backend = core::net::makeDefaultBackend().value();
     auto loop = EventLoop { *backend };
     auto source = ScriptedInputSource { pipes[0].get() };
     auto runtime = TuiRuntime { loop, source };
@@ -1224,10 +1224,10 @@ TEST_CASE("An interrupt cancels a flow parked on input", "[TuiRuntime][interrupt
 {
     auto const pipes = openPipes(1);
     REQUIRE(pipes.size() == 1);
-    auto const backend = core::net::makeDefaultBackend();
+    auto const backend = core::net::makeDefaultBackend().value();
     auto loop = EventLoop { *backend };
     auto source = ScriptedInputSource { pipes[0].get() };
-    auto wakeup = core::platform::Wakeup {};
+    auto wakeup = core::platform::Wakeup::create().value();
     auto runtime = TuiRuntime { loop, source, TuiRuntimeOptions { .interruptWakeup = &wakeup } };
 
     // What SignalHandler does on Ctrl+C: record the signal, then signal the wakeup the loop is
@@ -1245,10 +1245,10 @@ TEST_CASE("An installed interrupt handler replaces the default stop", "[TuiRunti
 {
     auto const pipes = openPipes(1);
     REQUIRE(pipes.size() == 1);
-    auto const backend = core::net::makeDefaultBackend();
+    auto const backend = core::net::makeDefaultBackend().value();
     auto loop = EventLoop { *backend };
     auto source = ScriptedInputSource { pipes[0].get() };
-    auto wakeup = core::platform::Wakeup {};
+    auto wakeup = core::platform::Wakeup::create().value();
     auto runtime = TuiRuntime { loop, source, TuiRuntimeOptions { .interruptWakeup = &wakeup } };
 
     // A consumer that scopes cancellation -- closing the open modal rather than the program --
@@ -1281,10 +1281,10 @@ TEST_CASE("An interrupt handler that ends its runtime posts the teardown, and it
     // destructor takes back.
     auto const pipes = openPipes(1);
     REQUIRE(pipes.size() == 1);
-    auto const backend = core::net::makeDefaultBackend();
+    auto const backend = core::net::makeDefaultBackend().value();
     auto loop = EventLoop { *backend };
     auto source = ScriptedInputSource { pipes[0].get() };
-    auto wakeup = core::platform::Wakeup {};
+    auto wakeup = core::platform::Wakeup::create().value();
     auto runtime = std::optional<TuiRuntime> {};
     runtime.emplace(loop, source, TuiRuntimeOptions { .interruptWakeup = &wakeup });
 
@@ -1342,7 +1342,7 @@ TEST_CASE("withTimeout cancels the work and leaves nothing parked when its deadl
 {
     auto const pipes = openPipes(2);
     REQUIRE(pipes.size() == 2);
-    auto const backend = core::net::makeDefaultBackend();
+    auto const backend = core::net::makeDefaultBackend().value();
     auto loop = EventLoop { *backend };
     auto source = ScriptedInputSource { pipes[0].get() };
     auto runtime = TuiRuntime { loop, source };
@@ -1370,7 +1370,7 @@ TEST_CASE("core-cpp#16: a cancelled delay leaves nothing behind for a later turn
     // unregisters its park on every resume, ready or cancelled, which is what this asserts.
     auto const pipes = openPipes(1);
     REQUIRE(pipes.size() == 1);
-    auto const backend = core::net::makeDefaultBackend();
+    auto const backend = core::net::makeDefaultBackend().value();
     auto loop = EventLoop { *backend };
     auto source = ScriptedInputSource { pipes[0].get() };
     auto runtime = TuiRuntime { loop, source };
@@ -1437,7 +1437,7 @@ TEST_CASE("core-cpp#18: the input slot is free again for the next flow", "[TuiRu
     // in a debug build and silently strands the first flow in a release one.
     auto const pipes = openPipes(1);
     REQUIRE(pipes.size() == 1);
-    auto const backend = core::net::makeDefaultBackend();
+    auto const backend = core::net::makeDefaultBackend().value();
     auto loop = EventLoop { *backend };
     auto source = ScriptedInputSource { pipes[0].get() };
     source.pushEvents({ InputEvent { keyOf(U'k') } });
@@ -1479,8 +1479,8 @@ TEST_CASE("A runtime destroyed before its first turn leaves the loop holding not
     // `startSourceFlows` starts every flow it knows how to start.
     auto const pipes = openPipes(3); // input, resize, and a stand-in for the signal fd
     REQUIRE(pipes.size() == 3);
-    auto wakeup = core::platform::Wakeup {};
-    auto const backend = core::net::makeDefaultBackend();
+    auto wakeup = core::platform::Wakeup::create().value();
+    auto const backend = core::net::makeDefaultBackend().value();
     auto loop = EventLoop { *backend };
     auto source = ScriptedInputSource { pipes[0].get(), pipes[1].get() };
     auto const options = TuiRuntimeOptions { .interruptWakeup = &wakeup, .signalFd = pipes[2]->waitHandle() };
@@ -1519,7 +1519,7 @@ TEST_CASE("A runtime destroyed while a source flow is queued after readiness lea
     // can have brought the park down.
     auto const pipes = openPipes(1);
     REQUIRE(pipes.size() == 1);
-    auto const backend = core::net::makeDefaultBackend();
+    auto const backend = core::net::makeDefaultBackend().value();
     auto loop = EventLoop { *backend };
     auto source = ScriptedInputSource { pipes[0].get() };
     {
@@ -1555,7 +1555,7 @@ TEST_CASE("Destroying the runtime leaves the loop holding nothing of it", "[TuiR
 {
     auto const pipes = openPipes(1);
     REQUIRE(pipes.size() == 1);
-    auto const backend = core::net::makeDefaultBackend();
+    auto const backend = core::net::makeDefaultBackend().value();
     auto loop = EventLoop { *backend };
     auto source = ScriptedInputSource { pipes[0].get() };
     {
@@ -1580,7 +1580,7 @@ TEST_CASE("Destroying the runtime with input already dispatched holds nothing ei
     // terminal handle for an object that no longer exists.
     auto const pipes = openPipes(1);
     REQUIRE(pipes.size() == 1);
-    auto const backend = core::net::makeDefaultBackend();
+    auto const backend = core::net::makeDefaultBackend().value();
     auto loop = EventLoop { *backend };
     auto source = ScriptedInputSource { pipes[0].get() };
     {
@@ -1607,7 +1607,7 @@ TEST_CASE("A flow parked on the runtime unwinds while the runtime is still alive
     // loop would be the defect, and "it unwound eventually" cannot tell the two apart.
     auto const pipes = openPipes(1);
     REQUIRE(pipes.size() == 1);
-    auto const backend = core::net::makeDefaultBackend();
+    auto const backend = core::net::makeDefaultBackend().value();
     auto loop = EventLoop { *backend };
     auto source = ScriptedInputSource { pipes[0].get() };
     auto destroyed = false;

@@ -13,8 +13,10 @@
 /// a port the kernel refuses to create is handle exhaustion, which the fallback's own events hit
 /// just as soon, and `makeDefaultBackend` now says so by throwing rather than by switching backends.
 #include <core/net/IoBackend.hpp>
+#include <core/net/detail/BackendNotBuilt.hpp>
 #include <core/net/windows/IocpBackend.hpp>
 
+#include <expected>
 #include <memory>
 
 namespace core::net
@@ -25,32 +27,30 @@ BackendKind preferredBackendKind() noexcept
     return BackendKind::Iocp;
 }
 
-std::unique_ptr<IoBackend> makeBackend(BackendKind kind)
+std::expected<std::unique_ptr<IoBackend>, NetError> makeBackend(BackendKind kind)
 {
     switch (kind)
     {
-        case BackendKind::Iocp: return std::make_unique<IocpBackend>();
+        case BackendKind::Iocp: return IocpBackend::create();
 
         // Not built here: poll(2), epoll and kqueue are the POSIX platforms'.
         case BackendKind::Poll:
         case BackendKind::Epoll:
-        case BackendKind::Kqueue: return nullptr;
+        case BackendKind::Kqueue: return std::unexpected(detail::backendNotBuilt());
 
         // Reachable everywhere, and not through here — see posix/DefaultBackend.cpp.
         case BackendKind::HostDriven:
         case BackendKind::Scripted:
-        case BackendKind::Null: return nullptr;
+        case BackendKind::Null: return std::unexpected(detail::backendNotBuilt());
 
         case BackendKind::Last: break;
     }
-    return nullptr;
+    return std::unexpected(detail::backendNotBuilt());
 }
 
-std::unique_ptr<IoBackend> makeDefaultBackend()
+std::expected<std::unique_ptr<IoBackend>, NetError> makeDefaultBackend()
 {
-    // Through makeBackend rather than straight to the constructor, so that this file is the same
-    // shape as the other four. `IocpBackend` throws only when the port itself cannot be created,
-    // which is handle exhaustion; that propagates, as `makeDefaultBackend` documents.
+    // The only backend here, so there is nothing to fall back to.
     return makeBackend(preferredBackendKind());
 }
 

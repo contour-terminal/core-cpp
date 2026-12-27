@@ -213,7 +213,7 @@ TEST_CASE("connect() never resolves a name on the loop's thread", "[net]")
     //
     // And the other half: the flow that asked comes back on the LOOP's thread, recorded at the
     // moment the lookup resumes it (see `ResumptionRecorder` for why no later moment will do).
-    auto source = core::net::makeBackend(core::net::preferredBackendKind());
+    auto source = core::net::makeBackend(core::net::preferredBackendKind()).value_or(nullptr);
     REQUIRE(source != nullptr);
     auto loop = EventLoop { *source };
 
@@ -253,7 +253,7 @@ TEST_CASE("a dial to a literal costs no resolver thread at all", "[net]")
     // Load-bearing rather than an optimisation: every internal dial in the consuming projects is
     // to a literal, and it is also what lets the whole connect path be exercised with no thread
     // existing.
-    auto source = core::net::makeBackend(core::net::preferredBackendKind());
+    auto source = core::net::makeBackend(core::net::preferredBackendKind()).value_or(nullptr);
     REQUIRE(source != nullptr);
     auto loop = EventLoop { *source };
 
@@ -285,7 +285,7 @@ TEST_CASE("the free connect() reaches a listener on every backend", "[net]")
     // underneath is that it is now `makeConnector` plus the process resolver.
     for (auto const& backend: BackendMatrix)
     {
-        auto source = core::net::makeBackend(backend.kind);
+        auto source = core::net::makeBackend(backend.kind).value_or(nullptr);
         if (!source)
             continue;
 
@@ -324,7 +324,7 @@ TEST_CASE("the free connect() reports a refusal on every backend", "[net]")
     // fails.
     for (auto const& backend: BackendMatrix)
     {
-        auto source = core::net::makeBackend(backend.kind);
+        auto source = core::net::makeBackend(backend.kind).value_or(nullptr);
         if (!source)
             continue;
 
@@ -462,7 +462,7 @@ TEST_CASE("the free connect() sends a NAME to the process resolver's pool", "[ne
     // `connect` were wired to an inline resolver (the old stall under a new name) none of them
     // would notice. `localhost` is a name answered from the hosts file: no nameserver is involved
     // and the case does not depend on the network.
-    auto source = core::net::makeBackend(core::net::preferredBackendKind());
+    auto source = core::net::makeBackend(core::net::preferredBackendKind()).value_or(nullptr);
     REQUIRE(source != nullptr);
     auto loop = EventLoop { *source };
 
@@ -492,7 +492,7 @@ TEST_CASE("a listener reports the port it actually bound", "[net]")
     // A bind to port 0 means "pick a free one", so the port an operator, a log line or a test
     // needs is the one the kernel chose and not the one that was asked for. `boundPort`, where
     // contour spelled it `localPort`.
-    auto source = core::net::makeBackend(core::net::preferredBackendKind());
+    auto source = core::net::makeBackend(core::net::preferredBackendKind()).value_or(nullptr);
     REQUIRE(source != nullptr);
     auto loop = EventLoop { *source };
 

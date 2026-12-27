@@ -80,19 +80,6 @@
 namespace core::net
 {
 
-/// Thrown by @c WaitHandleAwaiter::await_resume when the handle could not be registered with the
-/// backend (descriptor table exhausted, or a kernel that refused the interest). Distinct from
-/// @c async::OperationCancelled so the caller can tell a plumbing failure from a deliberate
-/// cancellation.
-struct FdRegistrationFailed
-{
-    /// What the backend refused with. @c IoBackend::attach and @c IoBackend::setInterest both
-    /// return the kernel's reason precisely so it is never swallowed, and a consumer debugging
-    /// descriptor exhaustion needs to tell that apart from a filter the kernel would not arm.
-    /// Default-constructed where the refusal carried none.
-    NetError reason {};
-};
-
 /// How a flow parked on a handle is resumed when that handle closes.
 ///
 /// A readiness poller cannot report a CLOSED descriptor: epoll drops it from the set and kqueue
@@ -1420,15 +1407,15 @@ class WaitHandleAwaiter
         return true;
     }
 
-    /// Unregisters the park and reports a failure, a cancellation or an abandoned handle.
-    /// @throws FdRegistrationFailed if the handle could not be registered with the backend
-    ///         (resource exhaustion, or a kernel that refused the interest — distinct from
-    ///         cancellation).
+    /// Unregisters the park and reports a refusal, a cancellation or an abandoned handle.
+    /// @return Nothing once the handle is ready, or what the backend refused the handle with
+    ///         (resource exhaustion, or a kernel that would not watch it). A caller that parks again
+    ///         without looking asks the same refused question forever.
     /// @throws async::OperationCancelled if cancelled while parked, the handle was invalid, or it
     ///         was closed under @c FdWakePolicy::Cancel while parked. That last case is what keeps
     ///         a destructor from resuming this flow into an owner that no longer exists: throwing
     ///         here unwinds the frame without ever re-entering its body.
-    void await_resume()
+    [[nodiscard]] std::expected<void, NetError> await_resume()
     {
         _cancelReg.reset();
         auto reason = FdWakeReason::Ready;
@@ -1438,10 +1425,11 @@ class WaitHandleAwaiter
             _loop.unregisterPark(_park);
         }
         else if (_handle != platform::InvalidHandle && !_token.stop_requested())
-            throw FdRegistrationFailed { .reason = std::move(_refusal) };
+            return std::unexpected(std::move(_refusal));
         if (_token.stop_requested() || _handle == platform::InvalidHandle
             || reason == FdWakeReason::Abandoned)
             throw async::OperationCancelled {};
+        return {};
     }
 
   private:

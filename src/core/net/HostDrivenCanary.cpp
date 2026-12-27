@@ -138,7 +138,7 @@ class ReadinessHostBackend final: public core::net::IoBackend
 /// @param handle The handle to watch.
 core::async::DetachedTask parkOnHandle(core::net::EventLoop* loop, core::platform::NativeHandle handle)
 {
-    co_await loop->waitReadable(handle);
+    std::ignore = co_await loop->waitReadable(handle);
 }
 
 /// A timer callback that is never meant to run.

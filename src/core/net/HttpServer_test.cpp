@@ -196,7 +196,7 @@ TEST_CASE("HttpRequest::header matches case-insensitively", "[net][http]")
 
 TEST_CASE("readRequest parses a request line and headers", "[net][http]")
 {
-    auto const source = core::net::makeDefaultBackend();
+    auto const source = core::net::makeDefaultBackend().value();
     auto loop = EventLoop { *source };
     auto pair = core::net::testing::makeSocketPair(loop);
     REQUIRE(pair.has_value());
@@ -219,7 +219,7 @@ TEST_CASE("readRequest parses a request line and headers", "[net][http]")
 
 TEST_CASE("readRequest reads a Content-Length body", "[net][http]")
 {
-    auto const source = core::net::makeDefaultBackend();
+    auto const source = core::net::makeDefaultBackend().value();
     auto loop = EventLoop { *source };
     auto pair = core::net::testing::makeSocketPair(loop);
     REQUIRE(pair.has_value());
@@ -241,7 +241,7 @@ TEST_CASE("readRequest reads a body split across the header boundary", "[net][ht
 {
     // The body's first bytes ride in the same segment as the header delimiter —
     // the case a naive "read headers, then read body" loop gets wrong.
-    auto const source = core::net::makeDefaultBackend();
+    auto const source = core::net::makeDefaultBackend().value();
     auto loop = EventLoop { *source };
     auto pair = core::net::testing::makeSocketPair(loop);
     REQUIRE(pair.has_value());
@@ -259,7 +259,7 @@ TEST_CASE("readRequest reads a body split across the header boundary", "[net][ht
 
 TEST_CASE("readRequest rejects a head exceeding the bound", "[net][http]")
 {
-    auto const source = core::net::makeDefaultBackend();
+    auto const source = core::net::makeDefaultBackend().value();
     auto loop = EventLoop { *source };
     auto pair = core::net::testing::makeSocketPair(loop);
     REQUIRE(pair.has_value());
@@ -279,7 +279,7 @@ TEST_CASE("readRequest rejects a head exceeding the bound", "[net][http]")
 
 TEST_CASE("readRequest rejects a body exceeding the bound", "[net][http]")
 {
-    auto const source = core::net::makeDefaultBackend();
+    auto const source = core::net::makeDefaultBackend().value();
     auto loop = EventLoop { *source };
     auto pair = core::net::testing::makeSocketPair(loop);
     REQUIRE(pair.has_value());
@@ -299,7 +299,7 @@ TEST_CASE("readRequest rejects a body exceeding the bound", "[net][http]")
 
 TEST_CASE("readRequest rejects a malformed request line", "[net][http]")
 {
-    auto const source = core::net::makeDefaultBackend();
+    auto const source = core::net::makeDefaultBackend().value();
     auto loop = EventLoop { *source };
     auto pair = core::net::testing::makeSocketPair(loop);
     REQUIRE(pair.has_value());
@@ -320,7 +320,7 @@ TEST_CASE("readRequest rejects conflicting duplicate Content-Length headers", "[
     // RFC 9112 6.3: two disagreeing lengths are a request-smuggling vector, since a
     // proxy and an origin may pick different ones and disagree about where this
     // request ends and the next begins.
-    auto const source = core::net::makeDefaultBackend();
+    auto const source = core::net::makeDefaultBackend().value();
     auto loop = EventLoop { *source };
     auto pair = core::net::testing::makeSocketPair(loop);
     REQUIRE(pair.has_value());
@@ -340,7 +340,7 @@ TEST_CASE("readRequest rejects conflicting duplicate Content-Length headers", "[
 TEST_CASE("readRequest accepts repeated but identical Content-Length headers", "[net][http]")
 {
     // Repetition alone is not the hazard; disagreement is.
-    auto const source = core::net::makeDefaultBackend();
+    auto const source = core::net::makeDefaultBackend().value();
     auto loop = EventLoop { *source };
     auto pair = core::net::testing::makeSocketPair(loop);
     REQUIRE(pair.has_value());
@@ -362,7 +362,7 @@ TEST_CASE("readRequest refuses a chunked request rather than mis-framing it", "[
 {
     // Chunked bodies are out of scope. Parsing one as a zero-length body would leave
     // the chunk data buffered as though it were the start of another request.
-    auto const source = core::net::makeDefaultBackend();
+    auto const source = core::net::makeDefaultBackend().value();
     auto loop = EventLoop { *source };
     auto pair = core::net::testing::makeSocketPair(loop);
     REQUIRE(pair.has_value());
@@ -383,7 +383,7 @@ TEST_CASE("readRequest rejects an obs-fold continuation line", "[net][http]")
 {
     // A folded header has no colon. Dropping it silently would lose the folded
     // Content-Length and leave the body unread on a connection we think we parsed.
-    auto const source = core::net::makeDefaultBackend();
+    auto const source = core::net::makeDefaultBackend().value();
     auto loop = EventLoop { *source };
     auto pair = core::net::testing::makeSocketPair(loop);
     REQUIRE(pair.has_value());
@@ -404,7 +404,7 @@ TEST_CASE("readRequest parses a bare-LF request head", "[net][http]")
     // Hand-written clients and scripts routinely send LF-only endings. Splitting
     // only on CRLF would make the whole head one "request line" whose interior
     // spaces populate method/path/version with garbage.
-    auto const source = core::net::makeDefaultBackend();
+    auto const source = core::net::makeDefaultBackend().value();
     auto loop = EventLoop { *source };
     auto pair = core::net::testing::makeSocketPair(loop);
     REQUIRE(pair.has_value());
@@ -434,7 +434,7 @@ TEST_CASE("readRequest refuses a head whose blank line is a bare LF", "[net][htt
     // Refused rather than parsed: the bytes behind that blank line were already consumed as
     // part of the head block, so a Content-Length read before it would index into the wrong
     // place. Same posture as Transfer-Encoding and a conflicting Content-Length.
-    auto const source = core::net::makeDefaultBackend();
+    auto const source = core::net::makeDefaultBackend().value();
     auto loop = EventLoop { *source };
     auto pair = core::net::testing::makeSocketPair(loop);
     REQUIRE(pair.has_value());
@@ -467,7 +467,7 @@ TEST_CASE("readRequest rejects whitespace between a field name and its colon", "
     {
         DYNAMIC_SECTION("field line=" << spelling)
         {
-            auto const source = core::net::makeDefaultBackend();
+            auto const source = core::net::makeDefaultBackend().value();
             auto loop = EventLoop { *source };
             auto pair = core::net::testing::makeSocketPair(loop);
             REQUIRE(pair.has_value());
@@ -492,7 +492,7 @@ TEST_CASE("readRequest keeps accepting whitespace AFTER the colon", "[net][http]
     // The valid half of the rule the case above enforces: RFC 9112 §5 pads a field-value with
     // optional whitespace on both sides, which a recipient removes. Rejecting the name's
     // whitespace must not cost the ordinary "Host: example" spelling, nor an aligned one.
-    auto const source = core::net::makeDefaultBackend();
+    auto const source = core::net::makeDefaultBackend().value();
     auto loop = EventLoop { *source };
     auto pair = core::net::testing::makeSocketPair(loop);
     REQUIRE(pair.has_value());
@@ -512,7 +512,7 @@ TEST_CASE("readRequest keeps accepting whitespace AFTER the colon", "[net][http]
 
 TEST_CASE("readRequest rejects an unparsable Content-Length", "[net][http]")
 {
-    auto const source = core::net::makeDefaultBackend();
+    auto const source = core::net::makeDefaultBackend().value();
     auto loop = EventLoop { *source };
     auto pair = core::net::testing::makeSocketPair(loop);
     REQUIRE(pair.has_value());
@@ -532,7 +532,7 @@ TEST_CASE("writeResponse never emits duplicate framing headers", "[net][http]")
 {
     // A handler that sets its own Content-Length or Connection is doing something
     // natural; emitting both its value and ours would be malformed.
-    auto const source = core::net::makeDefaultBackend();
+    auto const source = core::net::makeDefaultBackend().value();
     auto loop = EventLoop { *source };
     auto pair = core::net::testing::makeSocketPair(loop);
     REQUIRE(pair.has_value());
@@ -571,7 +571,7 @@ TEST_CASE("writeResponse never emits duplicate framing headers", "[net][http]")
 
 TEST_CASE("readRequest reports EOF when the peer closes before a request", "[net][http]")
 {
-    auto const source = core::net::makeDefaultBackend();
+    auto const source = core::net::makeDefaultBackend().value();
     auto loop = EventLoop { *source };
     auto pair = core::net::testing::makeSocketPair(loop);
     REQUIRE(pair.has_value());
@@ -599,7 +599,7 @@ TEST_CASE("readRequest reports EOF when the peer closes before a request", "[net
 
 TEST_CASE("writeResponse serializes status, framing headers and body", "[net][http]")
 {
-    auto const source = core::net::makeDefaultBackend();
+    auto const source = core::net::makeDefaultBackend().value();
     auto loop = EventLoop { *source };
     auto pair = core::net::testing::makeSocketPair(loop);
     REQUIRE(pair.has_value());
@@ -620,7 +620,7 @@ TEST_CASE("writeResponse serializes status, framing headers and body", "[net][ht
 
 TEST_CASE("writeResponse keeps a handler-supplied Content-Type", "[net][http]")
 {
-    auto const source = core::net::makeDefaultBackend();
+    auto const source = core::net::makeDefaultBackend().value();
     auto loop = EventLoop { *source };
     auto pair = core::net::testing::makeSocketPair(loop);
     REQUIRE(pair.has_value());
@@ -646,7 +646,7 @@ TEST_CASE("writeResponse keeps a handler-supplied Content-Type", "[net][http]")
 
 TEST_CASE("serve dispatches a request through a handler and closes", "[net][http]")
 {
-    auto const source = core::net::makeDefaultBackend();
+    auto const source = core::net::makeDefaultBackend().value();
     auto loop = EventLoop { *source };
     auto listener = core::net::listen(loop, "127.0.0.1", 0);
     REQUIRE(listener.has_value());
@@ -692,7 +692,7 @@ TEST_CASE("serve answers 500 when a handler throws rather than dying", "[net][ht
     // The handler is caller-supplied code. An exception escaping it would unwind
     // through the accept loop and end every future connection, so serve() must
     // contain it and still answer this request.
-    auto const source = core::net::makeDefaultBackend();
+    auto const source = core::net::makeDefaultBackend().value();
     auto loop = EventLoop { *source };
     auto listener = core::net::listen(loop, "127.0.0.1", 0);
     REQUIRE(listener.has_value());
@@ -735,7 +735,7 @@ TEST_CASE("serve completes the transport handshake before it reads a request", "
     // bytes. A connection whose handshake fails has no request to read and no channel to answer
     // on -- so it is dropped with nothing read and nothing written, rather than answered with a
     // 400 that would go out over a transport that just refused to come up.
-    auto const source = core::net::makeDefaultBackend();
+    auto const source = core::net::makeDefaultBackend().value();
     auto loop = EventLoop { *source };
 
     auto reads = 0;
@@ -765,7 +765,7 @@ TEST_CASE("serve's refusal of a request whose body it did not read reaches the c
     // bytes still in its receive buffer and sends a reset rather than a FIN -- and the reset
     // destroys the refusal on Windows, and follows it as an error everywhere else. The body is
     // far past one read chunk of the server's reader, so most of it is unread at the close.
-    auto const source = core::net::makeDefaultBackend();
+    auto const source = core::net::makeDefaultBackend().value();
     auto loop = EventLoop { *source };
     auto listener = core::net::listen(loop, "127.0.0.1", 0);
     REQUIRE(listener.has_value());
@@ -970,7 +970,7 @@ TEST_CASE("serve backs off on exhausted accepts and serves the connection queued
     // for it. The client below is queued on the real listener behind three scripted failures --
     // exhaustion, a connection reset while queued, exhaustion again -- and is answered only by a
     // loop that backs off and accepts again.
-    auto const source = core::net::makeDefaultBackend();
+    auto const source = core::net::makeDefaultBackend().value();
     auto loop = EventLoop { *source };
     auto listener = core::net::listen(loop, "127.0.0.1", 0);
     REQUIRE(listener.has_value());
@@ -1019,7 +1019,7 @@ TEST_CASE("serve gives up on a dead listener, closes it and says so, and ends qu
            Case { .code = NetErrorCode::Cancelled, .reports = "", .closesIt = false } })
     {
         INFO(core::net::toString(code));
-        auto const source = core::net::makeDefaultBackend();
+        auto const source = core::net::makeDefaultBackend().value();
         auto loop = EventLoop { *source };
         auto listener = core::net::listen(loop, "127.0.0.1", 0);
         REQUIRE(listener.has_value());
@@ -1058,7 +1058,7 @@ TEST_CASE("serve says what it reports to the diagnostic sink when nobody asked t
     auto lines = std::vector<std::string> {};
     core::net::setDiagnosticSink([&lines](std::string_view line) { lines.emplace_back(line); });
 
-    auto const source = core::net::makeDefaultBackend();
+    auto const source = core::net::makeDefaultBackend().value();
     auto loop = EventLoop { *source };
     auto listener = core::net::listen(loop, "127.0.0.1", 0);
     REQUIRE(listener.has_value());
@@ -1157,7 +1157,7 @@ TEST_CASE("Cancelling serve returns from it, in a backoff as in an accept", "[ne
     for (auto const inBackoff: { true, false })
     {
         INFO((inBackoff ? "in a backoff" : "in an accept"));
-        auto const source = core::net::makeDefaultBackend();
+        auto const source = core::net::makeDefaultBackend().value();
         auto loop = EventLoop { *source };
         auto listener = core::net::listen(loop, "127.0.0.1", 0);
         REQUIRE(listener.has_value());

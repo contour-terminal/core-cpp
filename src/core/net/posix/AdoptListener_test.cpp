@@ -95,7 +95,7 @@ Task<void> dialAndWrite(EventLoop* loop, std::uint16_t port, std::string_view pa
 
 TEST_CASE("an adopted listener accepts, and reports the port it was already bound to", "[net]")
 {
-    auto source = core::net::makeBackend(core::net::preferredBackendKind());
+    auto source = core::net::makeBackend(core::net::preferredBackendKind()).value_or(nullptr);
     REQUIRE(source != nullptr);
     auto loop = EventLoop { *source };
 
@@ -121,7 +121,7 @@ TEST_CASE("an adopted listener accepts, and reports the port it was already boun
 
 TEST_CASE("adopting a descriptor that is not one is refused rather than accepted", "[net]")
 {
-    auto source = core::net::makeBackend(core::net::preferredBackendKind());
+    auto source = core::net::makeBackend(core::net::preferredBackendKind()).value_or(nullptr);
     REQUIRE(source != nullptr);
     auto loop = EventLoop { *source };
 
@@ -132,7 +132,7 @@ TEST_CASE("adopting a descriptor that is not one is refused rather than accepted
 
 TEST_CASE("a listener names its native handle", "[net]")
 {
-    auto source = core::net::makeBackend(core::net::preferredBackendKind());
+    auto source = core::net::makeBackend(core::net::preferredBackendKind()).value_or(nullptr);
     REQUIRE(source != nullptr);
     auto loop = EventLoop { *source };
 

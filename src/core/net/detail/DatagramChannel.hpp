@@ -24,6 +24,7 @@
 #include <expected>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -77,6 +78,17 @@ class IDatagramChannel: public std::enable_shared_from_this<IDatagramChannel>
     /// @return One whole datagram; @c NetErrorCode::MessageTooLarge for a longer one, which is dropped.
     [[nodiscard]] virtual async::Task<std::expected<AsyncDatagram, NetError>> receive(
         std::size_t maxBytes) = 0;
+
+    /// @param buffer Where the payload goes.
+    /// @return A datagram that is there; @c NetErrorCode::WouldBlock when none is.
+    [[nodiscard]] virtual std::expected<DatagramArrival, NetError> tryReceive(
+        std::span<std::byte> buffer) = 0;
+
+    /// @param payload The whole message.
+    /// @param to The destination, or `std::nullopt` for the connected remote.
+    /// @return Nothing, or why it was refused; @c NetErrorCode::WouldBlock when it would have to wait.
+    [[nodiscard]] virtual std::expected<void, NetError> trySend(
+        std::span<std::byte const> payload, std::optional<ResolvedEndpoint> const& to) = 0;
 
     /// @param payload The whole message.
     /// @param to The destination, or `std::nullopt` for the connected remote.

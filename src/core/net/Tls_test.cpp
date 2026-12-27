@@ -69,7 +69,7 @@ void releaseServer(core::net::EventLoop* serverLoop, core::net::IListener* liste
 
 TEST_CASE("TLS handshakes and echoes application data over the reactor", "[net][tls]")
 {
-    auto const source = core::net::makeDefaultBackend();
+    auto const source = core::net::makeDefaultBackend().value();
     auto loop = core::net::EventLoop { *source };
     auto made = core::net::testing::makeSocketPair(loop);
     REQUIRE(made.has_value()); // a loopback failure is a test failure, not UB
@@ -99,7 +99,7 @@ TEST_CASE("TLS handshakes and echoes application data over the reactor", "[net][
 
 TEST_CASE("a generated dev certificate drives a verified TLS handshake", "[net][tls]")
 {
-    auto const source = core::net::makeDefaultBackend();
+    auto const source = core::net::makeDefaultBackend().value();
     auto loop = core::net::EventLoop { *source };
     auto made = core::net::testing::makeSocketPair(loop);
     REQUIRE(made.has_value()); // a loopback failure is a test failure, not UB
@@ -143,7 +143,7 @@ TEST_CASE("a pinned CA is not enough: the certificate must name the host asked f
 
     SECTION("the name the certificate carries handshakes")
     {
-        auto const source = core::net::makeDefaultBackend();
+        auto const source = core::net::makeDefaultBackend().value();
         auto loop = core::net::EventLoop { *source };
         auto made = core::net::testing::makeSocketPair(loop);
         REQUIRE(made.has_value()); // a loopback failure is a test failure, not UB
@@ -166,7 +166,7 @@ TEST_CASE("a pinned CA is not enough: the certificate must name the host asked f
 
     SECTION("a DIFFERENT name fails the handshake, though the CA is the same")
     {
-        auto const source = core::net::makeDefaultBackend();
+        auto const source = core::net::makeDefaultBackend().value();
         auto loop = core::net::EventLoop { *source };
         auto made = core::net::testing::makeSocketPair(loop);
         REQUIRE(made.has_value()); // a loopback failure is a test failure, not UB
@@ -200,7 +200,7 @@ namespace
 /// @return True when the handshake verified and the echo came back.
 bool verifiesAgainst(core::net::CertKeyPem const& material, std::string_view expectedHost)
 {
-    auto const source = core::net::makeDefaultBackend();
+    auto const source = core::net::makeDefaultBackend().value();
     auto loop = core::net::EventLoop { *source };
     auto made = core::net::testing::makeSocketPair(loop);
     REQUIRE(made.has_value());
@@ -266,7 +266,7 @@ TEST_CASE("a client trusts every CA in the bundle it is given", "[net][tls]")
     auto const bundle =
         core::net::CertKeyPem { .certPem = first->certPem + second->certPem, .keyPem = second->keyPem };
 
-    auto const source = core::net::makeDefaultBackend();
+    auto const source = core::net::makeDefaultBackend().value();
     auto loop = core::net::EventLoop { *source };
     auto made = core::net::testing::makeSocketPair(loop);
     REQUIRE(made.has_value());
@@ -345,7 +345,7 @@ TEST_CASE("TLS completes a two-reactor handshake under concurrent client I/O", "
     // handshake from CONCURRENT write and read coroutines — the shape NativeClient
     // uses (WriteQueue + read pump) — which deadlocked before handshake() was
     // serialized (two coroutines calling non-reentrant SSL_do_handshake at once).
-    auto const serverSource = core::net::makeDefaultBackend();
+    auto const serverSource = core::net::makeDefaultBackend().value();
     auto serverLoop = core::net::EventLoop { *serverSource };
     auto listener = core::net::listen(serverLoop, "127.0.0.1", 0);
     REQUIRE(listener.has_value());
@@ -370,7 +370,7 @@ TEST_CASE("TLS completes a two-reactor handshake under concurrent client I/O", "
         }(&serverLoop, listener->get(), serverCtx->get(), &received));
     } };
 
-    auto const clientSource = core::net::makeDefaultBackend();
+    auto const clientSource = core::net::makeDefaultBackend().value();
     auto clientLoop = core::net::EventLoop { *clientSource };
 
     auto matched = false;
@@ -428,7 +428,7 @@ TEST_CASE("a cancelled TLS handshake releases the coroutines parked on it", "[ne
     //
     // Like the two-reactor case above, a regression here does not fail — it HANGS, and the suite's
     // per-test timeout is what reports it.
-    auto const serverSource = core::net::makeDefaultBackend();
+    auto const serverSource = core::net::makeDefaultBackend().value();
     auto serverLoop = core::net::EventLoop { *serverSource };
     auto listener = core::net::listen(serverLoop, "127.0.0.1", 0);
     REQUIRE(listener.has_value());
@@ -449,7 +449,7 @@ TEST_CASE("a cancelled TLS handshake releases the coroutines parked on it", "[ne
         }(listener->get(), &serverLoop));
     } };
 
-    auto const clientSource = core::net::makeDefaultBackend();
+    auto const clientSource = core::net::makeDefaultBackend().value();
     auto clientLoop = core::net::EventLoop { *clientSource };
 
     auto released = false;

@@ -122,7 +122,8 @@ Task<void> serve(std::unique_ptr<ISocket> socket, std::shared_ptr<Script> script
 
 struct Fixture
 {
-    std::unique_ptr<core::net::IoBackend> backend = core::net::makeBackend(core::net::preferredBackendKind());
+    std::unique_ptr<core::net::IoBackend> backend =
+        core::net::makeBackend(core::net::preferredBackendKind()).value_or(nullptr);
     EventLoop loop { *backend };
     std::shared_ptr<Script> script = std::make_shared<Script>();
 
@@ -263,7 +264,7 @@ TEST_CASE("SshAgent: an agent that hangs up without answering is unavailable")
 
 TEST_CASE("SshAgent: an agent that cannot be reached is unavailable")
 {
-    auto backend = core::net::makeBackend(core::net::preferredBackendKind());
+    auto backend = core::net::makeBackend(core::net::preferredBackendKind()).value_or(nullptr);
     auto loop = EventLoop { *backend };
 
     SECTION("an empty endpoint")

@@ -101,7 +101,7 @@ TEST_CASE("An accepted socket's shutdownWrite reaches its peer as EOF, and its o
 {
     for (auto const& backend: BackendMatrix)
     {
-        auto source = core::net::makeBackend(backend.kind);
+        auto source = core::net::makeBackend(backend.kind).value_or(nullptr);
         if (!source)
             continue; // not built on this platform
         DYNAMIC_SECTION("backend=" << backend.name)

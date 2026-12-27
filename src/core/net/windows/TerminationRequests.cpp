@@ -160,14 +160,10 @@ namespace
             {
                 if (auto const request = takeRequest())
                     co_return *request;
-                try
-                {
-                    co_await _loop->waitReadable(wakeup().nativeHandle(), HandleKind::Waitable);
-                }
-                catch (FdRegistrationFailed const& failure)
-                {
-                    co_return std::unexpected(failure.reason);
-                }
+                if (auto watched =
+                        co_await _loop->waitReadable(wakeup().nativeHandle(), HandleKind::Waitable);
+                    !watched.has_value())
+                    co_return std::unexpected(std::move(watched.error()));
             }
         }
 
@@ -214,15 +210,11 @@ std::expected<std::unique_ptr<ITerminationRequests>, TerminationSetupError> make
     auto claim = platform::SignalClaim::acquire(ClaimedSignals);
     if (!claim)
         return std::unexpected(TerminationSetupError::AlreadyHandled);
-    auto wakeup = std::unique_ptr<platform::Wakeup> {};
-    try
-    {
-        wakeup = std::make_unique<platform::Wakeup>();
-    }
-    catch (std::runtime_error const&)
-    {
+    auto created = platform::Wakeup::create();
+    if (!created)
         return std::unexpected(TerminationSetupError::SystemError);
-    }
+    // On the heap: the console handler signals it through its address.
+    auto wakeup = std::make_unique<platform::Wakeup>(std::move(*created));
 
     auto& state = sharedState();
     {

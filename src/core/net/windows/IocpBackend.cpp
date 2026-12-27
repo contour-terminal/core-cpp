@@ -297,18 +297,23 @@ namespace
 // IocpBackend
 // ---------------------------------------------------------------------------------
 
-IocpBackend::IocpBackend(WaitBridge bridge):
+std::expected<std::unique_ptr<IocpBackend>, NetError> IocpBackend::create(WaitBridge bridge)
+{
     // One concurrent thread, which is guarantee G1 said to the kernel as well as
     // asserted in `wait()`. The value does not enforce the rule on its own — it bounds
     // how many threads the kernel RELEASES at once, not how many may call — but a port
     // created for four would be a port whose own parameters contradicted the rule it is
     // run under.
-    _port { CreateIoCompletionPort(INVALID_HANDLE_VALUE, nullptr, 0, /*threads*/ 1) },
-    _useWaitPackets { bridge == WaitBridge::Auto && detail::waitCompletionPacketsAvailable() }
+    auto* const port = CreateIoCompletionPort(INVALID_HANDLE_VALUE, nullptr, 0, /*threads*/ 1);
+    if (port == nullptr)
+        return std::unexpected { makeNetError(
+            NetErrorCode::ResourceExhausted, static_cast<int>(GetLastError()), "CreateIoCompletionPort") };
+    return std::make_unique<IocpBackend>(port, bridge);
+}
+
+IocpBackend::IocpBackend(platform::NativeHandle port, WaitBridge bridge):
+    _port { port }, _useWaitPackets { bridge == WaitBridge::Auto && detail::waitCompletionPacketsAvailable() }
 {
-    if (_port == nullptr)
-        throw std::runtime_error("core::net: cannot create the IOCP completion port "
-                                 "(handle exhaustion?)");
 }
 
 IocpBackend::~IocpBackend()

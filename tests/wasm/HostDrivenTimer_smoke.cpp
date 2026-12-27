@@ -82,7 +82,8 @@ int main()
     // no descriptor, so neither run() nor blockOn() may be called on it (both assert). The only
     // thing that advances it is the host calling back, which is what emscripten_sleep below yields
     // for.
-    auto loop = core::net::PlatformLoop {};
+    auto const ownedLoop = core::net::PlatformLoop::create().value();
+    auto& loop = *ownedLoop;
 
     auto delayFired = false;
     auto timerFired = false;
