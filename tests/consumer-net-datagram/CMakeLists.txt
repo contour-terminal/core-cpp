@@ -24,6 +24,8 @@ if(NOT EXISTS "${CORE_CPP_SOURCE_DIR}/cmake/CoreCppModules.cmake")
     message(FATAL_ERROR
         "consumer-net-datagram: CORE_CPP_SOURCE_DIR ('${CORE_CPP_SOURCE_DIR}') is not a core-cpp source tree.")
 endif()
+# With forward slashes: CPM writes the path into a CMake file, where a backslash is an escape.
+file(TO_CMAKE_PATH "${CORE_CPP_SOURCE_DIR}" CORE_CPP_SOURCE_DIR)
 option(CORE_CPP_CONSUMER_WITH_EXCEPTIONS "Build with exceptions and RTTI" OFF)
 
 enable_testing()
@@ -39,10 +41,11 @@ endif()
 if(NOT CORE_CPP_CONSUMER_WITH_EXCEPTIONS)
     if(MSVC)
         # MSVC has no switch that refuses a `throw`: /EHs-c- compiles one, with a warning /WX makes an
-        # error (C4530), and _HAS_EXCEPTIONS=0 is what the standard library asks.
+        # error (C4530), and _HAS_EXCEPTIONS=0 is what the standard library asks. C4577 says that a
+        # `noexcept` cannot be enforced without exceptions, which is what such a consumer chose.
         string(REGEX REPLACE "/EH[a-z-]+" "" CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS}")
         string(REGEX REPLACE "/GR-?" "" CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS}")
-        add_compile_options(/EHs-c- /GR-)
+        add_compile_options(/EHs-c- /GR- /wd4577)
         add_compile_definitions(_HAS_EXCEPTIONS=0)
     else()
         add_compile_options(-fno-exceptions -fno-rtti)
