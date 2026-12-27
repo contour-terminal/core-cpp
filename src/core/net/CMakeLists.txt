@@ -36,6 +36,7 @@ set(_coreCppNetAddressSources IpSocketAddress.cpp SocketAddress.cpp detail/PeerA
 core_cpp_add_module(net_datagram KIND STATIC
     HEADERS
         IDatagramSocket.hpp
+        IEndpointDatagramSocket.hpp
         IpSocketAddress.hpp
         SharedPortDatagram.hpp
         SocketAddress.hpp
@@ -47,6 +48,7 @@ core_cpp_add_module(net_datagram KIND STATIC
         SharedPortDatagram.cpp
         detail/DatagramAddressing.hpp
         detail/DatagramReceiveBuffer.hpp
+        detail/EndpointDatagram.hpp
         detail/SocketErrors.hpp
         testing/InMemoryDatagram.cpp
     SOURCES_POSIX
@@ -401,6 +403,7 @@ core_cpp_add_test(net NAME net_types SOURCES NetError_test.cpp)
 if(NOT EMSCRIPTEN)
 core_cpp_add_test(net NAME net_datagram
     SOURCES
+        EndpointDatagramSocket_test.cpp
         IpSocketAddress_test.cpp
         SharedPortDatagram_test.cpp
         UdpSocket_test.cpp
@@ -435,6 +438,12 @@ if(NOT CORE_CPP_SANITIZERS AND NOT (WIN32 AND CORE_CPP_BUILD_SHARED))
     core_cpp_add_test(net NAME net_alloc
         SOURCES CallbackAllocation_test.cpp ../testing/ReplacedGlobalAllocation.cpp
         SOURCES_EMSCRIPTEN CallbackAllocation_test.cpp ../testing/ReplacedGlobalAllocation.cpp)
+    # The same for a send and a receive of a datagram, which must cost none.
+    if(NOT EMSCRIPTEN)
+        core_cpp_add_test(net NAME net_datagram_alloc
+            SOURCES DatagramAllocation_test.cpp ../testing/ReplacedGlobalAllocation.cpp
+            LABELS loopback)
+    endif()
 endif()
 
 # Everything that needs a loop, a socket or a descriptor, and so nothing that builds under

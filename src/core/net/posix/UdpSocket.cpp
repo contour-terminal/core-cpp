@@ -3,6 +3,7 @@
 
 #include <core/net/detail/DatagramAddressing.hpp>
 #include <core/net/detail/DatagramReceiveBuffer.hpp>
+#include <core/net/detail/EndpointDatagram.hpp>
 #include <core/net/detail/SocketErrors.hpp>
 #include <core/net/posix/FdUtils.hpp>
 
@@ -12,15 +13,24 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cerrno>
+#include <chrono>
 #include <cstddef>
+#include <cstdint>
+#include <expected>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
+#include <string_view>
 #include <tuple>
 #include <utility>
 #include <vector>
 
+#include <poll.h>
 #include <unistd.h>
+
+#include <netinet/in.h>
 
 namespace core::net
 {
@@ -34,6 +44,41 @@ namespace
     [[nodiscard]] NetError lastError(std::string context)
     {
         return detail::socketError(detail::lastSocketError(), std::move(context));
+    }
+
+    /// What one `recvmsg` answered.
+    struct RawReceive
+    {
+        ssize_t size;          ///< The bytes placed in the buffer, or -1 with `errno` set.
+        bool isTruncated;      ///< Whether the datagram was longer than the buffer.
+        sockaddr_storage from; ///< The sender.
+        socklen_t fromLength;  ///< How much of @c from is valid.
+    };
+
+    /// Receives one datagram.
+    ///
+    /// `recvmsg` rather than `recvfrom`, for the one thing only it reports: `MSG_TRUNC` in the
+    /// returned flags, which is the difference between a datagram that fit and one the kernel cut to
+    /// the buffer. `recvfrom` returns the same count for both.
+    /// @param fd The descriptor.
+    /// @param buffer Where the payload goes.
+    /// @return What the kernel answered.
+    [[nodiscard]] RawReceive receiveInto(int fd, std::span<std::byte> buffer) noexcept
+    {
+        auto result = RawReceive {};
+        auto vector = iovec {};
+        vector.iov_base = buffer.data();
+        vector.iov_len = buffer.size();
+        auto message = msghdr {};
+        message.msg_name = &result.from;
+        message.msg_namelen = static_cast<socklen_t>(sizeof(result.from));
+        message.msg_iov = &vector;
+        message.msg_iovlen = 1;
+
+        result.size = ::recvmsg(fd, &message, 0);
+        result.isTruncated = (message.msg_flags & MSG_TRUNC) != 0;
+        result.fromLength = message.msg_namelen;
+        return result;
     }
 
     /// A blocking UDP socket over a POSIX stack.
@@ -110,39 +155,26 @@ namespace
 
             applyReceiveTimeout(timeout);
 
-            // `recvmsg` rather than `recvfrom`, for the one thing only it reports: `MSG_TRUNC` in
-            // the returned flags, which is the difference between a datagram that fit and one the
-            // kernel cut to the buffer. `recvfrom` returns the same count for both.
-            auto from = sockaddr_storage {};
-            auto vector = iovec {};
-            vector.iov_base = _buffer.data();
-            vector.iov_len = _buffer.size();
-            auto message = msghdr {};
-            message.msg_name = &from;
-            message.msg_namelen = static_cast<socklen_t>(sizeof(from));
-            message.msg_iov = &vector;
-            message.msg_iovlen = 1;
-
-            auto const received = ::recvmsg(_fd, &message, 0);
+            auto const received = receiveInto(_fd, _buffer);
 
             // Checked AFTER the receive as well as before: `close()` may have been called while
             // this call was parked, and the timeout is what let it return at all.
             if (_closed.load(std::memory_order_acquire))
                 return std::unexpected(DatagramWait::Closed);
 
-            if (received < 0)
+            if (received.size < 0)
                 return std::unexpected(DatagramWait::TimedOut);
 
             // The rest of the datagram is already gone; what is left is the part that fit, and
             // handing that back as the message is the corruption the buffer's length exists to rule
             // out. Winsock drops it the same way and says `WSAEMSGSIZE`.
-            if ((message.msg_flags & MSG_TRUNC) != 0)
+            if (received.isTruncated)
                 return std::unexpected(DatagramWait::MessageTooLarge);
 
-            auto const count = static_cast<std::size_t>(received);
+            auto const count = static_cast<std::size_t>(received.size);
             return ReceivedDatagram { .payload = { _buffer.begin(),
                                                    _buffer.begin() + static_cast<std::ptrdiff_t>(count) },
-                                      .from = detail::datagramAddressOf(from, message.msg_namelen) };
+                                      .from = detail::datagramAddressOf(received.from, received.fromLength) };
         }
 
         void close() noexcept override { _closed.store(true, std::memory_order_release); }
@@ -171,6 +203,85 @@ namespace
         std::atomic<bool> _closed { false };
     };
 
+    /// A non-blocking UDP socket over a POSIX stack.
+    class PosixEndpointSocket final: public IEndpointDatagramSocket
+    {
+      public:
+        /// Takes ownership of an already-bound, non-blocking descriptor.
+        /// @param fd The descriptor.
+        /// @param local What it bound.
+        PosixEndpointSocket(int fd, ResolvedEndpoint const& local): _fd { fd }, _local { local } {}
+
+        ~PosixEndpointSocket() override { ::close(_fd); }
+
+        PosixEndpointSocket(PosixEndpointSocket const&) = delete;
+        PosixEndpointSocket(PosixEndpointSocket&&) = delete;
+        PosixEndpointSocket& operator=(PosixEndpointSocket const&) = delete;
+        PosixEndpointSocket& operator=(PosixEndpointSocket&&) = delete;
+
+        std::expected<void, NetError> send(std::span<std::byte const> payload,
+                                           ResolvedEndpoint const& to) override
+        {
+            if (auto refused = detail::checkEndpointSend(_closed.load(std::memory_order_acquire), _local, to);
+                !refused.has_value())
+                return refused;
+            auto const sent = ::sendto(_fd,
+                                       payload.data(),
+                                       payload.size(),
+                                       0,
+                                       reinterpret_cast<sockaddr const*>(to.storage.data()),
+                                       static_cast<socklen_t>(to.length));
+            if (sent < 0)
+                return std::unexpected(lastError("sendto"));
+            return detail::checkWholeSend(static_cast<std::size_t>(sent), payload.size());
+        }
+
+        std::expected<DatagramArrival, NetError> receive(std::span<std::byte> buffer,
+                                                         std::chrono::milliseconds timeout) override
+        {
+            return detail::receiveWithin(
+                _closed,
+                timeout,
+                [&] { return receiveNow(buffer); },
+                [&](int milliseconds) { return waitReadable(milliseconds); });
+        }
+
+        [[nodiscard]] ResolvedEndpoint localEndpoint() const override { return _local; }
+
+        void close() noexcept override { _closed.store(true, std::memory_order_release); }
+
+      private:
+        /// @param buffer Where the payload goes.
+        /// @return The datagram that is there, or why there is none.
+        [[nodiscard]] std::expected<DatagramArrival, NetError> receiveNow(std::span<std::byte> buffer) const
+        {
+            auto const received = receiveInto(_fd, buffer);
+            if (received.size < 0)
+                return std::unexpected(lastError({}));
+            if (received.isTruncated)
+                return std::unexpected(makeNetError(NetErrorCode::MessageTooLarge));
+            return DatagramArrival { .size = static_cast<std::size_t>(received.size),
+                                     .from =
+                                         detail::endpointFromSockaddr(&received.from, received.fromLength) };
+        }
+
+        /// @param milliseconds How long to wait at most.
+        /// @return Whether something is there to be received, or why the wait failed.
+        [[nodiscard]] std::expected<bool, NetError> waitReadable(int milliseconds) const
+        {
+            auto entry = pollfd { .fd = _fd, .events = POLLIN, .revents = 0 };
+            auto const ready = ::poll(&entry, 1, milliseconds);
+            // A signal ends the wait early, which the caller is told as "nothing came".
+            if (ready < 0 && errno != EINTR)
+                return std::unexpected(lastError("poll"));
+            return ready > 0;
+        }
+
+        int _fd;
+        ResolvedEndpoint _local;
+        std::atomic<bool> _closed { false };
+    };
+
     /// Applies the sharing policy to @p fd before it binds.
     /// @param fd The unbound descriptor.
     /// @param sharing What the caller asked for.
@@ -196,7 +307,77 @@ namespace
         std::ignore = ::setsockopt(fd, SOL_SOCKET, SO_REUSEPORT, &reuse, sizeof(reuse));
 #endif
     }
+
+    /// Opens a UDP descriptor and binds it.
+    /// @param address The address to bind.
+    /// @param length Its length.
+    /// @param broadcast Whether the socket may send to a broadcast address.
+    /// @param sharing Whether other sockets may hold the same address.
+    /// @param reach Which IP versions an IPv6 socket hears.
+    /// @return The descriptor, which the caller owns, or why it could not be bound.
+    [[nodiscard]] std::expected<int, NetError> bindSocket(sockaddr const* address,
+                                                          socklen_t length,
+                                                          BroadcastMode broadcast,
+                                                          PortSharing sharing,
+                                                          detail::Ipv6Reach reach)
+    {
+        // makeDatagramSocket rather than a bare ::socket: close-on-exec is armed where every
+        // socket passes, and a child this process spawns must not keep a bound port alive.
+        auto const fd = makeDatagramSocket(address->sa_family, IPPROTO_UDP);
+        if (fd < 0)
+            return std::unexpected(lastError("socket"));
+
+        applySharing(fd, sharing);
+
+        int const enable = 1;
+        if (broadcast == BroadcastMode::On)
+            std::ignore = ::setsockopt(fd, SOL_SOCKET, SO_BROADCAST, &enable, sizeof(enable));
+
+        auto const isIpv6Only = address->sa_family == AF_INET6 && reach == detail::Ipv6Reach::Ipv6Only;
+        if (isIpv6Only && ::setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, &enable, sizeof(enable)) != 0)
+        {
+            auto failure = lastError("setsockopt IPV6_V6ONLY");
+            ::close(fd);
+            return std::unexpected(std::move(failure));
+        }
+
+        if (::bind(fd, address, length) != 0)
+        {
+            auto failure = lastError("bind");
+            ::close(fd);
+            return std::unexpected(std::move(failure));
+        }
+        return fd;
+    }
 } // namespace
+
+std::expected<std::unique_ptr<IEndpointDatagramSocket>, NetError> openEndpointUdpSocket(
+    ResolvedEndpoint const& local, BroadcastMode broadcast, PortSharing sharing)
+{
+    if (auto refused = detail::checkIpEndpoint(local); !refused.has_value())
+        return std::unexpected(std::move(refused.error()));
+
+    auto const bound = bindSocket(reinterpret_cast<sockaddr const*>(local.storage.data()),
+                                  static_cast<socklen_t>(local.length),
+                                  broadcast,
+                                  sharing,
+                                  detail::Ipv6Reach::Ipv6Only);
+    if (!bound.has_value())
+        return std::unexpected(bound.error());
+
+    // From here the socket owns the descriptor, and closes it on every way out.
+    auto actual = sockaddr_storage {};
+    auto actualLength = static_cast<socklen_t>(sizeof(actual));
+    auto const named = ::getsockname(*bound, reinterpret_cast<sockaddr*>(&actual), &actualLength);
+    auto const namedError = errno;
+    auto socket =
+        std::make_unique<PosixEndpointSocket>(*bound, detail::endpointFromSockaddr(&actual, actualLength));
+    if (named != 0)
+        return std::unexpected(detail::socketError(namedError, "getsockname"));
+    if (!makeNonBlockingCloexec(*bound))
+        return std::unexpected(lastError("fcntl(O_NONBLOCK)"));
+    return socket;
+}
 
 std::expected<std::unique_ptr<IDatagramSocket>, NetError> openUdpSocket(std::string_view bindAddress,
                                                                         std::uint16_t port,
@@ -229,29 +410,17 @@ std::expected<std::unique_ptr<IDatagramSocket>, NetError> detail::openUdpSocketW
     while (next != nullptr)
     {
         auto const* const candidate = std::exchange(next, next->ai_next);
-        // makeDatagramSocket rather than a bare ::socket: close-on-exec is armed where every
-        // socket passes, and a child this process spawns must not keep a bound port alive.
-        auto const fd = makeDatagramSocket(candidate->ai_family, candidate->ai_protocol);
-        if (fd < 0)
+        auto const opened = bindSocket(candidate->ai_addr,
+                                       static_cast<socklen_t>(candidate->ai_addrlen),
+                                       broadcast,
+                                       sharing,
+                                       detail::Ipv6Reach::PlatformDefault);
+        if (!opened.has_value())
         {
-            failure = lastError("socket");
+            failure = opened.error();
             continue;
         }
-
-        applySharing(fd, sharing);
-
-        if (broadcast == BroadcastMode::On)
-        {
-            int const enable = 1;
-            std::ignore = ::setsockopt(fd, SOL_SOCKET, SO_BROADCAST, &enable, sizeof(enable));
-        }
-
-        if (::bind(fd, candidate->ai_addr, static_cast<socklen_t>(candidate->ai_addrlen)) != 0)
-        {
-            failure = lastError("bind");
-            ::close(fd);
-            continue;
-        }
+        auto const fd = *opened;
 
         // Read back what was actually bound rather than echoing what was asked for — see
         // `IDatagramSocket::boundAddress`. Through the same decoder the receive path uses, so there

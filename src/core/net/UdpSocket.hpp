@@ -2,8 +2,8 @@
 #pragma once
 
 /// @file
-/// `openUdpSocket` — a real UDP socket over the platform's stack, and the two options that decide
-/// what it may do with an address.
+/// `openUdpSocket` and `openEndpointUdpSocket` — real UDP sockets over the platform's stack, and the
+/// two options that decide what they may do with an address.
 ///
 /// The implementation is per platform (`posix/UdpSocket.cpp`, `windows/UdpSocket.cpp`), because the
 /// option each one spells differs: `SO_REUSEPORT` exists on one side and `SO_EXCLUSIVEADDRUSE` on
@@ -14,8 +14,11 @@
 /// (`0708dd54dc7ee72622c8c0783c2bd4a06f0e9b21`).
 
 #include <core/net/IDatagramSocket.hpp>
+#include <core/net/IEndpointDatagramSocket.hpp>
 #include <core/net/NetDatagramExport.hpp>
+#include <core/net/SocketAddress.hpp>
 
+#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <memory>
@@ -93,5 +96,21 @@ inline constexpr std::size_t MaxIpv6DatagramPayload = 65527;
     std::uint16_t port,
     BroadcastMode broadcast,
     PortSharing sharing = PortSharing::Exclusive);
+
+/// Opens a non-blocking UDP socket bound to @p local.
+///
+/// Nothing is looked up: @p local is an address already, from @c toEndpoint
+/// (`<core/net/IpSocketAddress.hpp>`) or an @c IAddressResolver. An IPv6 socket is IPv6-only on every
+/// platform, as an @c IAsyncDatagramSocket is. On Windows the socket ignores the ICMP
+/// port-unreachable a dead peer answers with, which would otherwise fail the next receive.
+/// @param local The address and port to bind; port 0 lets the kernel choose, and
+///        @c IEndpointDatagramSocket::localEndpoint reports what was taken.
+/// @param broadcast Whether this socket may send to a broadcast address.
+/// @param sharing Whether other sockets may hold the same address.
+/// @return The socket, or why it could not be bound.
+[[nodiscard]] CORE_NET_DATAGRAM_API std::expected<std::unique_ptr<IEndpointDatagramSocket>, NetError>
+openEndpointUdpSocket(ResolvedEndpoint const& local,
+                      BroadcastMode broadcast = BroadcastMode::Off,
+                      PortSharing sharing = PortSharing::Exclusive);
 
 } // namespace core::net

@@ -18,9 +18,9 @@ is [the plan](docs/superpowers/plans/2026-09-18-core-cpp.md).
 | cli | `core::cli` | `core::cli` | base, log |
 | codec | `core::codec` | `core::codec` | base |
 | text | `core::text` | `core::text` (`CORE_CPP_WITH_TEXT`, native only) | base, libunicode |
-| platform | `core::platform` | `core::platform` | base, log |
+| platform | `core::platform` | `core::platform_winsock`, `core::platform` | base, log |
 | async | `core::async` | `core::async` (headers, and two sources for thread-local state) | Threads |
-| net | `core::net` | `core::net_types`, `core::net`, `core::net_tls` | async, platform |
+| net | `core::net` | `core::net_types`, `core::net_datagram`, `core::net`, `core::net_tls` | base, `platform_winsock` (`net_datagram`); + async, platform |
 | fs | `core::fs` | `core::fs` (`CORE_CPP_WITH_FS`, native only) | base, log, async, platform |
 | http | `core::http` | `core::http` (`CORE_CPP_WITH_HTTP`, native only) | base, async, net |
 | tui | `core::tui` | `core::tui_output`, `core::tui_core`, `core::tui` | base (leaf); + tui_output, libunicode (headless `tui_core`); + platform, async, net (`tui`) |
