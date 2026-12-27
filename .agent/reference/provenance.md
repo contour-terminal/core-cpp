@@ -385,6 +385,8 @@ others in notes.
 | `src/core/net/ExecutorAddressResolver.hpp` | origin: core-cpp | - | - | P13 Task 7: the resolver that owns no thread |
 | `src/core/net/ExecutorAddressResolver.cpp` | origin: core-cpp | - | - | P13 Task 7 |
 | `src/core/net/ExecutorAddressResolver_test.cpp` | origin: core-cpp | - | - | P13 Task 7 |
+| `src/core/net/posix/ResolverErrors.cpp` | origin: core-cpp | - | - | `resolverErrorTable()`, moved out of `posix/SocketsPosix.cpp` so that `core::net_datagram` has it |
+| `src/core/net/windows/ResolverErrors.cpp` | origin: core-cpp | - | - | `resolverErrorTable()`, moved out of `windows/SocketsWin32.cpp` so that `core::net_datagram` has it |
 | `src/core/net/IpSocketAddress.hpp` | origin: core-cpp | - | - | P13 Task 8: typed IPv4/IPv6 socket addresses, and their conversions to and from `ResolvedEndpoint` |
 | `src/core/net/IpSocketAddress.cpp` | origin: core-cpp | - | - | P13 Task 8 |
 | `src/core/net/IpSocketAddress_test.cpp` | origin: core-cpp | - | - | P13 Task 8 |

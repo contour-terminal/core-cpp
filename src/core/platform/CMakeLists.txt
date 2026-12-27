@@ -107,6 +107,17 @@ if(WIN32)
     list(APPEND _coreCppPlatformLibs ws2_32 powrprof)
 endif()
 
+# Winsock's start-up, a library of its own so that core::net_datagram can have it without the rest of
+# this module. It links nothing of core-cpp, and is a no-op off Windows.
+set(_coreCppPlatformWinsockLibs "")
+if(WIN32)
+    set(_coreCppPlatformWinsockLibs ws2_32)
+endif()
+core_cpp_add_module(platform_winsock KIND STATIC
+    HEADERS WinsockInit.hpp
+    SOURCES WinsockInit.cpp
+    PRIVATE_LIBS ${_coreCppPlatformWinsockLibs})
+
 core_cpp_add_module(platform KIND STATIC
     HEADERS
         Clock.hpp
@@ -130,7 +141,6 @@ core_cpp_add_module(platform KIND STATIC
         Types.hpp
         UserPaths.hpp
         Wakeup.hpp
-        WinsockInit.hpp
         WorkingDirectory.hpp
         ${_coreCppPlatformPosixHeaders}
         detail/CpuCounterProbe.hpp
@@ -158,7 +168,6 @@ core_cpp_add_module(platform KIND STATIC
         SystemPipe.cpp
         SystemPower.cpp
         ${_coreCppPlatformSystemPowerSource}
-        WinsockInit.cpp
         testing/InMemoryFileSystem.cpp
         ${_coreCppPlatformCacheHomeRow}
     SOURCES_POSIX
@@ -186,7 +195,7 @@ core_cpp_add_module(platform KIND STATIC
         SystemPower.cpp
         ${_coreCppPlatformSystemPowerSource}
         ${_coreCppPlatformCacheHomeRow}
-    PUBLIC_LIBS core::base
+    PUBLIC_LIBS core::base core::platform_winsock
     PRIVATE_LIBS ${_coreCppPlatformLibs})
 
 if(LINUX AND CORE_CPP_WITH_SYSTEMD AND TARGET core-cpp-platform)

@@ -269,14 +269,23 @@ core_cpp_module(NAME async KIND STATIC PLATFORMS any)
 # GlobMatch, FileUri and the POSIX providers build: see its SOURCES_EMSCRIPTEN.
 core_cpp_module(NAME platform KIND STATIC DEPS base log PLATFORMS wasm-subset)
 
+# Winsock's start-up alone, for core::net_datagram; a no-op off Windows.
+core_cpp_module_target(NAME platform_winsock MODULE platform KIND STATIC PLATFORMS any)
+
 # The event loop, the backends, the sockets and the HTTP server. PLATFORMS wasm-subset: under
 # single-threaded Emscripten only its SOURCES_EMSCRIPTEN builds -- the IoBackend contract and the
 # host-driven backend, which is pumped by the browser rather than blocking a thread it does not own
 # (Task B3). The loop, its timers and the sockets join in Tasks B4 and B5. Its error vocabulary,
 # core::net_types, is header-only, links nothing and builds everywhere; core::net_tls is the part
 # that needs OpenSSL, on top of core::net, and stays native.
-core_cpp_module(NAME net KIND STATIC DEPS async platform PLATFORMS wasm-subset)
+#
+# core::net_datagram is the blocking datagram sockets and the addresses, for a program that has no
+# event loop and may be built without exceptions: it links neither async nor the platform layer
+# (platform is in its DEPS for core::platform_winsock alone, which tests/consumer-net-datagram
+# holds it to).
+core_cpp_module(NAME net KIND STATIC DEPS base async platform PLATFORMS wasm-subset)
 core_cpp_module_target(NAME net_types MODULE net KIND INTERFACE PLATFORMS any)
+core_cpp_module_target(NAME net_datagram MODULE net KIND STATIC DEPS base platform net_types PLATFORMS wasm-subset)
 core_cpp_module_target(NAME net_tls MODULE net KIND STATIC DEPS net PLATFORMS native WHEN CORE_CPP_WITH_TLS)
 
 # The descriptor-relative file system: every operation an async::Task, every blocking call offloaded to

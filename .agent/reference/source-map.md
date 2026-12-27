@@ -65,6 +65,8 @@ src/core/
                             call on an injected executor, resumed on the home one); Post
                             (post: a callable on any IExecutor, in one coroutine frame)
   net/                      core::net_types (NetError, IoResult; header-only, everywhere),
+                            core::net_datagram (UdpSocket, the addresses, the error tables; no
+                            loop, builds without exceptions),
                             core::net (EventLoop over IoBackend, which DISPATCHES readiness to
                             the handlers registered with it; PlatformLoop owns the default
                             backend; sockets, AsyncBufferedReader, WriteQueue, WithTimeout,
