@@ -28,7 +28,7 @@ else()
         OUT_SOURCE_PATH SOURCE_PATH
         REPO contour-terminal/core-cpp
         REF "v${VERSION}"
-        SHA512 157ff5d09b3a2c13183711e34cfa386c47320171ff9b1be0e2f18184a16c86a59aaa8e7cc4205ca8a8c3db83e8e7df94c1edb57563d9a4a92685e5c62a7cde70
+        SHA512 22a291619640826da775f09f6e3058b2f4e46959afdc8663d6272c594f4b7ee9fec5155ed8e1ccb2988ea87633dece08dafc8fecaac334ba5e741aa233ceab0b
         HEAD_REF master
     )
 endif()

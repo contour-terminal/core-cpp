@@ -77,6 +77,8 @@ a consumer's behaviour; `.value()` throws `std::bad_expected_access` where the f
   waits, a `receive` with timeout zero does not wait either, and every failure is a `NetError`.
 - **`core::platform_winsock`**, a target with `ensureWinsockInitialized()` alone; `core::platform` links it.
 
+## [0.28.1] - 2026-12-28
+
 ### Fixed
 
 - **`core::cli::App` starts on a system without a home and without a directory for temporary files**, as an empty
