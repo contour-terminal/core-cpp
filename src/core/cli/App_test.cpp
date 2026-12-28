@@ -2,7 +2,9 @@
 #include <core/Utf8Path.hpp>
 #include <core/Utils.hpp>
 #include <core/cli/App.hpp>
+#include <core/cli/detail/LocalStateHome.hpp>
 #include <core/log/LogStore.hpp>
+#include <core/testing/EnvHelper.hpp>
 #include <core/testing/Environment.hpp>
 #include <core/testing/ScopedTempDir.hpp>
 
@@ -10,6 +12,7 @@
 
 #include <filesystem>
 #include <format>
+#include <optional>
 #include <string>
 
 using std::string;
@@ -212,4 +215,45 @@ TEST_CASE("cli::App::installLogging opens a --log-file beyond ASCII", "[cli][app
     CHECK(core::readFileAsString(tmp.path() / std::filesystem::path { u8"Jürgen" }
                                  / std::filesystem::path { u8"Ω-daemon.log" })
               .contains(Marker));
+}
+
+TEST_CASE("cli::App's local state has a home on a system that has no directory for it", "[cli][app]")
+{
+    // An empty container: no variable, no home, and no directory for temporary files. The application used to
+    // end there with the exception of std::filesystem::temp_directory_path().
+    auto const env = core::testing::FakeEnvironment {};
+    auto const noHome = [] {
+        return std::string {};
+    };
+    CHECK(cli::detail::localStateHome(env, noHome, [] { return std::nullopt; })
+          == std::filesystem::path { "/tmp" });
+    CHECK(cli::detail::localStateHome(env, noHome, [] { return std::filesystem::path { "/scratch" }; })
+          == std::filesystem::path { "/scratch" });
+}
+
+TEST_CASE("cli::App finds no temporary directory where the system has none", "[cli][app]")
+{
+    // What the constructor passes on: it answers, where the standard library's function throws.
+    CHECK(cli::detail::temporaryDirectory().has_value());
+    auto const scratch = core::testing::ScopedTempDir { "core-cpp-app" };
+    auto const missing = core::pathToUtf8(scratch.path() / "missing");
+    auto const posix = core::testing::ScopedEnv { "TMPDIR", missing };
+    auto const windows = core::testing::ScopedEnv { "TMP", missing };
+    CHECK_FALSE(cli::detail::temporaryDirectory().has_value());
+}
+
+TEST_CASE("cli::App asks for the home directory only where no variable names one", "[cli][app]")
+{
+    auto const env = core::testing::FakeEnvironment { { { "XDG_STATE_HOME", "/state" } } };
+    auto asked = 0;
+    auto const home = [&] {
+        ++asked;
+        return "/home/user"s;
+    };
+    auto const temporary = [&] {
+        ++asked;
+        return std::optional { std::filesystem::path { "/scratch" } };
+    };
+    CHECK(cli::detail::localStateHome(env, home, temporary) == std::filesystem::path { "/state" });
+    CHECK(asked == 0);
 }

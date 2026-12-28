@@ -6,6 +6,7 @@
 #include <core/UserInfo.hpp>
 #include <core/Utf8Path.hpp>
 #include <core/Utils.hpp>
+#include <core/cli/detail/LocalStateHome.hpp>
 #include <core/log/LogSink.hpp>
 #include <core/log/LogStore.hpp>
 
@@ -35,8 +36,6 @@ using std::string;
 using std::string_view;
 
 using namespace std::string_view_literals;
-
-namespace fs = std::filesystem;
 
 namespace cli = core::cli;
 
@@ -83,30 +82,6 @@ unsigned screenWidth()
 
     return DefaultWidth;
 }
-
-/// @param env The environment to read the state-directory variables from.
-/// @return The base directory this application's local state belongs under.
-fs::path xdgStateHome(core::Environment const& env)
-{
-    // Each value is UTF-8, as the environment answers it, so each goes through pathFromUtf8():
-    // the narrow constructor reads the ANSI code page on Windows. A value that is not UTF-8 names
-    // no directory there, so the next candidate is tried, as for one that is unset.
-    if (auto const p = env.get("XDG_STATE_HOME"); p && !p->empty())
-        if (auto path = core::pathFromUtf8(*p))
-            return *std::move(path);
-
-#ifdef _WIN32
-    if (auto const p = env.get("LOCALAPPDATA"); p && !p->empty())
-        if (auto path = core::pathFromUtf8(*p))
-            return *std::move(path);
-#else
-    if (auto const home = core::userHomeDirectory(); !home.empty())
-        if (auto const path = core::pathFromUtf8(home))
-            return *path / ".local" / "state";
-#endif
-
-    return fs::temp_directory_path();
-}
 } // namespace
 
 namespace core::cli
@@ -134,7 +109,8 @@ App::App(Environment const& env,
     _appVersion { std::move(appVersion) },
     _appLicense { std::move(appLicense) },
     // The program's own name, a literal of the program rather than anything it read.
-    _localStateDir { xdgStateHome(env) / core::pathFromTrustedUtf8(_appName) }
+    _localStateDir { detail::localStateHome(env, &core::userHomeDirectory, &detail::temporaryDirectory)
+                     / core::pathFromTrustedUtf8(_appName) }
 {
     if (auto const logFilterString = env.get("LOG"))
     {
