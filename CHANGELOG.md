@@ -9,6 +9,8 @@ workflow refuses one without a section here.
 
 ## [Unreleased]
 
+## [0.28.1] - 2026-12-28
+
 ### Fixed
 
 - **`core::fs` builds against musl.** Reading a directory on Linux took `dirent64` and `getdents64()` from glibc, which
