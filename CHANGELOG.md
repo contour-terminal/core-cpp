@@ -13,6 +13,8 @@ workflow refuses one without a section here.
 
 ### Fixed
 
+- **`core::cli::App` starts on a system without a home and without a directory for temporary files**, as an empty
+  container is. Its constructor ended with the exception of `std::filesystem::temp_directory_path()`.
 - **`core::fs` builds against musl.** Reading a directory on Linux took `dirent64` and `getdents64()` from glibc, which
   musl does not have. It now makes the system call itself and knows the kernel's record, which is the same everywhere.
 
